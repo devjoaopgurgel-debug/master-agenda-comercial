@@ -246,12 +246,25 @@ export function AppointmentEditor({
                       value={owner}
                       onChange={(v) => {
                         setOwner(v);
+                        const selected = team.find((person) => person.id === v);
+                        if (
+                          selected?.role === 'VENDEDOR' &&
+                          selected.commercial_area
+                        )
+                          setCategory(AREA_LABEL[selected.commercial_area]);
                         setConflict(false);
                         setOverride(false);
                       }}
                       options={team
                         .filter((t) => t.active || t.id === owner)
-                        .map((t) => ({ value: t.id, label: t.name }))}
+                        .map((t) => ({
+                          value: t.id,
+                          label: `${t.name}${
+                            t.role === 'VENDEDOR' && t.commercial_area
+                              ? ` · ${AREA_LABEL[t.commercial_area]}`
+                              : ' · Administração'
+                          }`,
+                        }))}
                     />
                   ) : (
                     <div className="locked-field">

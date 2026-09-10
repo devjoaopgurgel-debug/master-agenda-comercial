@@ -33,6 +33,7 @@ import {
 import {
   appointmentSchema,
   csvCell,
+  dateKey,
   type Profile,
   type Appointment,
 } from '../lib/domain';
@@ -403,6 +404,62 @@ void test('general category is persisted and cancellable with an auditable reaso
   assert.equal(cancelled.status, 'CANCELADA');
   assert.equal((await getAppointment(admin, row.id)).history.length, 2);
 });
+void test('appointment filters validate values and combine period, area, owner and search', async () => {
+  await assert.rejects(
+    listAppointments(admin, new URLSearchParams({ status: 'FORJADO' })),
+  );
+  await assert.rejects(
+    listAppointments(
+      admin,
+      new URLSearchParams({ from: '2026-10-16', to: '2026-10-16' }),
+    ),
+    { status: 400 },
+  );
+  const filtered = await listAppointments(
+    admin,
+    new URLSearchParams({
+      from: '2026-10-15',
+      to: '2026-10-16',
+      category: 'Casamento',
+      owner: seller.id,
+      q: 'Cliente QA',
+    }),
+  );
+  assert(filtered.length >= 1);
+  assert(
+    filtered.every(
+      (a) =>
+        a.owner_id === seller.id &&
+        a.category === 'Casamento' &&
+        dateKey(a.starts_at) === '2026-10-15',
+    ),
+  );
+});
+void test('new assignments must match the commercial area of the selected seller', async () => {
+  const db = await database();
+  const hash = await hashPassword('AreaSegura!2026');
+  const areaSeller = (
+    await db.query<Profile>(
+      "INSERT INTO profiles(name,phone,email,password_hash,role,commercial_area,demo) VALUES('Vendedora Batizado','11999999999','area@test.local',$1,'VENDEDOR','BATIZADO',true) RETURNING *",
+      [hash],
+    )
+  ).rows[0];
+  await assert.rejects(
+    saveAppointment(admin, { ...base, owner_id: areaSeller.id }),
+    { status: 400 },
+  );
+  const row = await saveAppointment(admin, {
+    ...base,
+    owner_id: areaSeller.id,
+    category: 'Batizado',
+    starts_at: '2026-11-05T09:00:00-03:00',
+    ends_at: '2026-11-05T10:00:00-03:00',
+  });
+  assert.equal(
+    (await getAppointment(areaSeller, row.id)).appointment.category,
+    'Batizado',
+  );
+});
 const memberInput = (p: Profile, changes: Record<string, unknown> = {}) => ({
   name: p.name,
   phone: p.phone,
@@ -570,7 +627,22 @@ void test('seller cannot create or read own records from another area, including
     starts_at: '2026-12-01T09:00:00-03:00',
     ends_at: '2026-12-01T10:00:00-03:00',
   };
-  const row = await saveAppointment(admin, extra);
+  // Simulates a legacy row preserved from before commercial-area enforcement.
+  const row = (
+    await (
+      await database()
+    ).query<{ id: string }>(
+      'INSERT INTO appointments(client,category,type,starts_at,ends_at,owner_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',
+      [
+        'Compromisso legado',
+        extra.category,
+        'Visita',
+        extra.starts_at,
+        extra.ends_at,
+        extra.owner_id,
+      ],
+    )
+  ).rows[0];
   await assert.rejects(getAppointment(newSeller, row.id), { status: 404 });
   await assert.rejects(saveAppointment(newSeller, extra), { status: 403 });
   assert.equal(

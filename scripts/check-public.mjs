@@ -138,6 +138,21 @@ try {
     status: 'PENDENTE',
     reminder_minutes: [15, 30],
   };
+  await request('/api/appointments', {
+    session: admin,
+    method: 'POST',
+    body: {
+      ...input,
+      owner_id: other.user.id,
+      starts_at: '2026-09-15T18:00:00-03:00',
+      ends_at: '2026-09-15T18:30:00-03:00',
+    },
+    expected: 400,
+  });
+  await request('/api/appointments?status=FORJADO', {
+    session: admin,
+    expected: 400,
+  });
   const created = await (
     await request('/api/appointments', {
       session: seller,
@@ -190,9 +205,10 @@ try {
   assert.equal(persisted.appointment.location, 'Master · editado');
   assert(persisted.history.length >= 3);
   const filtered = await (
-    await request('/api/appointments?category=Casamento&q=Verificação', {
-      session: seller,
-    })
+    await request(
+      `/api/appointments?category=Casamento&owner=${seller.user.id}&from=2026-09-14&to=2026-09-15&q=Verificação`,
+      { session: seller },
+    )
   ).json();
   assert(filtered.some((a) => a.id === created.id));
   assert(

@@ -48,6 +48,8 @@ import { Team, PersonalProfile } from './team';
 import { Settings } from './settings';
 import {
   AREA_LABEL,
+  AREAS,
+  addDays,
   landingFor,
   CATEGORIES,
   TYPES,
@@ -87,6 +89,8 @@ export function Workspace({
   const [owner, setOwner] = useState('');
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
@@ -121,6 +125,8 @@ export function Workspace({
     if (owner) params.set('owner', owner);
     if (type) params.set('type', type);
     if (status) params.set('status', status);
+    if (from) params.set('from', from);
+    if (to) params.set('to', addDays(to, 1));
     if (query) params.set('q', query);
     Promise.all([
       api<Appointment[]>(`/api/appointments?${params}`),
@@ -146,7 +152,7 @@ export function Workspace({
     return () => {
       current = false;
     };
-  }, [category, owner, type, status, query, revision, user]);
+  }, [category, owner, type, status, from, to, query, revision, user]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     update();
@@ -443,8 +449,8 @@ export function Workspace({
                 <div className="search-field">
                   <Search size={16} />
                   <input
-                    aria-label="Buscar cliente"
-                    placeholder="Buscar cliente..."
+                    aria-label="Buscar compromissos"
+                    placeholder="Buscar cliente, contato, local..."
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -467,13 +473,36 @@ export function Workspace({
                     onClick={() => setFilterOpen(!filterOpen)}
                   >
                     <SlidersHorizontal size={15} />
-                    Filtros{(type || status) && <i className="filter-dot" />}
+                    Filtros
+                    {(type || status || from || to) && (
+                      <i className="filter-dot" />
+                    )}
                     <ChevronDown size={13} />
                   </button>
                 </div>
               </div>
               {filterOpen && (
                 <div className="extended-filters">
+                  {user.role === 'ADMIN' && (
+                    <Picker
+                      label="Área comercial"
+                      value={
+                        Object.values(AREA_LABEL).includes(
+                          category as (typeof CATEGORIES)[number],
+                        )
+                          ? category
+                          : ''
+                      }
+                      onChange={setCategory}
+                      options={[
+                        { value: '', label: 'Todas as áreas' },
+                        ...AREAS.map((area) => ({
+                          value: AREA_LABEL[area],
+                          label: AREA_LABEL[area],
+                        })),
+                      ]}
+                    />
+                  )}
                   <Picker
                     label="Tipo de compromisso"
                     value={type}
@@ -495,6 +524,23 @@ export function Workspace({
                       })),
                     ]}
                   />
+                  <label className="compact-date-filter">
+                    De
+                    <input
+                      type="date"
+                      value={from}
+                      onChange={(event) => setFrom(event.target.value)}
+                    />
+                  </label>
+                  <label className="compact-date-filter">
+                    Até
+                    <input
+                      type="date"
+                      min={from || undefined}
+                      value={to}
+                      onChange={(event) => setTo(event.target.value)}
+                    />
+                  </label>
                   <button
                     className="text-button"
                     onClick={() => {
@@ -503,6 +549,8 @@ export function Workspace({
                       setCategory('');
                       setOwner('');
                       setSearch('');
+                      setFrom('');
+                      setTo('');
                     }}
                   >
                     Limpar filtros

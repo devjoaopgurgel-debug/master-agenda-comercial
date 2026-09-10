@@ -3,6 +3,9 @@ import { asUser } from './db';
 import { HttpError } from './security';
 import {
   AREA_LABEL,
+  CATEGORIES,
+  STATUSES,
+  TYPES,
   appointmentSchema,
   statusSchema,
   type Profile,
@@ -15,32 +18,35 @@ export async function listAppointments(user: Profile, params: URLSearchParams) {
   const values: unknown[] = [];
   const add = (sql: string, value: unknown) => {
     values.push(value);
-    filters.push(sql.replace('?', `$${values.length}`));
+    filters.push(sql.replaceAll('?', `$${values.length}`));
   };
-  for (const [key, column] of [
-    ['category', 'a.category'],
-    ['type', 'a.type'],
-    ['status', 'a.status'],
-    ['owner', 'a.owner_id'],
-  ] as const) {
-    const value = params.get(key);
-    if (value) {
-      if (key === 'owner') z.uuid().parse(value);
-      add(`${column}=?`, value);
-    }
-  }
-  if (params.get('from'))
+  const category = params.get('category');
+  const type = params.get('type');
+  const status = params.get('status');
+  const owner = params.get('owner');
+  if (category) add('a.category=?', z.enum(CATEGORIES).parse(category));
+  if (type) add('a.type=?', z.enum(TYPES).parse(type));
+  if (status) add('a.status=?', z.enum(STATUSES).parse(status));
+  if (owner) add('a.owner_id=?', z.uuid().parse(owner));
+  const from = params.get('from');
+  const to = params.get('to');
+  if (from && to && from >= to)
+    throw new HttpError(400, 'O período informado é inválido.');
+  if (from)
     add(
       'a.starts_at>=?::timestamptz',
-      `${z.iso.date().parse(params.get('from'))}T00:00:00-03:00`,
+      `${z.iso.date().parse(from)}T00:00:00-03:00`,
     );
-  if (params.get('to'))
+  if (to)
     add(
       'a.starts_at<?::timestamptz',
-      `${z.iso.date().parse(params.get('to'))}T00:00:00-03:00`,
+      `${z.iso.date().parse(to)}T00:00:00-03:00`,
     );
   if (params.get('q'))
-    add('(a.client ILIKE ?)', `%${params.get('q')!.slice(0, 150)}%`);
+    add(
+      '(a.client ILIKE ? OR a.phone ILIKE ? OR a.location ILIKE ? OR a.notes ILIKE ? OR p.name ILIKE ?)',
+      `%${params.get('q')!.slice(0, 150)}%`,
+    );
   return asUser(
     user,
     async (tx) =>
@@ -116,12 +122,26 @@ export async function saveAppointment(
         );
       const owner = (
         await tx.query<Profile>(
-          'SELECT id,name,role,active FROM profiles WHERE id=$1 AND (active=true OR id=$2::uuid)',
+          'SELECT id,name,role,active,commercial_area FROM profiles WHERE id=$1 AND (active=true OR id=$2::uuid)',
           [data.owner_id, previous?.owner_id || null],
         )
       ).rows[0];
       if (!owner)
         throw new HttpError(400, 'Responsável inválido ou desativado.');
+      const assignmentChanged =
+        !previous ||
+        previous.owner_id !== data.owner_id ||
+        previous.category !== data.category;
+      if (
+        assignmentChanged &&
+        owner.role === 'VENDEDOR' &&
+        (!owner.commercial_area ||
+          data.category !== AREA_LABEL[owner.commercial_area])
+      )
+        throw new HttpError(
+          400,
+          `A área do compromisso deve ser ${owner.commercial_area ? AREA_LABEL[owner.commercial_area] : 'definida pela administração'} para este vendedor.`,
+        );
       const overlap = (
         await tx.query<{ id: string }>(
           `SELECT id FROM appointments WHERE owner_id=$1 AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
