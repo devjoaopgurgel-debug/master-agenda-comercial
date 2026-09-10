@@ -1,3 +1,5 @@
+nodeLinker: hoisted
+enableGlobalVirtualStore: false
 allowBuilds:
   esbuild: true
   sharp: true

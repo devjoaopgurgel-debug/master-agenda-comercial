@@ -3,6 +3,12 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   serverExternalPackages: ['@electric-sql/pglite', 'pg', 'nodemailer'],
   poweredByHeader: false,
+  // Hosted requests use managed PostgreSQL and the Netlify image CDN.
+  // Local database files and binaries for other operating systems never ship.
+  ...(process.env.NETLIFY==='true' ? {outputFileTracingExcludes:{'/*':[
+    './data/**/*','./.env*','./node_modules/@electric-sql/pglite/**/*',
+    './node_modules/@img/**/*','./node_modules/sharp/**/*',
+  ]}} : {}),
   async headers() {
     return [{ source: '/:path*', headers: [
       { key: 'X-Content-Type-Options', value: 'nosniff' },

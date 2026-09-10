@@ -26,4 +26,4 @@ export function dayLabel(value:Date|string,options:Intl.DateTimeFormatOptions={d
 export function addDays(key:string,days:number){const d=new Date(`${key}T12:00:00-03:00`);d.setUTCDate(d.getUTCDate()+days);return dateKey(d);}
 export function weekStart(key:string){const day=new Date(`${key}T12:00:00-03:00`).getUTCDay();return addDays(key,-((day+6)%7));}
 export function initials(name:string){return name.split(' ').slice(0,2).map(s=>s[0]).join('').toUpperCase();}
-export function csvCell(value:unknown){let s=typeof value==='object'&&value!==null?JSON.stringify(value):String(value??'');if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}
+export function csvCell(value:unknown){let s=typeof value==='string'?value:typeof value==='number'||typeof value==='boolean'||typeof value==='bigint'?value.toString():value==null?'':JSON.stringify(value);if(/^[=+@\-\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"';}

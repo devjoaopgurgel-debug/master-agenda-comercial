@@ -1,0 +1,13 @@
+[build]
+  command = "node node_modules/next/dist/bin/next build --webpack"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+
+[functions]
+  node_bundler = "esbuild"
+
+# SSR, API routes and cookies are handled by Netlify's Next.js adapter.
+# Never use a SPA redirect or publish public/ for this application.
