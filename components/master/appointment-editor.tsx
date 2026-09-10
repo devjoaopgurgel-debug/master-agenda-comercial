@@ -46,24 +46,25 @@ export function AppointmentEditor({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const defaultOwner =
+    a?.owner_id ||
+    (user.role === 'ADMIN'
+      ? team.find((p) => p.role === 'VENDEDOR' && p.active)?.id || user.id
+      : user.id);
+  const defaultOwnerProfile = team.find((profile) => profile.id === defaultOwner);
   const [client, setClient] = useState(a?.client || '');
   const [phone, setPhone] = useState(a?.phone || '');
   const [category, setCategory] = useState<string>(
     a?.category ||
-      (user.role === 'VENDEDOR' && user.commercial_area
-        ? AREA_LABEL[user.commercial_area]
+      (defaultOwnerProfile?.commercial_area
+        ? AREA_LABEL[defaultOwnerProfile.commercial_area]
         : 'Geral'),
   );
   const [type, setType] = useState<string>(a?.type || 'Visita');
   const [date, setDate] = useState(a ? dateKey(a.starts_at) : defaultDate);
   const [start, setStart] = useState(a ? timeLabel(a.starts_at) : '09:00');
   const [end, setEnd] = useState(a ? timeLabel(a.ends_at) : '10:00');
-  const [owner, setOwner] = useState(
-    a?.owner_id ||
-      (user.role === 'ADMIN'
-        ? team.find((p) => p.role === 'VENDEDOR' && p.active)?.id || user.id
-        : user.id),
-  );
+  const [owner, setOwner] = useState(defaultOwner);
   const [location, setLocation] = useState(a?.location || '');
   const [link, setLink] = useState(a?.link || '');
   const [notes, setNotes] = useState(a?.notes || '');
