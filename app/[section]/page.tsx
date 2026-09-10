@@ -1,5 +1,34 @@
-import { redirect,notFound } from 'next/navigation';
+import { landingFor } from '@/lib/domain';
+import { redirect, notFound } from 'next/navigation';
 import { sessionUser } from '@/lib/server/auth';
 import { Workspace } from '@/components/master/workspace';
-export const dynamic='force-dynamic';
-export default async function Section({params}:{params:Promise<{section:string}>}){const {section}=await params;if(!['painel','agenda','quadro','equipe','relatorios','configuracoes'].includes(section))notFound();const user=await sessionUser();if(!user)redirect('/');if(section==='equipe'&&user.role!=='ADMIN')redirect('/painel');return <Workspace user={user} section={section}/>;}
+export const dynamic = 'force-dynamic';
+export default async function Section({
+  params,
+}: {
+  params: Promise<{ section: string }>;
+}) {
+  const { section } = await params;
+  if (
+    ![
+      'painel',
+      'inicio',
+      'convites',
+      'agenda',
+      'quadro',
+      'equipe',
+      'relatorios',
+      'configuracoes',
+    ].includes(section)
+  )
+    notFound();
+  const user = await sessionUser();
+  if (!user) redirect('/');
+  if (
+    ['equipe', 'convites', 'painel'].includes(section) &&
+    user.role !== 'ADMIN'
+  )
+    redirect(landingFor(user));
+  if (section === 'inicio' && user.role === 'ADMIN') redirect(landingFor(user));
+  return <Workspace user={user} section={section} />;
+}
