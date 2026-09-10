@@ -1,5 +1,5 @@
 [build]
-  command = "node node_modules/next/dist/bin/next build --webpack"
+  command = "npm run db:setup && node node_modules/next/dist/bin/next build --webpack"
   publish = ".next"
 
 [build.environment]
@@ -11,3 +11,4 @@
 
 # SSR, API routes and cookies are handled by Netlify's Next.js adapter.
 # Never use a SPA redirect or publish public/ for this application.
+
