@@ -6,10 +6,14 @@ import { mkdir } from 'node:fs/promises';
 import type { Profile } from '../domain';
 export interface Db { query<T=Record<string,unknown>>(sql:string,params?:unknown[]):Promise<{rows:T[]}>; exec(sql:string):Promise<unknown>; transaction<T>(callback:(tx:Db)=>Promise<T>):Promise<T> }
 const globalDb=globalThis as unknown as {masterDb?:Promise<Db>;masterClose?:()=>Promise<void>};
+function secureSslMode(connectionString:string|undefined){
+ if(!connectionString)return undefined;
+ return connectionString.replace(/([?&])sslmode=(?:prefer|require|verify-ca)(?=&|$)/i,'$1sslmode=verify-full');
+}
 export async function database():Promise<Db>{
  if(!globalDb.masterDb)globalDb.masterDb=(async()=>{
    const hosted=process.env.DATABASE_PROVIDER==='netlify'||process.env.NETLIFY==='true';
-   const connectionString=process.env.DATABASE_URL||(hosted?getConnectionString():undefined);
+   const connectionString=secureSslMode(process.env.DATABASE_URL||(hosted?getConnectionString():undefined));
    if(connectionString){
      const pool=new Pool({connectionString,max:3,connectionTimeoutMillis:15000,idleTimeoutMillis:10000,allowExitOnIdle:true});
      globalDb.masterClose=()=>pool.end();
