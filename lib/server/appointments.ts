@@ -9,7 +9,7 @@ export async function listAppointments(user:Profile,params:URLSearchParams){
  if(params.get('from'))add('a.starts_at>=?::timestamptz',`${z.iso.date().parse(params.get('from'))}T00:00:00-03:00`);
  if(params.get('to'))add('a.starts_at<?::timestamptz',`${z.iso.date().parse(params.get('to'))}T00:00:00-03:00`);
  if(params.get('q'))add("(a.client ILIKE ?)",`%${params.get('q')!.slice(0,150)}%`);
- return asUser(user,async tx=>(await tx.query<Appointment>(`SELECT ${projection} FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE ${filters.join(' AND ')} ORDER BY a.starts_at LIMIT 2000`,values)).rows);
+ return asUser(user,async tx=>(await tx.query<Appointment>(`SELECT ${projection} FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE ${filters.join(' AND ')} ORDER BY a.starts_at,a.id`,values)).rows);
 }
 export async function getAppointment(user:Profile,id:string){z.uuid().parse(id);return asUser(user,async tx=>{const {rows}=await tx.query<Appointment>(`SELECT ${projection} FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1`,[id]);if(!rows[0])throw new HttpError(404,'Compromisso não encontrado.');const history=(await tx.query<History>('SELECT id,actor_name,action,changes,created_at FROM appointment_history WHERE appointment_id=$1 ORDER BY created_at DESC',[id])).rows;return {appointment:rows[0],history};});}
 export async function saveAppointment(user:Profile,input:unknown,id?:string,statusOnly=false){
@@ -21,7 +21,7 @@ export async function saveAppointment(user:Profile,input:unknown,id?:string,stat
    const data=appointmentSchema.parse(statusData?{...previous,starts_at:new Date(previous!.starts_at).toISOString(),ends_at:new Date(previous!.ends_at).toISOString(),...statusData}:input);
    if(user.role!=='ADMIN'&&data.owner_id!==user.id)throw new HttpError(403,'Você só pode agendar para si mesmo.');
    if(previous&&data.version!==previous.version)throw new HttpError(409,'Este compromisso foi atualizado por outra pessoa. Feche e abra novamente.',{code:'STALE_VERSION'});
-   const owner=(await tx.query<Profile>('SELECT id,name,role,active FROM profiles WHERE id=$1 AND active=true',[data.owner_id])).rows[0];
+   const owner=(await tx.query<Profile>('SELECT id,name,role,active FROM profiles WHERE id=$1 AND (active=true OR id=$2::uuid)',[data.owner_id,previous?.owner_id||null])).rows[0];
    if(!owner)throw new HttpError(400,'Responsável inválido ou desativado.');
    const overlap=(await tx.query<{id:string}>(`SELECT id FROM appointments WHERE owner_id=$1 AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,[data.owner_id,data.starts_at,data.ends_at,id||null])).rows[0];
    if(data.status==='PENDENTE'&&overlap&&!(user.role==='ADMIN'&&data.override_conflict))throw new HttpError(409,'Este vendedor já possui um compromisso neste horário.',{code:'TIME_CONFLICT',canOverride:user.role==='ADMIN'});

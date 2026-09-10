@@ -1,5 +1,5 @@
 import { z } from 'zod';
-export const CATEGORIES = ['Formatura', 'Batizado', 'Casamento', 'Corporativo', 'Aniversário'] as const;
+export const CATEGORIES = ['Geral', 'Formatura', 'Batizado', 'Casamento', 'Corporativo', 'Aniversário'] as const;
 export const TYPES = ['Visita', 'Reunião', 'Call', 'Tarefa', 'Outro'] as const;
 export const STATUSES = ['PENDENTE', 'REALIZADA', 'NAO_REALIZADA', 'CANCELADA'] as const;
 export type Status = typeof STATUSES[number];

@@ -1,6 +1,6 @@
 import { before,after,test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile,readdir } from 'node:fs/promises';
 import { database,asUser,closeDatabase } from '../lib/server/db';
 import { saveAppointment,listAppointments,getAppointment } from '../lib/server/appointments';
 import { saveMember } from '../lib/server/team';
@@ -10,7 +10,7 @@ import { appointmentSchema,csvCell,type Profile,type Appointment } from '../lib/
 Object.assign(process.env,{NODE_ENV:'test',PGLITE_PATH:':memory:',DEMO_MODE:'true',APP_URL:'http://127.0.0.1:3100'});delete process.env.DATABASE_URL;
 let admin:Profile,seller:Profile,other:Profile,base:Record<string,unknown>,created:Appointment;
 after(closeDatabase);
-before(async()=>{const db=await database();await db.exec(await readFile('db/migrations/001_initial.sql','utf8'));const hash=await hashPassword('TesteSeguro!2026');const people=[];for(const[name,role]of [['Admin','ADMIN'],['Vendedor A','VENDEDOR'],['Vendedor B','VENDEDOR']]){people.push((await db.query<Profile>('INSERT INTO profiles(name,email,password_hash,role,demo) VALUES($1,$2,$3,$4,true) RETURNING id,name,email,role,active,demo',[name,name.replaceAll(' ','')+'@test.local',hash,role])).rows[0]);}[admin,seller,other]=people;base={client:'Cliente QA',category:'Casamento',type:'Visita',owner_id:seller.id,starts_at:'2026-10-15T14:00:00-03:00',ends_at:'2026-10-15T15:00:00-03:00',reminder_minutes:[30]};});
+before(async()=>{const db=await database();for(const name of (await readdir('db/migrations')).filter(n=>n.endsWith('.sql')).sort())await db.exec(await readFile('db/migrations/'+name,'utf8'));const hash=await hashPassword('TesteSeguro!2026');const people=[];for(const[name,role]of [['Admin','ADMIN'],['Vendedor A','VENDEDOR'],['Vendedor B','VENDEDOR']]){people.push((await db.query<Profile>('INSERT INTO profiles(name,email,password_hash,role,demo) VALUES($1,$2,$3,$4,true) RETURNING id,name,email,role,active,demo',[name,name.replaceAll(' ','')+'@test.local',hash,role])).rows[0]);}[admin,seller,other]=people;base={client:'Cliente QA',category:'Casamento',type:'Visita',owner_id:seller.id,starts_at:'2026-10-15T14:00:00-03:00',ends_at:'2026-10-15T15:00:00-03:00',reminder_minutes:[30]};});
 void test('password hashes have salt and constant-time verification',async()=>{const a=await hashPassword('UmaSenha!2026');const b=await hashPassword('UmaSenha!2026');assert.notEqual(a,b);assert(await verifyPassword('UmaSenha!2026',a));assert.equal(await verifyPassword('OutraSenha',a),false);});
 void test('seller creates own appointment and data persist across queries',async()=>{created=await saveAppointment(seller,base);assert.equal(created.owner_id,seller.id);assert.equal((await getAppointment(seller,created.id)).appointment.client,'Cliente QA');});
 void test('other seller cannot list, read or update appointment by guessed UUID',async()=>{assert.equal((await listAppointments(other,new URLSearchParams())).length,0);await assert.rejects(getAppointment(other,created.id),{status:404});await assert.rejects(saveAppointment(other,{...base,version:1},created.id),{status:404});});
@@ -37,3 +37,32 @@ void test('rate limiting persists in the database',async()=>{await rateLimit('te
 void test('password reset tokens are single use and revoke existing sessions',async()=>{const db=await database(),raw=token(),session=token();await db.query("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[digest(raw),other.id]);await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[digest(session),other.id]);await resetPassword({token:raw,password:'SenhaNovaForte!2026'});assert.equal(await sessionUser(session),null);await assert.rejects(resetPassword({token:raw,password:'SenhaNovaForte!2026'}),{status:400});});
 void test('untrusted meeting links rejected and CSV formulas escaped',()=>{assert.equal(appointmentSchema.safeParse({...base,link:'javascript:alert(1)'}).success,false);assert.equal(csvCell('=SUM(A1:A2)'),`"'=SUM(A1:A2)"`);});
 void test('Google tokens encrypted with authenticated encryption',()=>{process.env.TOKEN_ENCRYPTION_KEY='ab'.repeat(32);const input={refresh_token:'test-only-token'};const value=encrypt(input);assert(!value.includes(input.refresh_token));assert.deepEqual(decrypt(value),input);assert.throws(()=>decrypt(value.slice(0,-5)+'AAAAA'));});
+void test('general category is persisted and cancellable with an auditable reason',async()=>{
+ const row=await saveAppointment(admin,{...base,category:'Geral',owner_id:admin.id,starts_at:'2026-11-01T09:00:00-03:00',ends_at:'2026-11-01T10:00:00-03:00'});
+ const cancelled=await saveAppointment(admin,{status:'CANCELADA',reason:'Cliente alterou a data.',version:row.version},row.id,true);
+ assert.equal(cancelled.status,'CANCELADA');assert.equal((await getAppointment(admin,row.id)).history.length,2);
+});
+void test('admin can reset seller password with revoked sessions and redacted audit',async()=>{
+ const db=await database();await saveMember(admin,{name:'Pessoa QA',email:'qa-access@test.local',role:'VENDEDOR',active:true,password:'InicialSegura!2026'});
+ const profile=(await db.query<Profile>('SELECT id,name,email,role,active,demo FROM profiles WHERE email=$1',['qa-access@test.local'])).rows[0];
+ const raw=token();await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[digest(raw),profile.id]);
+ await saveMember(admin,{...profile,password:'NovaSenhaSegura!2026'},profile.id);
+ assert.equal(await sessionUser(raw),null);
+ const stored=(await db.query<{password_hash:string}>('SELECT password_hash FROM profiles WHERE id=$1',[profile.id])).rows[0];
+ assert(await verifyPassword('NovaSenhaSegura!2026',stored.password_hash));
+ const history=(await db.query<{changes:unknown}>('SELECT changes FROM team_history WHERE user_id=$1',[profile.id])).rows;
+ assert.equal(history.length,2);assert(!JSON.stringify(history).includes('SenhaSegura'));assert(!JSON.stringify(history).includes('scrypt:'));
+ await asUser(seller,async tx=>assert.equal((await tx.query('SELECT id FROM team_history')).rows.length,0));
+});
+void test('deactivated owner appointments remain manageable by admin',async()=>{
+ const db=await database();const profile=(await db.query<Profile>('SELECT id,name,email,role,active,demo FROM profiles WHERE email=$1',['qa-access@test.local'])).rows[0];
+ const row=await saveAppointment(admin,{...base,owner_id:profile.id,starts_at:'2026-11-02T09:00:00-03:00',ends_at:'2026-11-02T10:00:00-03:00'});
+ await saveMember(admin,{...profile,active:false},profile.id);
+ const result=await saveAppointment(admin,{status:'CANCELADA',reason:'Responsável indisponível.',version:row.version},row.id,true);assert.equal(result.status,'CANCELADA');
+ await assert.rejects(saveAppointment(admin,{...base,owner_id:profile.id}),{status:400});
+});
+void test('admin cannot remove own access or update a missing person',async()=>{
+ await assert.rejects(saveMember(admin,{...admin,active:false},admin.id),{status:400});
+ await assert.rejects(saveMember(admin,{...admin,role:'VENDEDOR'},admin.id),{status:400});
+ await assert.rejects(saveMember(admin,{name:'Ausente',email:'ausente@test.local',role:'VENDEDOR',active:true},'11111111-1111-4111-8111-111111111111'),{status:404});
+});
