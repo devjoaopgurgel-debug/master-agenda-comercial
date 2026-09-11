@@ -10,7 +10,7 @@ import {
   CalendarDays,
 } from 'lucide-react';
 import { Brand } from './brand';
-export function Login(_props: { demo?: boolean }) {
+export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);

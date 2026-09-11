@@ -5,7 +5,7 @@ import { HttpError } from './security';
 import { ACCOUNT_STATUSES, type Profile } from '../domain';
 import { identitySchema, adminTransaction, auditAccess } from './invitations';
 export const PROFILE_COLUMNS =
-  'id,name,phone,email,role,commercial_area,status,active,demo,created_at,last_login_at';
+  'id,name,phone,email,role,commercial_area,status,active,created_at,last_login_at';
 export async function listTeam(user: Profile) {
   requireAdmin(user);
   return asUser(

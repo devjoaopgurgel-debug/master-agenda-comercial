@@ -40,7 +40,6 @@ import {
 Object.assign(process.env, {
   NODE_ENV: 'test',
   PGLITE_PATH: ':memory:',
-  DEMO_MODE: 'true',
   APP_URL: 'http://127.0.0.1:3100',
 });
 delete process.env.DATABASE_URL;
@@ -68,7 +67,7 @@ before(async () => {
     people.push(
       (
         await db.query<Profile>(
-          "INSERT INTO profiles(name,email,password_hash,role,commercial_area,phone,demo) VALUES($1,$2,$3,$4,'CASAMENTO','11999999999',true) RETURNING id,name,email,role,active,demo,phone,commercial_area,status",
+          "INSERT INTO profiles(name,email,password_hash,role,commercial_area,phone) VALUES($1,$2,$3,$4,'CASAMENTO','11999999999') RETURNING id,name,email,role,active,phone,commercial_area,status",
           [
             name,
             name.toLowerCase().replaceAll(' ', '') + '@test.local',
@@ -440,7 +439,7 @@ void test('new assignments must match the commercial area of the selected seller
   const hash = await hashPassword('AreaSegura!2026');
   const areaSeller = (
     await db.query<Profile>(
-      "INSERT INTO profiles(name,phone,email,password_hash,role,commercial_area,demo) VALUES('Vendedora Batizado','11999999999','area@test.local',$1,'VENDEDOR','BATIZADO',true) RETURNING *",
+      "INSERT INTO profiles(name,phone,email,password_hash,role,commercial_area) VALUES('Vendedora Batizado','11999999999','area@test.local',$1,'VENDEDOR','BATIZADO') RETURNING *",
       [hash],
     )
   ).rows[0];

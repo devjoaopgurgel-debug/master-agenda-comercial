@@ -20,9 +20,9 @@ export async function database():Promise<Db>{
      const adapt=(client:Pick<Pool,'query'>):Db=>({query:async<T>(sql:string,params:unknown[]=[])=>({rows:(await client.query(sql,params)).rows as T[]}),exec:async(sql)=>client.query(sql),transaction:async()=>{throw new Error('Transação aninhada não suportada.');}});
      return {...adapt(pool),transaction:async<T>(fn:(tx:Db)=>Promise<T>)=>{const client=await pool.connect();try{await client.query('BEGIN');const value=await fn(adapt(client));await client.query('COMMIT');return value;}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}}};
    }
-   if(hosted||(process.env.DEMO_MODE!=='true'&&process.env.NODE_ENV!=='test'))throw new Error('Configure PostgreSQL persistente antes de utilizar o sistema.');
+   if(hosted||(!process.env.PGLITE_PATH&&process.env.NODE_ENV!=='test'))throw new Error('Configure PostgreSQL persistente antes de utilizar o sistema.');
    const {PGlite}=await import('@electric-sql/pglite');
-   const location=process.env.PGLITE_PATH||path.resolve('data/master-demo');
+   const location=process.env.PGLITE_PATH||path.resolve('data/master-local');
    if(location!==':memory:')await mkdir(path.dirname(path.resolve(/* turbopackIgnore: true */ location)),{recursive:true});
    const pg=new PGlite(location===':memory:'?undefined:location);
    await pg.waitReady;

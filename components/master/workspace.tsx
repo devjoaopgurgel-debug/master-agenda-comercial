@@ -363,7 +363,6 @@ export function Workspace({
             <strong>{active.label}</strong>
           </div>
           <div className="topbar-right">
-            {user.demo && <span className="demo-pill">AMBIENTE DEMO</span>}
             <span className="header-date">
               {dayLabel(new Date(), {
                 day: 'numeric',
@@ -629,10 +628,8 @@ export function Workspace({
           <footer className="workspace-footer">
             <span>Master Produções e Eventos</span>
             <span>
-              {user.demo
-                ? 'Dados fictícios de demonstração'
-                : 'Agenda comercial'}{' '}
-              <span className="footer-dot">·</span> Horário de Brasília
+              Agenda comercial <span className="footer-dot">·</span> Horário de
+              Brasília
             </span>
           </footer>
         </main>

@@ -57,7 +57,6 @@ export type Profile = {
   commercial_area: Area | null;
   status: (typeof ACCOUNT_STATUSES)[number];
   active: boolean;
-  demo: boolean;
   created_at?: string;
   last_login_at?: string | null;
 };
@@ -94,7 +93,6 @@ export type Appointment = {
   status: Status;
   reason: string;
   version: number;
-  demo: boolean;
   created_at: string;
   updated_at: string;
   google_event_id?: string | null;

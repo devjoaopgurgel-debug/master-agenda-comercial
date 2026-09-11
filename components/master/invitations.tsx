@@ -69,7 +69,7 @@ export function Invitations() {
         <div className="team-grid">
           {rows.map((i) => (
             <section className="panel member-card" key={i.id}>
-              <span className="demo-pill">{i.state}</span>
+              <span className="state-pill">{i.state}</span>
               <h2>{i.name}</h2>
               <p className="member-email">{i.email}</p>
               <p>{i.phone}</p>

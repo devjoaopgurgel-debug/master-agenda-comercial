@@ -80,7 +80,7 @@ export async function createInvitation(user: Profile, input: unknown) {
   const id = await adminTransaction(user, async (tx) => {
     const profile = (
       await tx.query<{ id: string }>(
-        "INSERT INTO profiles(name,phone,email,password_hash,role,commercial_area,status,active,demo) VALUES($1,$2,$3,$4,$5,$6,'CONVITE_PENDENTE',false,$7) RETURNING id",
+        "INSERT INTO profiles(name,phone,email,password_hash,role,commercial_area,status,active) VALUES($1,$2,$3,$4,$5,$6,'CONVITE_PENDENTE',false) RETURNING id",
         [
           data.name,
           data.phone,
@@ -88,7 +88,6 @@ export async function createInvitation(user: Profile, input: unknown) {
           disabledHash,
           data.role,
           data.role === 'ADMIN' ? null : data.commercial_area,
-          user.demo,
         ],
       )
     ).rows[0];

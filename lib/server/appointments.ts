@@ -12,7 +12,13 @@ import {
   type Appointment,
   type History,
 } from '../domain';
-const projection = 'a.*,p.name AS owner_name';
+const appointmentColumns =
+  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at';
+const projection =
+  appointmentColumns
+    .split(',')
+    .map((column) => `a.${column}`)
+    .join(',') + ',p.name AS owner_name';
 export async function listAppointments(user: Profile, params: URLSearchParams) {
   const filters = ['true'];
   const values: unknown[] = [];
@@ -89,7 +95,7 @@ export async function saveAppointment(
       if (id) {
         previous = (
           await tx.query<Appointment>(
-            'SELECT * FROM appointments WHERE id=$1 FOR UPDATE',
+            `SELECT ${appointmentColumns} FROM appointments WHERE id=$1 FOR UPDATE`,
             [id],
           )
         ).rows[0];
@@ -179,15 +185,14 @@ export async function saveAppointment(
         values.push(id);
         result = (
           await tx.query<Appointment>(
-            `UPDATE appointments SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')},version=version+1,updated_at=now() WHERE id=$${values.length} RETURNING *`,
+            `UPDATE appointments SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')},version=version+1,updated_at=now() WHERE id=$${values.length} RETURNING ${appointmentColumns}`,
             values,
           )
         ).rows[0];
       } else {
-        values.push(user.demo);
         result = (
           await tx.query<Appointment>(
-            `INSERT INTO appointments(${keys.join(',')},demo) VALUES(${values.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
+            `INSERT INTO appointments(${keys.join(',')}) VALUES(${values.map((_, i) => `$${i + 1}`).join(',')}) RETURNING ${appointmentColumns}`,
             values,
           )
         ).rows[0];

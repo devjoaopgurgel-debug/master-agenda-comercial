@@ -353,19 +353,7 @@ textarea::placeholder {
 .login-footer span:last-child {
   margin-left: auto;
 }
-.demo-access {
-  border-top: 1px solid var(--line);
-  margin-top: 28px;
-  padding-top: 22px;
-  font-size: 12px;
-  color: #6d737d;
-}
-.demo-access > div:first-child {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.demo-pill {
+.state-pill {
   background: #eeeff1;
   color: #575c64;
   font-size: 10px;
@@ -373,28 +361,6 @@ textarea::placeholder {
   letter-spacing: 0.06em;
   padding: 3px 6px;
   border-radius: 4px;
-}
-.demo-buttons {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-}
-.demo-buttons button {
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: white;
-  font-size: 11px;
-  color: #555c64;
-  padding: 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.demo-access p {
-  font-size: 10px;
-  line-height: 1.5;
-  margin-top: 12px;
 }
 .alert {
   padding: 12px 14px;
@@ -2372,9 +2338,6 @@ textarea::placeholder {
   .topbar-right {
     gap: 12px;
   }
-  .topbar-right .demo-pill {
-    font-size: 8px;
-  }
   .topbar-right .small-avatar {
     display: none;
   }
@@ -2962,13 +2925,7 @@ textarea::placeholder {
 .login-form-wrap > .eyebrow {
   font-size: 12px;
 }
-.demo-buttons button {
-  font-size: 12px;
-}
-.demo-access p {
-  font-size: 12px;
-}
-.demo-pill {
+.state-pill {
   font-size: 11px;
 }
 .login-footer {
@@ -3020,9 +2977,6 @@ textarea::placeholder {
   }
   .stats-grid .stat-card > p {
     font-size: 12px;
-  }
-  .topbar-right .demo-pill {
-    font-size: 10px;
   }
   .workspace-footer {
     font-size: 12px;
@@ -3254,10 +3208,6 @@ button {
 }
 .login-form-wrap > .eyebrow {
   letter-spacing: 0.12em;
-}
-.demo-buttons button {
-  min-height: 40px;
-  padding: 9px 12px;
 }
 .login-footer {
   line-height: 1.6;
@@ -3537,10 +3487,6 @@ button {
   }
   .topbar-right {
     gap: 4px;
-  }
-  .topbar-right .demo-pill {
-    font-size: 9px;
-    padding: 5px;
   }
   .breadcrumb {
     gap: 7px;
@@ -3837,15 +3783,6 @@ button {
   .login-footer {
     font-size: 11px;
   }
-  .demo-buttons {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .demo-buttons button {
-    justify-content: space-between;
-    min-height: 44px;
-  }
   .report-kpis {
     gap: 10px;
   }
@@ -3894,9 +3831,6 @@ button {
   }
   .page-eyebrow {
     font-size: 9px;
-  }
-  .topbar-right .demo-pill {
-    font-size: 8px;
   }
   .timeline-hour {
     min-width: 40px;
