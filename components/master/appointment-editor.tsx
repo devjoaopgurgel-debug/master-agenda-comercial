@@ -23,6 +23,7 @@ import {
   TYPES,
   STATUSES,
   STATUS_LABEL,
+  OPPORTUNITY_STAGE_LABEL,
   type Profile,
   type Appointment,
   type Status,
@@ -36,6 +37,7 @@ export function AppointmentEditor({
   team,
   appointment: a,
   defaultDate,
+  defaultOpportunity = false,
   onClose,
   onSaved,
 }: {
@@ -43,6 +45,7 @@ export function AppointmentEditor({
   team: Profile[];
   appointment?: Appointment;
   defaultDate: string;
+  defaultOpportunity?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -70,6 +73,12 @@ export function AppointmentEditor({
   const [notes, setNotes] = useState(a?.notes || '');
   const [status, setStatus] = useState<Status>(a?.status || 'PENDENTE');
   const [reason, setReason] = useState(a?.reason || '');
+  const [isOpportunity, setIsOpportunity] = useState(
+    a?.is_opportunity ?? defaultOpportunity,
+  );
+  const [opportunityValue, setOpportunityValue] = useState(
+    a?.opportunity_value == null ? '' : String(a.opportunity_value),
+  );
   const [reminders, setReminders] = useState<number[]>(
     a?.reminder_minutes || [30],
   );
@@ -98,6 +107,8 @@ export function AppointmentEditor({
     notes,
     status,
     reason,
+    isOpportunity,
+    opportunityValue,
     reminders,
   });
   const [initial] = useState(snapshot);
@@ -134,6 +145,11 @@ export function AppointmentEditor({
           notes,
           status,
           reason,
+          is_opportunity: isOpportunity,
+          opportunity_value:
+            isOpportunity && opportunityValue !== ''
+              ? Number(opportunityValue)
+              : null,
           reminder_minutes: [...new Set(reminders)],
           version: a?.version,
           override_conflict: override,
@@ -371,6 +387,50 @@ export function AppointmentEditor({
                     />
                   </label>
                 )}
+                <div className="opportunity-field span-2">
+                  <label
+                    htmlFor="appointment-opportunity"
+                    className="opportunity-check"
+                  >
+                    <Checkbox
+                      id="appointment-opportunity"
+                      checked={isOpportunity}
+                      onCheckedChange={(checked) =>
+                        setIsOpportunity(checked === true)
+                      }
+                    />
+                    <span>
+                      <strong>Oportunidade</strong>
+                      <small>
+                        Inclua este compromisso no funil comercial.
+                      </small>
+                    </span>
+                  </label>
+                  {isOpportunity && (
+                    <div className="opportunity-details">
+                      <label>
+                        Valor da oportunidade (R$)
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          max="999999999999.99"
+                          step="0.01"
+                          placeholder="0,00"
+                          value={opportunityValue}
+                          onChange={(event) =>
+                            setOpportunityValue(event.target.value)
+                          }
+                        />
+                      </label>
+                      <p className="field-help">
+                        {a?.opportunity_stage
+                          ? `Etapa atual: ${OPPORTUNITY_STAGE_LABEL[a.opportunity_stage]}.`
+                          : 'Ao salvar, a oportunidade entrará em Prospecção.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
                 <label className="span-2">
                   Observações
                   <textarea
@@ -603,6 +663,11 @@ function fieldName(key: string) {
         status: 'Status',
         reason: 'Motivo',
         reminder_minutes: 'Lembretes',
+        is_opportunity: 'Oportunidade',
+        opportunity_stage: 'Etapa do funil',
+        opportunity_value: 'Valor da oportunidade',
+        opportunity_loss_reason: 'Justificativa da perda',
+        opportunity_closed_at: 'Fechamento comercial',
       } as Record<string, string>
     )[key] || key
   );
@@ -620,6 +685,16 @@ function displayValue(value: unknown, key: string, team: Profile[]) {
   if (key === 'owner_id')
     return team.find((t) => t.id === text)?.name || 'Responsável anterior';
   if (key === 'status') return STATUS_LABEL[text as Status] || text;
+  if (key === 'opportunity_stage')
+    return OPPORTUNITY_STAGE_LABEL[
+      text as keyof typeof OPPORTUNITY_STAGE_LABEL
+    ] || text;
+  if (key === 'is_opportunity') return text === 'true' ? 'Sim' : 'Não';
+  if (key === 'opportunity_value')
+    return Number(text).toLocaleString('pt-BR', {
+      style: 'currency',
+      currency: 'BRL',
+    });
   if (key.endsWith('_at')) return dayLabel(text) + ' ' + timeLabel(text);
   if (Array.isArray(value)) return value.join(', ') + ' min';
   return text;

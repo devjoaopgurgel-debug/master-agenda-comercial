@@ -1,0 +1,452 @@
+'use client';
+import { useMemo, useState } from 'react';
+import {
+  Baby,
+  BriefcaseBusiness,
+  CakeSlice,
+  GraduationCap,
+  GripVertical,
+  HeartHandshake,
+  LayoutGrid,
+  LoaderCircle,
+  Plus,
+} from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Picker, api } from './shared';
+import {
+  AREA_LABEL,
+  OPPORTUNITY_STAGES,
+  OPPORTUNITY_STAGE_LABEL,
+  dayLabel,
+  formatCurrency,
+  initials,
+  type Appointment,
+  type OpportunityStage,
+  type Profile,
+} from '@/lib/domain';
+
+const areaFilters = [
+  { value: '', label: 'Todas as áreas', icon: LayoutGrid },
+  { value: 'Corporativo', label: 'Corporativo', icon: BriefcaseBusiness },
+  { value: 'Batizado', label: 'Batizado', icon: Baby },
+  { value: 'Casamento', label: 'Casamento', icon: HeartHandshake },
+  { value: 'Aniversário', label: 'Aniversário', icon: CakeSlice },
+  { value: 'Formatura', label: 'Formatura', icon: GraduationCap },
+];
+
+export function Funnel({
+  appointments,
+  user,
+  category,
+  onCategory,
+  onOpen,
+  onCreate,
+  onReload,
+  onMessage,
+}: {
+  appointments: Appointment[];
+  user: Profile;
+  category: string;
+  onCategory: (category: string) => void;
+  onOpen: (appointment: Appointment) => void;
+  onCreate: () => void;
+  onReload: () => void;
+  onMessage: (message: string) => void;
+}) {
+  const rows = appointments.filter((appointment) => appointment.is_opportunity);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<OpportunityStage | null>(null);
+  const [mobileStage, setMobileStage] =
+    useState<OpportunityStage>('PROSPECCAO');
+  const [pending, setPending] = useState<{
+    appointment: Appointment;
+    stage: 'GANHO' | 'PERDA';
+  } | null>(null);
+  const won = rows.filter((row) => row.opportunity_stage === 'GANHO');
+  const lost = rows.filter((row) => row.opportunity_stage === 'PERDA');
+  const negotiating = rows.filter((row) =>
+    ['ORCAMENTO', 'NEGOCIACAO'].includes(row.opportunity_stage || ''),
+  );
+  const metrics = useMemo(
+    () => ({
+      total: rows.length,
+      negotiation: negotiating.reduce(
+        (sum, row) => sum + (row.opportunity_value || 0),
+        0,
+      ),
+      won: won.reduce(
+        (sum, row) => sum + (row.opportunity_value || 0),
+        0,
+      ),
+      conversion:
+        won.length + lost.length
+          ? (won.length / (won.length + lost.length)) * 100
+          : 0,
+    }),
+    [rows, negotiating, won, lost],
+  );
+
+  async function move(appointment: Appointment, stage: OpportunityStage) {
+    if (appointment.opportunity_stage === stage) return;
+    if (stage === 'GANHO' || stage === 'PERDA') {
+      setPending({ appointment, stage });
+      return;
+    }
+    try {
+      await api(`/api/opportunities/${appointment.id}/stage`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          stage,
+          value: appointment.opportunity_value,
+          reason: '',
+          version: appointment.version,
+        }),
+      });
+      onReload();
+      onMessage(
+        `${appointment.client} avançou para ${OPPORTUNITY_STAGE_LABEL[stage]}.`,
+      );
+    } catch (error) {
+      onMessage(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível atualizar a oportunidade.',
+      );
+    }
+  }
+
+  return (
+    <>
+      <div className="funnel-toolbar">
+        <fieldset
+          className="area-icon-filters"
+          aria-label="Filtrar funil por área comercial"
+        >
+          {areaFilters.map((filter) => {
+            const Icon = filter.icon;
+            const disabled =
+              user.role === 'VENDEDOR' &&
+              filter.value !== '' &&
+              filter.value !==
+                (user.commercial_area
+                  ? AREA_LABEL[user.commercial_area]
+                  : '');
+            return (
+              <button
+                type="button"
+                key={filter.label}
+                aria-label={`Filtrar por ${filter.label}`}
+                aria-pressed={category === filter.value}
+                title={filter.label}
+                disabled={disabled}
+                onClick={() => onCategory(filter.value)}
+              >
+                <Icon size={21} />
+              </button>
+            );
+          })}
+        </fieldset>
+        <p className="funnel-help">
+          Arraste os cartões ou use o seletor para avançar cada negociação.
+        </p>
+      </div>
+
+      <section className="commercial-kpis" aria-label="Resumo do funil">
+        <Metric label="Total de oportunidades" value={String(metrics.total)} />
+        <Metric
+          label="Valor em negociação"
+          value={formatCurrency(metrics.negotiation)}
+        />
+        <Metric label="Vendas ganhas" value={formatCurrency(metrics.won)} />
+        <Metric
+          label="Taxa de conversão"
+          value={`${Math.round(metrics.conversion)}%`}
+          help="Ganhos ÷ (ganhos + perdas)"
+        />
+      </section>
+
+      <div className="pipeline-mobile-tabs" aria-label="Etapas do funil">
+        {OPPORTUNITY_STAGES.map((stage) => (
+          <button
+            type="button"
+            key={stage}
+            aria-pressed={mobileStage === stage}
+            onClick={() => setMobileStage(stage)}
+          >
+            {OPPORTUNITY_STAGE_LABEL[stage]}
+            <span>
+              {rows.filter((row) => row.opportunity_stage === stage).length}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <div className="pipeline-board">
+        {OPPORTUNITY_STAGES.map((stage) => {
+          const stageRows = rows.filter(
+            (appointment) => appointment.opportunity_stage === stage,
+          );
+          const total = stageRows.reduce(
+            (sum, appointment) => sum + (appointment.opportunity_value || 0),
+            0,
+          );
+          return (
+            <section
+              key={stage}
+              className={`pipeline-column pipeline-${stage.toLowerCase()} ${
+                over === stage ? 'drag-over' : ''
+              } ${mobileStage === stage ? 'mobile-selected' : ''}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setOver(stage);
+              }}
+              onDragLeave={() => setOver(null)}
+              onDrop={(event) => {
+                event.preventDefault();
+                const appointment = rows.find((row) => row.id === dragging);
+                setDragging(null);
+                setOver(null);
+                if (appointment) void move(appointment, stage);
+              }}
+            >
+              <header>
+                <div>
+                  <span className="pipeline-dot" />
+                  <h2>{OPPORTUNITY_STAGE_LABEL[stage]}</h2>
+                  <b>{stageRows.length}</b>
+                </div>
+                <strong>{formatCurrency(total)}</strong>
+                {stage === 'PROSPECCAO' && (
+                  <button
+                    type="button"
+                    aria-label="Criar oportunidade"
+                    title="Criar oportunidade"
+                    onClick={onCreate}
+                  >
+                    <Plus size={17} />
+                  </button>
+                )}
+              </header>
+              <div className="pipeline-cards">
+                {stageRows.map((appointment) => (
+                  <article
+                    key={appointment.id}
+                    className={
+                      dragging === appointment.id
+                        ? 'opportunity-card dragging'
+                        : 'opportunity-card'
+                    }
+                  >
+                    <button
+                      type="button"
+                      draggable
+                      className="opportunity-card-main"
+                      onClick={() => onOpen(appointment)}
+                      onDragStart={(event) => {
+                        setDragging(appointment.id);
+                        event.dataTransfer.setData('text/plain', appointment.id);
+                        event.dataTransfer.effectAllowed = 'move';
+                      }}
+                      onDragEnd={() => {
+                        setDragging(null);
+                        setOver(null);
+                      }}
+                    >
+                      <span className="opportunity-card-top">
+                        <span>{appointment.type}</span>
+                        <GripVertical size={15} aria-hidden />
+                      </span>
+                      <strong>{appointment.client}</strong>
+                      <small>{appointment.category}</small>
+                      <b>{formatCurrency(appointment.opportunity_value)}</b>
+                      <span className="opportunity-date">
+                        {dayLabel(appointment.starts_at, {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                        })}
+                      </span>
+                      <span className="opportunity-owner">
+                        <i>{initials(appointment.owner_name)}</i>
+                        {appointment.owner_name}
+                      </span>
+                      {stage === 'PERDA' && (
+                        <em>{appointment.opportunity_loss_reason}</em>
+                      )}
+                    </button>
+                    <Picker
+                      label={`Alterar etapa de ${appointment.client}`}
+                      value={stage}
+                      onChange={(value) =>
+                        void move(appointment, value as OpportunityStage)
+                      }
+                      options={OPPORTUNITY_STAGES.map((value) => ({
+                        value,
+                        label: OPPORTUNITY_STAGE_LABEL[value],
+                      }))}
+                      className="stage-picker"
+                    />
+                  </article>
+                ))}
+                {!stageRows.length && (
+                  <div className="empty-pipeline-stage">
+                    Nenhuma oportunidade nesta etapa.
+                  </div>
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      {pending && (
+        <OpportunityStageDialog
+          appointment={pending.appointment}
+          stage={pending.stage}
+          onClose={() => setPending(null)}
+          onSaved={() => {
+            setPending(null);
+            onReload();
+            onMessage(
+              pending.stage === 'GANHO'
+                ? 'Venda registrada com sucesso.'
+                : 'Perda registrada com justificativa.',
+            );
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function Metric({
+  label,
+  value,
+  help,
+}: {
+  label: string;
+  value: string;
+  help?: string;
+}) {
+  return (
+    <div>
+      <span>{label}</span>
+      <strong>{value}</strong>
+      {help && <small>{help}</small>}
+    </div>
+  );
+}
+
+function OpportunityStageDialog({
+  appointment,
+  stage,
+  onClose,
+  onSaved,
+}: {
+  appointment: Appointment;
+  stage: 'GANHO' | 'PERDA';
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [value, setValue] = useState(
+    appointment.opportunity_value == null
+      ? ''
+      : String(appointment.opportunity_value),
+  );
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
+      <DialogContent className="master-dialog opportunity-stage-dialog">
+        <DialogTitle>
+          {stage === 'GANHO' ? 'Concluir venda' : 'Registrar perda'}
+        </DialogTitle>
+        <DialogDescription>
+          {appointment.client} · {appointment.category}. Esta alteração ficará
+          registrada no histórico.
+        </DialogDescription>
+        <form
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (stage === 'GANHO' && Number(value) <= 0) {
+              setError('Informe um valor maior que zero para concluir a venda.');
+              return;
+            }
+            if (stage === 'PERDA' && !reason.trim()) {
+              setError('Informe a justificativa da perda.');
+              return;
+            }
+            setBusy(true);
+            setError('');
+            try {
+              await api(`/api/opportunities/${appointment.id}/stage`, {
+                method: 'PATCH',
+                body: JSON.stringify({
+                  stage,
+                  value: value === '' ? null : Number(value),
+                  reason,
+                  version: appointment.version,
+                }),
+              });
+              onSaved();
+            } catch (cause) {
+              setError(
+                cause instanceof Error
+                  ? cause.message
+                  : 'Não foi possível atualizar a oportunidade.',
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            Valor da oportunidade {stage === 'GANHO' ? '*' : ''}
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="0.01"
+              required={stage === 'GANHO'}
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              placeholder="0,00"
+            />
+          </label>
+          {stage === 'PERDA' && (
+            <label>
+              Justificativa da perda *
+              <textarea
+                required
+                maxLength={2000}
+                rows={4}
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Informe por que a oportunidade foi perdida."
+              />
+            </label>
+          )}
+          {error && (
+            <p className="alert error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="editor-actions">
+            <button type="button" className="secondary" onClick={onClose}>
+              Voltar
+            </button>
+            <button className="primary" disabled={busy}>
+              {busy && <LoaderCircle className="spin" size={16} />}
+              Confirmar
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

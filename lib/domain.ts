@@ -36,6 +36,21 @@ export const AREA_LABEL: Record<Area, (typeof CATEGORIES)[number]> = {
   CORPORATIVO: 'Corporativo',
   ANIVERSARIO: 'Aniversário',
 };
+export const OPPORTUNITY_STAGES = [
+  'PROSPECCAO',
+  'ORCAMENTO',
+  'NEGOCIACAO',
+  'GANHO',
+  'PERDA',
+] as const;
+export type OpportunityStage = (typeof OPPORTUNITY_STAGES)[number];
+export const OPPORTUNITY_STAGE_LABEL: Record<OpportunityStage, string> = {
+  PROSPECCAO: 'Prospecção',
+  ORCAMENTO: 'Orçamento',
+  NEGOCIACAO: 'Negociação',
+  GANHO: 'Ganho',
+  PERDA: 'Perda',
+};
 export const ACCOUNT_STATUSES = [
   'CONVITE_PENDENTE',
   'ATIVO',
@@ -96,6 +111,11 @@ export type Appointment = {
   created_at: string;
   updated_at: string;
   google_event_id?: string | null;
+  is_opportunity: boolean;
+  opportunity_stage: OpportunityStage | null;
+  opportunity_value: number | null;
+  opportunity_loss_reason: string;
+  opportunity_closed_at: string | null;
 };
 export type History = {
   id: string;
@@ -138,6 +158,8 @@ export const appointmentSchema = z
       .default([30]),
     status: z.enum(STATUSES).default('PENDENTE'),
     reason: z.string().trim().max(2000).default(''),
+    is_opportunity: z.boolean().default(false),
+    opportunity_value: z.number().min(0).max(999999999999.99).nullable().default(null),
     override_conflict: z.boolean().default(false),
     version: z.number().int().positive().optional(),
   })
@@ -163,6 +185,12 @@ export const appointmentSchema = z
         message: 'Informe o motivo para continuar.',
         path: ['reason'],
       });
+    if (a.is_opportunity && a.opportunity_value !== null && a.opportunity_value < 0)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'O valor da oportunidade não pode ser negativo.',
+        path: ['opportunity_value'],
+      });
   });
 export const statusSchema = z
   .object({
@@ -175,6 +203,64 @@ export const statusSchema = z
     (v) => !['NAO_REALIZADA', 'CANCELADA'].includes(v.status) || !!v.reason,
     { message: 'Informe o motivo para continuar.', path: ['reason'] },
   );
+export const opportunityStageSchema = z
+  .object({
+    stage: z.enum(OPPORTUNITY_STAGES),
+    value: z.number().min(0).max(999999999999.99).nullable().default(null),
+    reason: z.string().trim().max(2000).default(''),
+    version: z.number().int().positive(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.stage === 'GANHO' && (!data.value || data.value <= 0))
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Informe um valor maior que zero para concluir a venda.',
+        path: ['value'],
+      });
+    if (data.stage === 'PERDA' && !data.reason)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Informe a justificativa da perda.',
+        path: ['reason'],
+      });
+  });
+export type SalesTarget = {
+  id: string | null;
+  seller_id: string;
+  seller_name: string;
+  seller_email: string;
+  commercial_area: Area;
+  year: number;
+  month: number;
+  amount: number;
+  has_target: boolean;
+  version: number | null;
+  realized: number;
+  won_contracts: number;
+  attainment: number | null;
+};
+export type TargetHistory = {
+  id: string;
+  actor_name: string;
+  changes: Record<string, { before: unknown; after: unknown }>;
+  created_at: string;
+  year: number;
+  month: number;
+};
+export type CommercialSummary = {
+  period: { from: string; to: string; label: string; closed: boolean };
+  total_sold: number;
+  average_ticket: number;
+  won_contracts: number;
+  team_target: number;
+  target_defined: boolean;
+  conversion_rate: number;
+  projection: number | null;
+  active_sellers: number;
+  opportunities: number;
+  sales: Appointment[];
+  ranking: SalesTarget[];
+};
 export function dateKey(value: Date | string = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Sao_Paulo',
@@ -189,6 +275,13 @@ export function timeLabel(value: string) {
     hour: '2-digit',
     minute: '2-digit',
   }).format(new Date(value));
+}
+export function formatCurrency(value: number | null | undefined) {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    minimumFractionDigits: 2,
+  }).format(value || 0);
 }
 export function dayLabel(
   value: Date | string,

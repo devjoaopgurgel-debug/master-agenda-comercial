@@ -36,6 +36,13 @@ import {
   validateInvitation,
   activateInvitation,
 } from '@/lib/server/invitations';
+import {
+  changeOpportunityStage,
+  commercialSummary,
+  listTargets,
+  saveTarget,
+  targetHistory,
+} from '@/lib/server/commercial';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ path: string[] }> };
@@ -100,6 +107,68 @@ async function handler(request: Request, context: Context) {
         method === 'PATCH'
       )
         result = await saveAppointment(user, await body(), path[1], true);
+      else if (
+        path[0] === 'opportunities' &&
+        path[2] === 'stage' &&
+        path.length === 3 &&
+        method === 'PATCH'
+      )
+        result = await changeOpportunityStage(user, path[1], await body());
+      else if (key === 'targets' && method === 'GET')
+        result = await listTargets(
+          user,
+          url.searchParams.get('year'),
+          url.searchParams.get('month'),
+        );
+      else if (
+        path[0] === 'targets' &&
+        path.length === 2 &&
+        method === 'PUT'
+      )
+        result = await saveTarget(user, path[1], await body());
+      else if (
+        path[0] === 'targets' &&
+        path[2] === 'history' &&
+        path.length === 3 &&
+        method === 'GET'
+      )
+        result = await targetHistory(user, path[1]);
+      else if (key === 'commercial/report' && method === 'GET')
+        result = await commercialSummary(user, url.searchParams);
+      else if (key === 'commercial/csv' && method === 'GET') {
+        const report = await commercialSummary(user, url.searchParams);
+        const data = [
+          [
+            'Cliente',
+            'Vendedor',
+            'Área',
+            'Evento',
+            'Valor',
+            'Data da venda',
+          ],
+          ...report.sales.map((sale) => [
+            sale.client,
+            sale.owner_name,
+            sale.category,
+            sale.type,
+            sale.opportunity_value || 0,
+            sale.opportunity_closed_at
+              ? new Date(sale.opportunity_closed_at).toISOString()
+              : '',
+          ]),
+        ];
+        return new Response(
+          '\uFEFF' + data.map((row) => row.map(csvCell).join(';')).join('\r\n'),
+          {
+            headers: {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition':
+                'attachment; filename="master-vendas.csv"',
+              'Cache-Control': 'no-store',
+            },
+          },
+        );
+      }
       else if (key === 'invitations' && method === 'GET')
         result = await listInvitations(user);
       else if (key === 'invitations' && method === 'POST')

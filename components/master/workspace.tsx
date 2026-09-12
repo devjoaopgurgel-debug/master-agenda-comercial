@@ -4,9 +4,11 @@ import Link from 'next/link';
 import {
   LayoutDashboard,
   CalendarDays,
-  KanbanSquare,
+  Funnel as FunnelIcon,
   Users,
   ChartNoAxesCombined,
+  BadgeDollarSign,
+  Target,
   Settings2,
   Plus,
   Search,
@@ -40,9 +42,10 @@ import { Brand } from './brand';
 import { Picker, api } from './shared';
 import { Dashboard } from './dashboard';
 import { CalendarView } from './calendar-view';
-import { Board } from './board';
-import { AppointmentEditor, StatusDialog } from './appointment-editor';
-import { Reports } from './reports';
+import { AppointmentEditor } from './appointment-editor';
+import { Funnel } from './funnel';
+import { TeamPerformance } from './team-performance';
+import { SalesReport, SalesView } from './sales';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
 import { Settings } from './settings';
@@ -60,16 +63,21 @@ import {
   dayLabel,
   type Profile,
   type Appointment,
-  type Status,
   type Notification,
 } from '@/lib/domain';
 const sections = [
   { id: 'painel', label: 'Visão geral', icon: LayoutDashboard },
   { id: 'agenda', label: 'Agenda', icon: CalendarDays },
-  { id: 'quadro', label: 'Quadro', icon: KanbanSquare },
+  { id: 'acompanhamento', label: 'Acompanhamento Equipe', icon: Target },
+  { id: 'funil', label: 'Funil', icon: FunnelIcon },
+  { id: 'vendas', label: 'Vendas', icon: BadgeDollarSign },
+  {
+    id: 'relatorio-vendas',
+    label: 'Relatório de Vendas',
+    icon: ChartNoAxesCombined,
+  },
   { id: 'equipe', label: 'Equipe', icon: Users },
   { id: 'convites', label: 'Convites', icon: Users },
-  { id: 'relatorios', label: 'Relatórios', icon: ChartNoAxesCombined },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
 ];
 export function Workspace({
@@ -83,6 +91,7 @@ export function Workspace({
     ? AREA_LABEL[user.commercial_area]
     : '';
   const isHome = section === 'painel' || section === 'inicio';
+  const appointmentContext = isHome || section === 'agenda' || section === 'funil';
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [category, setCategory] = useState('');
@@ -99,10 +108,8 @@ export function Workspace({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [editor, setEditor] = useState<Appointment | 'new' | null>(null);
+  const [createAsOpportunity, setCreateAsOpportunity] = useState(false);
   const [editDate, setEditDate] = useState(dateKey());
-  const [move, setMove] = useState<{ a: Appointment; status: Status } | null>(
-    null,
-  );
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [online, setOnline] = useState(true);
@@ -236,37 +243,24 @@ export function Workspace({
     ).catch(() => {});
     return () => lifecycle.abort();
   }, []);
-  function create(date = dateKey()) {
+  function create(date = dateKey(), opportunity = false) {
     setEditDate(date);
+    setCreateAsOpportunity(opportunity);
     setEditor('new');
-  }
-  async function changeStatus(a: Appointment, next: Status) {
-    if (a.status === next) return;
-    if (['NAO_REALIZADA', 'CANCELADA'].includes(next)) {
-      setMove({ a, status: next });
-      return;
-    }
-    try {
-      await api(`/api/appointments/${a.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: next, reason: '', version: a.version }),
-      });
-      reload();
-      setToast('Status atualizado.');
-    } catch (e) {
-      setToast(e instanceof Error ? e.message : 'Não foi possível atualizar.');
-    }
   }
   const sellerLabels: Record<string, string> = {
     painel: 'Início',
     agenda: 'Minha Agenda',
-    quadro: 'Meu Quadro',
-    relatorios: 'Meus Relatórios',
+    funil: 'Meu Funil',
+    vendas: 'Minhas Vendas',
+    'relatorio-vendas': 'Meus Relatórios',
     configuracoes: 'Meu Perfil',
   };
   const nav = sections
     .filter(
-      (s) => !['equipe', 'convites'].includes(s.id) || user.role === 'ADMIN',
+      (s) =>
+        !['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
+        user.role === 'ADMIN',
     )
     .map((s) =>
       user.role === 'ADMIN'
@@ -405,28 +399,31 @@ export function Workspace({
                     : 'Tudo pronto para acompanhar seus próximos compromissos.'
                   : {
                       agenda: 'Cada compromisso, no lugar certo.',
-                      quadro: 'Do primeiro contato à realização.',
+                      acompanhamento:
+                        'Metas claras e desempenho real da sua equipe.',
+                      funil: 'Do primeiro contato ao fechamento.',
+                      vendas: 'Contratos ganhos, organizados em um só lugar.',
+                      'relatorio-vendas':
+                        'Resultados comerciais por período e vendedor.',
                       equipe: 'As pessoas que fazem a Master acontecer.',
-                      relatorios:
-                        'Acompanhe o ritmo e os resultados do comercial.',
                       configuracoes:
                         'Suas conexões e preferências de trabalho.',
                     }[section]}
               </p>
             </div>
-            {!['configuracoes', 'equipe', 'convites'].includes(section) && (
+            {appointmentContext && (
               <button
                 className="primary new-appointment"
-                onClick={() => create()}
+                onClick={() => create(dateKey(), section === 'funil')}
               >
                 <Plus size={18} />
                 Novo compromisso
               </button>
             )}
           </div>
-          {!['configuracoes', 'equipe', 'convites'].includes(section) && (
+          {appointmentContext && (
             <>
-              {user.role === 'ADMIN' && (
+              {user.role === 'ADMIN' && section !== 'funil' && (
                 <nav
                   className="category-tabs"
                   aria-label="Categorias de evento"
@@ -466,7 +463,7 @@ export function Workspace({
                       ]}
                     />
                   )}
-                  <button
+                  {section !== 'funil' && <button
                     aria-expanded={filterOpen}
                     className={`secondary ${filterOpen ? 'filter-active' : ''}`}
                     onClick={() => setFilterOpen(!filterOpen)}
@@ -478,9 +475,10 @@ export function Workspace({
                     )}
                     <ChevronDown size={13} />
                   </button>
+                  }
                 </div>
               </div>
-              {filterOpen && (
+              {filterOpen && section !== 'funil' && (
                 <div className="extended-filters">
                   {user.role === 'ADMIN' && (
                     <Picker
@@ -590,13 +588,26 @@ export function Workspace({
                   onCreate={create}
                 />
               )}
-              {section === 'quadro' && (
-                <Board
+              {section === 'funil' && (
+                <Funnel
                   appointments={appointments}
+                  user={user}
+                  category={category}
+                  onCategory={setCategory}
                   onOpen={setEditor}
-                  onMove={changeStatus}
-                  onCreate={() => create()}
+                  onCreate={() => create(dateKey(), true)}
+                  onReload={reload}
+                  onMessage={setToast}
                 />
+              )}
+              {section === 'acompanhamento' && (
+                <TeamPerformance onMessage={setToast} />
+              )}
+              {section === 'vendas' && (
+                <SalesView user={user} team={team} onOpen={setEditor} />
+              )}
+              {section === 'relatorio-vendas' && (
+                <SalesReport user={user} team={team} onOpen={setEditor} />
               )}
               {section === 'convites' && <Invitations />}
               {section === 'equipe' && (
@@ -607,14 +618,6 @@ export function Workspace({
                     reload();
                     setToast('Equipe atualizada.');
                   }}
-                />
-              )}
-              {section === 'relatorios' && (
-                <Reports
-                  appointments={appointments}
-                  onOpen={setEditor}
-                  user={user}
-                  onMessage={setToast}
                 />
               )}
               {section === 'configuracoes' &&
@@ -636,7 +639,14 @@ export function Workspace({
         <nav className="mobile-bottom" aria-label="Navegação principal">
           {nav
             .filter((s) =>
-              ['painel', 'inicio', 'agenda', 'quadro', 'relatorios'].includes(
+              [
+                'painel',
+                'inicio',
+                'agenda',
+                'funil',
+                'vendas',
+                'relatorio-vendas',
+              ].includes(
                 s.id,
               ),
             )
@@ -658,23 +668,12 @@ export function Workspace({
           team={team}
           appointment={editor === 'new' ? undefined : editor}
           defaultDate={editDate}
+          defaultOpportunity={createAsOpportunity}
           onClose={() => setEditor(null)}
           onSaved={() => {
             setEditor(null);
             reload();
             setToast('Compromisso salvo com sucesso.');
-          }}
-        />
-      )}
-      {move && (
-        <StatusDialog
-          appointment={move.a}
-          status={move.status}
-          onClose={() => setMove(null)}
-          onSaved={() => {
-            setMove(null);
-            reload();
-            setToast('Status atualizado.');
           }}
         />
       )}

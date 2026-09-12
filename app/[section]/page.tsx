@@ -15,9 +15,11 @@ export default async function Section({
       'inicio',
       'convites',
       'agenda',
-      'quadro',
+      'acompanhamento',
+      'funil',
+      'vendas',
+      'relatorio-vendas',
       'equipe',
-      'relatorios',
       'configuracoes',
     ].includes(section)
   )
@@ -25,7 +27,7 @@ export default async function Section({
   const user = await sessionUser();
   if (!user) redirect('/');
   if (
-    ['equipe', 'convites', 'painel'].includes(section) &&
+    ['equipe', 'convites', 'acompanhamento', 'painel'].includes(section) &&
     user.role !== 'ADMIN'
   )
     redirect(landingFor(user));

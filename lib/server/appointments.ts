@@ -13,11 +13,15 @@ import {
   type History,
 } from '../domain';
 const appointmentColumns =
-  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at';
+  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at,is_opportunity,opportunity_stage,opportunity_value,opportunity_loss_reason,opportunity_closed_at';
 const projection =
   appointmentColumns
     .split(',')
-    .map((column) => `a.${column}`)
+    .map((column) =>
+      column === 'opportunity_value'
+        ? 'a.opportunity_value::float8 AS opportunity_value'
+        : `a.${column}`,
+    )
     .join(',') + ',p.name AS owner_name';
 export async function listAppointments(user: Profile, params: URLSearchParams) {
   const filters = ['true'];
@@ -33,6 +37,10 @@ export async function listAppointments(user: Profile, params: URLSearchParams) {
   if (category) add('a.category=?', z.enum(CATEGORIES).parse(category));
   if (type) add('a.type=?', z.enum(TYPES).parse(type));
   if (status) add('a.status=?', z.enum(STATUSES).parse(status));
+  if (params.get('opportunity') === 'true')
+    filters.push('a.is_opportunity=true');
+  else if (params.has('opportunity') && params.get('opportunity') !== 'false')
+    throw new HttpError(400, 'Filtro de oportunidade inválido.');
   if (owner) add('a.owner_id=?', z.uuid().parse(owner));
   const from = params.get('from');
   const to = params.get('to');
@@ -108,6 +116,10 @@ export async function saveAppointment(
               ...previous,
               starts_at: new Date(previous!.starts_at).toISOString(),
               ends_at: new Date(previous!.ends_at).toISOString(),
+              opportunity_value:
+                previous!.opportunity_value == null
+                  ? null
+                  : Number(previous!.opportunity_value),
               ...statusData,
             }
           : input,
@@ -178,8 +190,40 @@ export async function saveAppointment(
         'reminder_minutes',
         'status',
         'reason',
+        'is_opportunity',
+        'opportunity_stage',
+        'opportunity_value',
+        'opportunity_loss_reason',
+        'opportunity_closed_at',
       ] as const;
-      const values: unknown[] = keys.map((key) => data[key]);
+      const opportunityStage = data.is_opportunity
+        ? previous?.is_opportunity
+          ? previous.opportunity_stage || 'PROSPECCAO'
+          : 'PROSPECCAO'
+        : null;
+      const opportunityValue = data.is_opportunity
+        ? data.opportunity_value
+        : null;
+      const rowData = {
+        ...data,
+        opportunity_stage: opportunityStage,
+        opportunity_value: opportunityValue,
+        opportunity_loss_reason: data.is_opportunity
+          ? previous?.opportunity_loss_reason || ''
+          : '',
+        opportunity_closed_at: data.is_opportunity
+          ? previous?.opportunity_closed_at || null
+          : null,
+      };
+      if (
+        opportunityStage === 'GANHO' &&
+        (!opportunityValue || opportunityValue <= 0)
+      )
+        throw new HttpError(
+          400,
+          'Informe um valor maior que zero para manter a oportunidade como ganha.',
+        );
+      const values: unknown[] = keys.map((key) => rowData[key]);
       let result: Appointment;
       if (id) {
         values.push(id);
@@ -197,7 +241,14 @@ export async function saveAppointment(
           )
         ).rows[0];
       }
-      return { ...result, owner_name: owner.name };
+      return {
+        ...result,
+        opportunity_value:
+          result.opportunity_value == null
+            ? null
+            : Number(result.opportunity_value),
+        owner_name: owner.name,
+      };
     },
     true,
   );
