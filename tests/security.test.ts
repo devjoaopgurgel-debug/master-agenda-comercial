@@ -27,8 +27,6 @@ import {
   token,
   digest,
   requireOrigin,
-  encrypt,
-  decrypt,
 } from '../lib/server/security';
 import {
   createInvitation,
@@ -387,14 +385,6 @@ void test('untrusted meeting links rejected and CSV formulas escaped', () => {
     false,
   );
   assert.equal(csvCell('=SUM(A1:A2)'), `"'=SUM(A1:A2)"`);
-});
-void test('Google tokens encrypted with authenticated encryption', () => {
-  process.env.TOKEN_ENCRYPTION_KEY = 'ab'.repeat(32);
-  const input = { refresh_token: 'test-only-token' };
-  const value = encrypt(input);
-  assert(!value.includes(input.refresh_token));
-  assert.deepEqual(decrypt(value), input);
-  assert.throws(() => decrypt(value.slice(0, -5) + 'AAAAA'));
 });
 void test('Geral is a consolidated filter and is never persisted as a commercial category', async () => {
   await assert.rejects(

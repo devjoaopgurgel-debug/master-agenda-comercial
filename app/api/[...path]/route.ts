@@ -5,7 +5,6 @@ import {
   forgot,
   resetPassword,
   requireUser,
-  requireAdmin,
 } from '@/lib/server/auth';
 import { HttpError, requireOrigin } from '@/lib/server/security';
 import {
@@ -23,15 +22,8 @@ import {
   archivePreview,
   archiveMember,
 } from '@/lib/server/team';
-import { asUser, database } from '@/lib/server/db';
+import { asUser } from '@/lib/server/db';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
-import {
-  integrationStatus,
-  startGoogle,
-  googleCallback,
-  disconnectGoogle,
-  exportSheets,
-} from '@/lib/server/google';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
   createInvitation,
@@ -230,34 +222,6 @@ async function handler(request: Request, context: Context) {
           ),
         );
         result = { ok: true };
-      } else if (key === 'integrations' && method === 'GET')
-        result = await integrationStatus(user);
-      else if (key === 'google/connect' && method === 'POST')
-        result = { url: await startGoogle(user) };
-      else if (key === 'google/callback' && method === 'GET') {
-        await googleCallback(user, url.searchParams);
-        return Response.redirect(
-          new URL('/configuracoes?google=connected', request.url),
-        );
-      } else if (key === 'google/disconnect' && method === 'POST')
-        result = await disconnectGoogle(user);
-      else if (key === 'google/sync' && method === 'POST') {
-        await (
-          await database()
-        ).query(
-          `INSERT INTO integration_jobs(appointment_id,user_id,version) SELECT id,owner_id,version FROM appointments WHERE owner_id=$1 ON CONFLICT(appointment_id,user_id,version,action) DO UPDATE SET completed_at=NULL,available_at=now(),attempts=0`,
-          [user.id],
-        );
-        result = {
-          message:
-            'Sincronização solicitada. O agendador processará os compromissos.',
-        };
-      } else if (key === 'reports/sheets' && method === 'POST') {
-        requireAdmin(user);
-        result = await exportSheets(
-          user,
-          await listAppointments(user, url.searchParams),
-        );
       } else if (key === 'reports/csv' && method === 'GET') {
         const rows = await listAppointments(user, url.searchParams);
         const data = [
