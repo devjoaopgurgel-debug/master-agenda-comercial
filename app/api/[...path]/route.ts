@@ -12,12 +12,16 @@ import {
   listAppointments,
   getAppointment,
   saveAppointment,
+  deleteAppointment,
+  listDeletedAppointments,
 } from '@/lib/server/appointments';
 import {
   listTeam,
   saveMember,
   revokeSessions,
   teamHistory,
+  archivePreview,
+  archiveMember,
 } from '@/lib/server/team';
 import { asUser, database } from '@/lib/server/db';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
@@ -88,6 +92,8 @@ async function handler(request: Request, context: Context) {
         result = await listAppointments(user, url.searchParams);
       else if (key === 'appointments' && method === 'POST')
         result = await saveAppointment(user, await body());
+      else if (key === 'appointments/deleted' && method === 'GET')
+        result = await listDeletedAppointments(user);
       else if (
         path[0] === 'appointments' &&
         path.length === 2 &&
@@ -100,6 +106,12 @@ async function handler(request: Request, context: Context) {
         method === 'PUT'
       )
         result = await saveAppointment(user, await body(), path[1]);
+      else if (
+        path[0] === 'appointments' &&
+        path.length === 2 &&
+        method === 'DELETE'
+      )
+        result = await deleteAppointment(user, path[1], await body());
       else if (
         path[0] === 'appointments' &&
         path[2] === 'status' &&
@@ -120,11 +132,7 @@ async function handler(request: Request, context: Context) {
           url.searchParams.get('year'),
           url.searchParams.get('month'),
         );
-      else if (
-        path[0] === 'targets' &&
-        path.length === 2 &&
-        method === 'PUT'
-      )
+      else if (path[0] === 'targets' && path.length === 2 && method === 'PUT')
         result = await saveTarget(user, path[1], await body());
       else if (
         path[0] === 'targets' &&
@@ -138,14 +146,7 @@ async function handler(request: Request, context: Context) {
       else if (key === 'commercial/csv' && method === 'GET') {
         const report = await commercialSummary(user, url.searchParams);
         const data = [
-          [
-            'Cliente',
-            'Vendedor',
-            'Área',
-            'Evento',
-            'Valor',
-            'Data da venda',
-          ],
+          ['Cliente', 'Vendedor', 'Área', 'Evento', 'Valor', 'Data da venda'],
           ...report.sales.map((sale) => [
             sale.client,
             sale.owner_name,
@@ -162,14 +163,12 @@ async function handler(request: Request, context: Context) {
           {
             headers: {
               'Content-Type': 'text/csv; charset=utf-8',
-              'Content-Disposition':
-                'attachment; filename="master-vendas.csv"',
+              'Content-Disposition': 'attachment; filename="master-vendas.csv"',
               'Cache-Control': 'no-store',
             },
           },
         );
-      }
-      else if (key === 'invitations' && method === 'GET')
+      } else if (key === 'invitations' && method === 'GET')
         result = await listInvitations(user);
       else if (key === 'invitations' && method === 'POST')
         result = await createInvitation(user, await body());
@@ -184,6 +183,15 @@ async function handler(request: Request, context: Context) {
           path[1],
           path[2] as 'resend' | 'cancel',
         );
+      else if (
+        path[0] === 'team' &&
+        path.length === 3 &&
+        path[2] === 'archive-preview' &&
+        method === 'GET'
+      )
+        result = await archivePreview(user, path[1]);
+      else if (path[0] === 'team' && path.length === 2 && method === 'DELETE')
+        result = await archiveMember(user, path[1], await body());
       else if (
         path[0] === 'team' &&
         path.length === 3 &&
@@ -324,4 +332,10 @@ async function handler(request: Request, context: Context) {
     );
   }
 }
-export { handler as GET, handler as POST, handler as PUT, handler as PATCH };
+export {
+  handler as GET,
+  handler as POST,
+  handler as PUT,
+  handler as PATCH,
+  handler as DELETE,
+};

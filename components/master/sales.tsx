@@ -26,6 +26,7 @@ import {
   dateKey,
   dayLabel,
   formatCurrency,
+  profileAreas,
   type Appointment,
   type CommercialSummary,
   type Profile,
@@ -69,10 +70,11 @@ function sellerOptions(team: Profile[]) {
   ];
 }
 
-function areaOptions() {
+function areaOptions(user: Profile) {
+  const areas = user.role === 'ADMIN' ? AREAS : profileAreas(user);
   return [
-    { value: '', label: 'Todas as áreas' },
-    ...AREAS.map((area) => ({
+    { value: '', label: 'Geral' },
+    ...areas.map((area) => ({
       value: AREA_LABEL[area],
       label: AREA_LABEL[area],
     })),
@@ -92,7 +94,9 @@ function SummaryMetric({
 }) {
   return (
     <div className="commercial-metric">
-      <i><Icon size={22} /></i>
+      <i>
+        <Icon size={22} />
+      </i>
       <span>
         <small>{label}</small>
         <strong>{value}</strong>
@@ -121,7 +125,15 @@ function SalesTable({
       <Table className="master-table sales-table">
         <TableHeader>
           <TableRow>
-            {['Cliente', 'Vendedor', 'Área', 'Evento', 'Valor', 'Data da venda', ''].map((heading, index) => (
+            {[
+              'Cliente',
+              'Vendedor',
+              'Área',
+              'Evento',
+              'Valor',
+              'Data da venda',
+              '',
+            ].map((heading, index) => (
               <TableHead key={`${heading}-${index}`}>{heading}</TableHead>
             ))}
           </TableRow>
@@ -130,15 +142,39 @@ function SalesTable({
           {rows.map((sale) => (
             <TableRow key={sale.id}>
               <TableCell>
-                <button className="table-link" onClick={() => onOpen(sale)}>{sale.client}</button>
-                <span className="table-subtext">{sale.phone || 'Sem telefone'}</span>
+                <button className="table-link" onClick={() => onOpen(sale)}>
+                  {sale.client}
+                </button>
+                <span className="table-subtext">
+                  {sale.phone || 'Sem telefone'}
+                </span>
               </TableCell>
               <TableCell>{sale.owner_name}</TableCell>
-              <TableCell><span className="area-pill">{sale.category}</span></TableCell>
+              <TableCell>
+                <span className="area-pill">{sale.category}</span>
+              </TableCell>
               <TableCell>{sale.type}</TableCell>
-              <TableCell><strong>{formatCurrency(sale.opportunity_value)}</strong></TableCell>
-              <TableCell>{sale.opportunity_closed_at ? dayLabel(sale.opportunity_closed_at, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—'}</TableCell>
-              <TableCell><button className="icon-button" aria-label={`Abrir ${sale.client}`} onClick={() => onOpen(sale)}><ArrowUpRight size={15} /></button></TableCell>
+              <TableCell>
+                <strong>{formatCurrency(sale.opportunity_value)}</strong>
+              </TableCell>
+              <TableCell>
+                {sale.opportunity_closed_at
+                  ? dayLabel(sale.opportunity_closed_at, {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                    })
+                  : '—'}
+              </TableCell>
+              <TableCell>
+                <button
+                  className="icon-button"
+                  aria-label={`Abrir ${sale.client}`}
+                  onClick={() => onOpen(sale)}
+                >
+                  <ArrowUpRight size={15} />
+                </button>
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -163,6 +199,7 @@ export function SalesView({
   const [category, setCategory] = useState('');
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
+  const showAreaFilter = user.role === 'ADMIN' || profileAreas(user).length > 1;
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search.trim()), 250);
     return () => clearTimeout(timer);
@@ -182,35 +219,119 @@ export function SalesView({
         {user.role === 'ADMIN' && (
           <div className="filter-control">
             <span>Vendedor</span>
-            <Picker label="Filtrar vendas por vendedor" value={owner} onChange={setOwner} options={sellerOptions(team)} />
+            <Picker
+              label="Filtrar vendas por vendedor"
+              value={owner}
+              onChange={setOwner}
+              options={sellerOptions(team)}
+            />
           </div>
         )}
-        <div className="filter-control">
-          <span>Área comercial</span>
-          <Picker label="Filtrar vendas por área" value={category} onChange={setCategory} options={areaOptions()} />
-        </div>
-        <label>De<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-        <label>Até<input type="date" min={from} value={to} onChange={(event) => setTo(event.target.value)} /></label>
+        {showAreaFilter && (
+          <div className="filter-control">
+            <span>Área comercial</span>
+            <Picker
+              label="Filtrar vendas por área"
+              value={category}
+              onChange={setCategory}
+              options={areaOptions(user)}
+            />
+          </div>
+        )}
+        <label>
+          De
+          <input
+            type="date"
+            value={from}
+            onChange={(event) => setFrom(event.target.value)}
+          />
+        </label>
+        <label>
+          Até
+          <input
+            type="date"
+            min={from}
+            value={to}
+            onChange={(event) => setTo(event.target.value)}
+          />
+        </label>
         <label className="sales-search">
           Cliente
-          <span><Search size={15} /><input maxLength={150} placeholder="Buscar cliente..." value={search} onChange={(event) => setSearch(event.target.value)} /></span>
+          <span>
+            <Search size={15} />
+            <input
+              maxLength={150}
+              placeholder="Buscar cliente..."
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </span>
         </label>
       </div>
-      {!valid && <p className="alert error">A data final deve ser igual ou posterior à inicial.</p>}
-      {error && <p className="alert error" role="alert">{error} <button onClick={retry}>Tentar novamente</button></p>}
-      {loading && <div className="refresh-indicator"><LoaderCircle size={14} className="spin" />Atualizando vendas…</div>}
+      {!valid && (
+        <p className="alert error">
+          A data final deve ser igual ou posterior à inicial.
+        </p>
+      )}
+      {error && (
+        <p className="alert error" role="alert">
+          {error} <button onClick={retry}>Tentar novamente</button>
+        </p>
+      )}
+      {loading && (
+        <div className="refresh-indicator">
+          <LoaderCircle size={14} className="spin" />
+          Atualizando vendas…
+        </div>
+      )}
       {data && valid && (
         <>
-          <section className="commercial-kpis sales-kpis" aria-label="Resumo de vendas">
-            <SummaryMetric icon={WalletCards} label="Total vendido" value={formatCurrency(data.total_sold)} />
-            <SummaryMetric icon={FileCheck2} label="Contratos fechados" value={String(data.won_contracts)} />
-            <SummaryMetric icon={TrendingUp} label="Ticket médio" value={formatCurrency(data.average_ticket)} />
-            <SummaryMetric icon={Target} label="Conversão" value={`${Math.round(data.conversion_rate)}%`} help="Ganhos ÷ (ganhos + perdas)" />
+          <section
+            className="commercial-kpis sales-kpis"
+            aria-label="Resumo de vendas"
+          >
+            <SummaryMetric
+              icon={WalletCards}
+              label={
+                user.role === 'ADMIN' ? 'Total vendido' : 'Vendido por mim'
+              }
+              value={formatCurrency(data.total_sold)}
+            />
+            <SummaryMetric
+              icon={FileCheck2}
+              label="Contratos fechados"
+              value={String(data.won_contracts)}
+            />
+            <SummaryMetric
+              icon={TrendingUp}
+              label="Ticket médio"
+              value={formatCurrency(data.average_ticket)}
+            />
+            <SummaryMetric
+              icon={Target}
+              label="Conversão"
+              value={`${Math.round(data.conversion_rate)}%`}
+              help="Ganhos ÷ (ganhos + perdas)"
+            />
           </section>
           <section className="panel sales-panel">
             <div className="panel-heading">
-              <div><h2>{user.role === 'ADMIN' ? 'Vendas da equipe' : 'Minhas vendas'}</h2><p>{data.period.label} · dados de oportunidades ganhas.</p></div>
-              <a className={`secondary ${data.sales.length ? '' : 'disabled'}`} aria-disabled={!data.sales.length} href={data.sales.length ? `/api/commercial/csv?${query}` : undefined}><Download size={16} />Exportar CSV</a>
+              <div>
+                <h2>
+                  {user.role === 'ADMIN' ? 'Vendas da equipe' : 'Minhas vendas'}
+                </h2>
+                <p>{data.period.label} · dados de oportunidades ganhas.</p>
+              </div>
+              <a
+                className={`secondary ${data.sales.length ? '' : 'disabled'}`}
+                aria-disabled={!data.sales.length}
+                href={
+                  data.sales.length ? `/api/commercial/csv?${query}` : undefined
+                }
+              >
+                <Download size={16} />
+                Exportar CSV
+              </a>
             </div>
             <SalesTable rows={data.sales} onOpen={onOpen} />
           </section>
@@ -237,6 +358,7 @@ export function SalesReport({
   const [to, setTo] = useState(today);
   const [owner, setOwner] = useState('');
   const [category, setCategory] = useState('');
+  const showAreaFilter = user.role === 'ADMIN' || profileAreas(user).length > 1;
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -254,7 +376,9 @@ export function SalesReport({
     return params.toString();
   }, [mode, year, month, from, to, owner, category, user.role]);
   const { data, loading, error, retry } = useCommercialReport(query);
-  const years = Array.from({ length: 7 }, (_, index) => String(Number(today.slice(0, 4)) - 4 + index));
+  const years = Array.from({ length: 7 }, (_, index) =>
+    String(Number(today.slice(0, 4)) - 4 + index),
+  );
   const months = [
     'Janeiro',
     'Fevereiro',
@@ -269,94 +393,380 @@ export function SalesReport({
     'Novembro',
     'Dezembro',
   ];
-  const attainment = data?.target_defined && data.team_target > 0
-    ? (data.total_sold / data.team_target) * 100
-    : null;
+  const attainment =
+    data?.target_defined && data.team_target > 0
+      ? (data.total_sold / data.team_target) * 100
+      : null;
   return (
     <>
       <div className="report-filter-grid">
         {user.role === 'ADMIN' && (
           <div className="filter-control">
             <span>Vendedor</span>
-            <Picker label="Filtrar relatório por vendedor" value={owner} onChange={setOwner} options={sellerOptions(team)} />
+            <Picker
+              label="Filtrar relatório por vendedor"
+              value={owner}
+              onChange={setOwner}
+              options={sellerOptions(team)}
+            />
           </div>
         )}
         <div className="filter-control period-control">
           <span>Período</span>
           <div className="period-modes">
-            {([['year', 'Ano'], ['month', 'Mês'], ['custom', 'Personalizado']] as const).map(([value, label]) => (
-              <button type="button" aria-pressed={mode === value} onClick={() => setMode(value)} key={value}>{label}</button>
+            {(
+              [
+                ['year', 'Ano'],
+                ['month', 'Mês'],
+                ['custom', 'Personalizado'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                type="button"
+                aria-pressed={mode === value}
+                onClick={() => setMode(value)}
+                key={value}
+              >
+                {label}
+              </button>
             ))}
           </div>
         </div>
         {mode !== 'custom' ? (
           <>
-            <div className="filter-control"><span>Ano</span><Picker label="Ano do relatório" value={year} onChange={setYear} options={years.map((value) => ({ value, label: value }))} /></div>
-            {mode === 'month' && <div className="filter-control"><span>Mês</span><Picker label="Mês do relatório" value={month} onChange={setMonth} options={months.map((label, index) => ({ value: String(index + 1), label }))} /></div>}
+            <div className="filter-control">
+              <span>Ano</span>
+              <Picker
+                label="Ano do relatório"
+                value={year}
+                onChange={setYear}
+                options={years.map((value) => ({ value, label: value }))}
+              />
+            </div>
+            {mode === 'month' && (
+              <div className="filter-control">
+                <span>Mês</span>
+                <Picker
+                  label="Mês do relatório"
+                  value={month}
+                  onChange={setMonth}
+                  options={months.map((label, index) => ({
+                    value: String(index + 1),
+                    label,
+                  }))}
+                />
+              </div>
+            )}
           </>
         ) : (
           <>
-            <label>De<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-            <label>Até<input type="date" min={from} value={to} onChange={(event) => setTo(event.target.value)} /></label>
+            <label>
+              De
+              <input
+                type="date"
+                value={from}
+                onChange={(event) => setFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              Até
+              <input
+                type="date"
+                min={from}
+                value={to}
+                onChange={(event) => setTo(event.target.value)}
+              />
+            </label>
           </>
         )}
-        <div className="filter-control"><span>Área comercial</span><Picker label="Filtrar relatório por área" value={category} onChange={setCategory} options={areaOptions()} /></div>
+        {showAreaFilter && (
+          <div className="filter-control">
+            <span>Área comercial</span>
+            <Picker
+              label="Filtrar relatório por área"
+              value={category}
+              onChange={setCategory}
+              options={areaOptions(user)}
+            />
+          </div>
+        )}
       </div>
-      {!valid && <p className="alert error">A data final deve ser igual ou posterior à inicial.</p>}
-      {error && <p className="alert error" role="alert">{error} <button onClick={retry}>Tentar novamente</button></p>}
-      {loading && <div className="refresh-indicator"><LoaderCircle size={14} className="spin" />Atualizando relatório…</div>}
+      {!valid && (
+        <p className="alert error">
+          A data final deve ser igual ou posterior à inicial.
+        </p>
+      )}
+      {error && (
+        <p className="alert error" role="alert">
+          {error} <button onClick={retry}>Tentar novamente</button>
+        </p>
+      )}
+      {loading && (
+        <div className="refresh-indicator">
+          <LoaderCircle size={14} className="spin" />
+          Atualizando relatório…
+        </div>
+      )}
       {data && valid && (
         <>
-          <section className="commercial-kpis report-summary" aria-label="Indicadores de vendas">
-            <SummaryMetric icon={WalletCards} label="Total vendido" value={formatCurrency(data.total_sold)} />
-            <SummaryMetric icon={TrendingUp} label="Ticket médio" value={formatCurrency(data.average_ticket)} />
-            <SummaryMetric icon={FileCheck2} label="Contratos fechados" value={String(data.won_contracts)} />
-            <SummaryMetric icon={Target} label="Meta do período" value={data.target_defined ? formatCurrency(data.team_target) : 'Não definida'} help={attainment === null ? 'Cadastre metas mensais' : `${Math.round(attainment)}% atingida`} />
+          <section
+            className="commercial-kpis report-summary"
+            aria-label="Indicadores de vendas"
+          >
+            <SummaryMetric
+              icon={WalletCards}
+              label={
+                user.role === 'ADMIN' ? 'Total vendido' : 'Vendido por mim'
+              }
+              value={formatCurrency(data.total_sold)}
+            />
+            <SummaryMetric
+              icon={TrendingUp}
+              label={
+                user.role === 'ADMIN' ? 'Ticket médio' : 'Meu ticket médio'
+              }
+              value={formatCurrency(data.average_ticket)}
+            />
+            <SummaryMetric
+              icon={FileCheck2}
+              label={
+                user.role === 'ADMIN'
+                  ? 'Contratos fechados'
+                  : 'Meus contratos fechados'
+              }
+              value={String(data.won_contracts)}
+            />
+            <SummaryMetric
+              icon={Target}
+              label={user.role === 'ADMIN' ? 'Meta do período' : 'Minha meta'}
+              value={
+                data.target_defined
+                  ? formatCurrency(data.team_target)
+                  : 'Não definida'
+              }
+              help={
+                attainment === null
+                  ? 'Sem meta no período'
+                  : `${Math.round(attainment)}% atingida`
+              }
+            />
           </section>
 
           <div className="sales-section-heading">
-            <div><h2>Gestão de vendas</h2><p>Visão consolidada do desempenho no período selecionado.</p></div>
-            <a className={`secondary ${data.sales.length ? '' : 'disabled'}`} aria-disabled={!data.sales.length} href={data.sales.length ? `/api/commercial/csv?${query}` : undefined}><Download size={16} />Exportar CSV</a>
+            <div>
+              <h2>
+                {user.role === 'ADMIN' ? 'Gestão de vendas' : 'Meu desempenho'}
+              </h2>
+              <p>
+                {user.role === 'ADMIN'
+                  ? 'Visão consolidada do desempenho no período selecionado.'
+                  : `Seus resultados em ${data.period.label.toLowerCase()}.`}
+              </p>
+            </div>
+            <a
+              className={`secondary ${data.sales.length ? '' : 'disabled'}`}
+              aria-disabled={!data.sales.length}
+              href={
+                data.sales.length ? `/api/commercial/csv?${query}` : undefined
+              }
+            >
+              <Download size={16} />
+              Exportar CSV
+            </a>
           </div>
-          <section className="management-cards">
-            <SummaryMetric icon={Users} label="Equipe" value={String(data.active_sellers)} help="vendedores ativos" />
-            <SummaryMetric icon={WalletCards} label="Vendido pela equipe" value={formatCurrency(data.total_sold)} help={data.period.label} />
-            <SummaryMetric icon={Target} label="Meta da equipe" value={data.target_defined ? formatCurrency(data.team_target) : 'Não definida'} help={attainment === null ? 'Sem meta no período' : `${Math.round(attainment)}% de atingimento`} />
-            <SummaryMetric icon={TrendingUp} label="Projeção da equipe" value={data.projection === null ? '—' : formatCurrency(data.projection)} help={data.period.closed ? 'Período encerrado' : data.projection === null ? 'Disponível no período atual' : 'Com base no ritmo atual'} />
-          </section>
+          {user.role === 'ADMIN' ? (
+            <section className="management-cards">
+              <SummaryMetric
+                icon={Users}
+                label="Equipe"
+                value={String(data.active_sellers)}
+                help="vendedores ativos"
+              />
+              <SummaryMetric
+                icon={WalletCards}
+                label="Vendido pela equipe"
+                value={formatCurrency(data.total_sold)}
+                help={data.period.label}
+              />
+              <SummaryMetric
+                icon={Target}
+                label="Meta da equipe"
+                value={
+                  data.target_defined
+                    ? formatCurrency(data.team_target)
+                    : 'Não definida'
+                }
+                help={
+                  attainment === null
+                    ? 'Sem meta no período'
+                    : `${Math.round(attainment)}% de atingimento`
+                }
+              />
+              <SummaryMetric
+                icon={TrendingUp}
+                label="Projeção da equipe"
+                value={
+                  data.projection === null
+                    ? '—'
+                    : formatCurrency(data.projection)
+                }
+                help={
+                  data.period.closed
+                    ? 'Período encerrado'
+                    : data.projection === null
+                      ? 'Disponível no período atual'
+                      : 'Com base no ritmo atual'
+                }
+              />
+            </section>
+          ) : (
+            <section className="management-cards">
+              <SummaryMetric
+                icon={Target}
+                label="Atingimento"
+                value={attainment === null ? '—' : `${Math.round(attainment)}%`}
+                help="da minha meta"
+              />
+              <SummaryMetric
+                icon={TrendingUp}
+                label="Minha conversão"
+                value={`${Math.round(data.conversion_rate)}%`}
+                help="ganhos ÷ encerradas"
+              />
+              <SummaryMetric
+                icon={WalletCards}
+                label="Minhas vendas"
+                value={formatCurrency(data.total_sold)}
+                help={data.period.label}
+              />
+              <SummaryMetric
+                icon={FileCheck2}
+                label="Meus contratos"
+                value={String(data.won_contracts)}
+                help="fechados no período"
+              />
+            </section>
+          )}
 
           <div className="sales-report-grid">
-            <section className="panel ranking-panel">
-              <div className="panel-heading"><div><h2>Ranking de vendedores</h2><p>Ordenado pelo atingimento da meta.</p></div></div>
-              {data.ranking.length ? (
-                <div className="commercial-table-wrap">
-                  <Table className="master-table">
-                    <TableHeader><TableRow>{['#', 'Vendedor', 'Área', 'Vendido', 'Meta', 'Atingimento'].map((heading) => <TableHead key={heading}>{heading}</TableHead>)}</TableRow></TableHeader>
-                    <TableBody>
-                      {data.ranking.map((row, index) => (
-                        <TableRow key={row.seller_id}>
-                          <TableCell><span className="rank-number">{index + 1}</span></TableCell>
-                          <TableCell><strong>{row.seller_name}</strong></TableCell>
-                          <TableCell>{AREA_LABEL[row.commercial_area]}</TableCell>
-                          <TableCell><strong>{formatCurrency(row.realized)}</strong></TableCell>
-                          <TableCell>{row.has_target ? formatCurrency(row.amount) : <span className="target-missing">Meta não definida</span>}</TableCell>
-                          <TableCell>{row.attainment === null ? '—' : <span className="ranking-progress"><i><b style={{ width: `${Math.min(100, row.attainment)}%` }} /></i><strong>{Math.round(row.attainment)}%</strong></span>}</TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+            {user.role === 'ADMIN' && (
+              <section className="panel ranking-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Ranking de vendedores</h2>
+                    <p>Ordenado pelo atingimento da meta.</p>
+                  </div>
                 </div>
-              ) : <Empty title="Ranking ainda vazio." description="Ative vendedores e defina suas metas para acompanhar o desempenho." />}
-            </section>
+                {data.ranking.length ? (
+                  <div className="commercial-table-wrap">
+                    <Table className="master-table">
+                      <TableHeader>
+                        <TableRow>
+                          {[
+                            '#',
+                            'Vendedor',
+                            'Área',
+                            'Vendido',
+                            'Meta',
+                            'Atingimento',
+                          ].map((heading) => (
+                            <TableHead key={heading}>{heading}</TableHead>
+                          ))}
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {data.ranking.map((row, index) => (
+                          <TableRow key={row.seller_id}>
+                            <TableCell>
+                              <span className="rank-number">{index + 1}</span>
+                            </TableCell>
+                            <TableCell>
+                              <strong>{row.seller_name}</strong>
+                            </TableCell>
+                            <TableCell>
+                              {AREA_LABEL[row.commercial_area]}
+                            </TableCell>
+                            <TableCell>
+                              <strong>{formatCurrency(row.realized)}</strong>
+                            </TableCell>
+                            <TableCell>
+                              {row.has_target ? (
+                                formatCurrency(row.amount)
+                              ) : (
+                                <span className="target-missing">
+                                  Meta não definida
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {row.attainment === null ? (
+                                '—'
+                              ) : (
+                                <span className="ranking-progress">
+                                  <i>
+                                    <b
+                                      style={{
+                                        width: `${Math.min(100, row.attainment)}%`,
+                                      }}
+                                    />
+                                  </i>
+                                  <strong>{Math.round(row.attainment)}%</strong>
+                                </span>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <Empty
+                    title="Ranking ainda vazio."
+                    description="Ative vendedores e defina suas metas para acompanhar o desempenho."
+                  />
+                )}
+              </section>
+            )}
             <section className="panel recent-sales-panel">
-              <div className="panel-heading"><div><h2>Contratos fechados</h2><p>Vendas mais recentes do período.</p></div></div>
-              {data.sales.length ? data.sales.slice(0, 8).map((sale) => (
-                <button className="recent-sale" onClick={() => onOpen(sale)} key={sale.id}>
-                  <span><strong>{sale.client}</strong><small>{sale.owner_name} · {sale.category}</small></span>
-                  <span><b>{formatCurrency(sale.opportunity_value)}</b><small>{sale.opportunity_closed_at ? dayLabel(sale.opportunity_closed_at) : '—'}</small></span>
-                  <ArrowUpRight size={15} />
-                </button>
-              )) : <p className="muted empty-inline">Nenhum contrato fechado neste período.</p>}
+              <div className="panel-heading">
+                <div>
+                  <h2>
+                    {user.role === 'ADMIN'
+                      ? 'Contratos fechados'
+                      : 'Minhas vendas'}
+                  </h2>
+                  <p>Vendas mais recentes do período.</p>
+                </div>
+              </div>
+              {data.sales.length ? (
+                data.sales.slice(0, 8).map((sale) => (
+                  <button
+                    className="recent-sale"
+                    onClick={() => onOpen(sale)}
+                    key={sale.id}
+                  >
+                    <span>
+                      <strong>{sale.client}</strong>
+                      <small>
+                        {sale.owner_name} · {sale.category}
+                      </small>
+                    </span>
+                    <span>
+                      <b>{formatCurrency(sale.opportunity_value)}</b>
+                      <small>
+                        {sale.opportunity_closed_at
+                          ? dayLabel(sale.opportunity_closed_at)
+                          : '—'}
+                      </small>
+                    </span>
+                    <ArrowUpRight size={15} />
+                  </button>
+                ))
+              ) : (
+                <p className="muted empty-inline">
+                  Nenhum contrato fechado neste período.
+                </p>
+              )}
             </section>
           </div>
         </>

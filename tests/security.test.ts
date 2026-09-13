@@ -6,8 +6,15 @@ import {
   saveAppointment,
   listAppointments,
   getAppointment,
+  deleteAppointment,
 } from '../lib/server/appointments';
-import { saveMember, listTeam, revokeSessions } from '../lib/server/team';
+import {
+  saveMember,
+  listTeam,
+  revokeSessions,
+  archiveMember,
+  archivePreview,
+} from '../lib/server/team';
 import {
   authenticate,
   sessionUser,
@@ -389,11 +396,20 @@ void test('Google tokens encrypted with authenticated encryption', () => {
   assert.deepEqual(decrypt(value), input);
   assert.throws(() => decrypt(value.slice(0, -5) + 'AAAAA'));
 });
-void test('general category is persisted and cancellable with an auditable reason', async () => {
+void test('Geral is a consolidated filter and is never persisted as a commercial category', async () => {
+  await assert.rejects(
+    saveAppointment(admin, {
+      ...base,
+      category: 'Geral',
+      owner_id: admin.id,
+      starts_at: '2026-11-01T09:00:00-03:00',
+      ends_at: '2026-11-01T10:00:00-03:00',
+    }),
+  );
   const row = await saveAppointment(admin, {
     ...base,
-    category: 'Geral',
-    owner_id: admin.id,
+    category: 'Casamento',
+    owner_id: seller.id,
     starts_at: '2026-11-01T09:00:00-03:00',
     ends_at: '2026-11-01T10:00:00-03:00',
   });
@@ -899,7 +915,12 @@ void test('commercial test accounts are isolated and appointments enter the funn
   const people: Profile[] = [];
   for (const [name, email, role, area] of [
     ['Admin Comercial', 'admin-commercial@test.local', 'ADMIN', null],
-    ['Vendedor Comercial', 'seller-commercial@test.local', 'VENDEDOR', 'CORPORATIVO'],
+    [
+      'Vendedor Comercial',
+      'seller-commercial@test.local',
+      'VENDEDOR',
+      'CORPORATIVO',
+    ],
     ['Outro Comercial', 'other-commercial@test.local', 'VENDEDOR', 'CASAMENTO'],
   ] as const) {
     people.push(
@@ -942,14 +963,25 @@ void test('opportunity advances independently from appointment status and persis
   wonOpportunity = await changeOpportunityStage(
     commercialAdmin,
     wonOpportunity.id,
-    { stage: 'ORCAMENTO', value: 3000, reason: '', version: wonOpportunity.version },
+    {
+      stage: 'ORCAMENTO',
+      value: 3000,
+      reason: '',
+      version: wonOpportunity.version,
+    },
   );
   wonOpportunity = await changeOpportunityStage(
     commercialAdmin,
     wonOpportunity.id,
-    { stage: 'NEGOCIACAO', value: 3000, reason: '', version: wonOpportunity.version },
+    {
+      stage: 'NEGOCIACAO',
+      value: 3000,
+      reason: '',
+      version: wonOpportunity.version,
+    },
   );
-  const reloaded = (await getAppointment(commercialAdmin, wonOpportunity.id)).appointment;
+  const reloaded = (await getAppointment(commercialAdmin, wonOpportunity.id))
+    .appointment;
   assert.equal(reloaded.opportunity_stage, 'NEGOCIACAO');
   assert.equal(reloaded.status, 'PENDENTE');
   assert.equal(reloaded.opportunity_value, 3000);
@@ -995,7 +1027,10 @@ void test('loss requires a justification and won sale requires a positive value'
       version: lostOpportunity.version,
     },
   );
-  assert.equal(lostOpportunity.opportunity_loss_reason, 'Cliente escolheu outro fornecedor.');
+  assert.equal(
+    lostOpportunity.opportunity_loss_reason,
+    'Cliente escolheu outro fornecedor.',
+  );
   assert(lostOpportunity.opportunity_closed_at);
 });
 
@@ -1003,7 +1038,12 @@ void test('won opportunities become sales with correct totals, ticket and conver
   wonOpportunity = await changeOpportunityStage(
     commercialAdmin,
     wonOpportunity.id,
-    { stage: 'GANHO', value: 3000, reason: '', version: wonOpportunity.version },
+    {
+      stage: 'GANHO',
+      value: 3000,
+      reason: '',
+      version: wonOpportunity.version,
+    },
   );
   let second = await saveAppointment(commercialAdmin, {
     client: 'Contrato Gama',
@@ -1061,7 +1101,9 @@ void test('monthly target keeps history and supports attainment above one hundre
     String(year),
     String(month),
   );
-  const row = targets.rows.find((value) => value.seller_id === commercialSeller.id)!;
+  const row = targets.rows.find(
+    (value) => value.seller_id === commercialSeller.id,
+  )!;
   assert.equal(row.amount, 4000);
   assert.equal(row.realized, 5000);
   assert.equal(Math.round(row.attainment!), 125);
@@ -1082,7 +1124,10 @@ void test('seller cannot change targets through service or database role', async
     { status: 403 },
   );
   const bypass = await asUser(commercialSeller, (tx) =>
-    tx.query('UPDATE sales_targets SET amount=1 WHERE seller_id=$1 RETURNING id', [commercialSeller.id]),
+    tx.query(
+      'UPDATE sales_targets SET amount=1 WHERE seller_id=$1 RETURNING id',
+      [commercialSeller.id],
+    ),
   );
   assert.equal(bypass.rows.length, 0);
 });
@@ -1123,7 +1168,11 @@ void test('commercial reports filter by seller, area, year, month and custom per
   };
   const sellerReport = await commercialSummary(
     commercialAdmin,
-    new URLSearchParams({ mode: 'month', ...common, owner: commercialSeller.id }),
+    new URLSearchParams({
+      mode: 'month',
+      ...common,
+      owner: commercialSeller.id,
+    }),
   );
   const areaReport = await commercialSummary(
     commercialAdmin,
@@ -1158,12 +1207,20 @@ void test('ranking uses target attainment, projections only cover the current op
       month: String(Number(today.slice(5, 7))),
     }),
   );
-  const ranked = current.ranking.find((row) => row.seller_id === commercialSeller.id)!;
+  const ranked = current.ranking.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
   assert.equal(Math.round(ranked.attainment!), 125);
-  assert(current.projection !== null && current.projection >= current.total_sold);
+  assert(
+    current.projection !== null && current.projection >= current.total_sold,
+  );
   const closed = await commercialSummary(
     commercialAdmin,
-    new URLSearchParams({ mode: 'custom', from: '2025-01-01', to: '2025-01-31' }),
+    new URLSearchParams({
+      mode: 'custom',
+      from: '2025-01-01',
+      to: '2025-01-31',
+    }),
   );
   assert.equal(closed.projection, null);
   assert.equal(closed.period.closed, true);
@@ -1191,10 +1248,220 @@ void test('database constraints independently enforce lost reason and won value'
 });
 
 void test('opportunity stage, loss reason, actor and time remain auditable', async () => {
-  const wonHistory = (await getAppointment(commercialAdmin, wonOpportunity.id)).history;
+  const wonHistory = (await getAppointment(commercialAdmin, wonOpportunity.id))
+    .history;
   assert(wonHistory.some((row) => row.changes.opportunity_stage));
   assert(wonHistory.some((row) => row.actor_name === commercialAdmin.name));
   const lostDetails = await getAppointment(commercialAdmin, lostOpportunity.id);
   assert.equal(lostDetails.appointment.opportunity_stage, 'PERDA');
-  assert(lostDetails.history.some((row) => row.changes.opportunity_loss_reason));
+  assert(
+    lostDetails.history.some((row) => row.changes.opportunity_loss_reason),
+  );
+});
+
+void test('seller commercial report is personal and does not expose ranking or team totals', async () => {
+  const today = dateKey();
+  const report = await commercialSummary(
+    commercialSeller,
+    new URLSearchParams({
+      mode: 'month',
+      year: today.slice(0, 4),
+      month: String(Number(today.slice(5, 7))),
+    }),
+  );
+  assert.equal(report.scope, 'PERSONAL');
+  assert.equal(report.active_sellers, 0);
+  assert.deepEqual(report.ranking, []);
+  assert(report.sales.every((sale) => sale.owner_id === commercialSeller.id));
+});
+
+void test('ADMIN cannot leave a new commercial opportunity assigned to an administrator', async () => {
+  await assert.rejects(
+    saveAppointment(commercialAdmin, {
+      ...base,
+      client: 'Oportunidade sem vendedor',
+      category: 'Corporativo',
+      owner_id: commercialAdmin.id,
+      starts_at: '2026-12-08T09:00:00-03:00',
+      ends_at: '2026-12-08T10:00:00-03:00',
+      is_opportunity: true,
+    }),
+    { status: 400 },
+  );
+});
+
+void test('seller supports multiple relational areas and can work in either assigned area', async () => {
+  await saveMember(
+    commercialAdmin,
+    {
+      name: commercialSeller.name,
+      phone: commercialSeller.phone,
+      email: commercialSeller.email,
+      role: 'VENDEDOR',
+      commercial_areas: ['CORPORATIVO', 'CASAMENTO'],
+      status: 'ATIVO',
+      confirmed: true,
+    },
+    commercialSeller.id,
+  );
+  commercialSeller = (await listTeam(commercialAdmin)).find(
+    (person) => person.id === commercialSeller.id,
+  )!;
+  assert.deepEqual(
+    new Set(commercialSeller.commercial_areas),
+    new Set(['CORPORATIVO', 'CASAMENTO']),
+  );
+  const secondArea = await saveAppointment(commercialSeller, {
+    ...base,
+    client: 'Cliente segunda área',
+    owner_id: commercialSeller.id,
+    category: 'Casamento',
+    starts_at: '2026-12-09T09:00:00-03:00',
+    ends_at: '2026-12-09T10:00:00-03:00',
+  });
+  assert.equal(secondArea.category, 'Casamento');
+});
+
+void test('seller with multiple areas remains blocked from an unassigned third area', async () => {
+  await assert.rejects(
+    saveAppointment(commercialSeller, {
+      ...base,
+      owner_id: commercialSeller.id,
+      category: 'Aniversário',
+      starts_at: '2026-12-10T09:00:00-03:00',
+      ends_at: '2026-12-10T10:00:00-03:00',
+    }),
+    { status: 403 },
+  );
+});
+
+void test('Geral returns the consolidated allowed scope and is rejected as a forged stored category', async () => {
+  const consolidated = await listAppointments(
+    commercialSeller,
+    new URLSearchParams(),
+  );
+  assert(
+    consolidated.every((row) =>
+      ['Corporativo', 'Casamento'].includes(row.category),
+    ),
+  );
+  await assert.rejects(
+    listAppointments(
+      commercialSeller,
+      new URLSearchParams({ category: 'Geral' }),
+    ),
+  );
+});
+
+void test('deleting an open appointment is a soft delete with an auditable actor', async () => {
+  const row = await saveAppointment(commercialSeller, {
+    ...base,
+    client: 'Compromisso removível',
+    owner_id: commercialSeller.id,
+    category: 'Corporativo',
+    starts_at: '2026-12-11T09:00:00-03:00',
+    ends_at: '2026-12-11T10:00:00-03:00',
+  });
+  const deleted = await deleteAppointment(commercialSeller, row.id, {
+    reason: 'Registro criado em duplicidade.',
+    confirmed: true,
+  });
+  assert(deleted.deleted_at);
+  assert.equal(deleted.deleted_by, commercialSeller.id);
+  assert.equal(
+    (await listAppointments(commercialSeller, new URLSearchParams())).some(
+      (appointment) => appointment.id === row.id,
+    ),
+    false,
+  );
+  await assert.rejects(getAppointment(commercialSeller, row.id), {
+    status: 404,
+  });
+  const db = await database();
+  const audit = await db.query<{ changes: Record<string, unknown> }>(
+    'SELECT changes FROM appointment_history WHERE appointment_id=$1 ORDER BY created_at DESC LIMIT 1',
+    [row.id],
+  );
+  assert(audit.rows[0].changes.deleted_at);
+});
+
+void test('a won sale cannot disappear without ADMIN and a justification', async () => {
+  await assert.rejects(
+    deleteAppointment(commercialSeller, wonOpportunity.id, {
+      reason: 'Tentativa indevida',
+      confirmed: true,
+    }),
+    { status: 403 },
+  );
+  await assert.rejects(
+    deleteAppointment(commercialAdmin, wonOpportunity.id, {
+      reason: '',
+      confirmed: true,
+    }),
+    { status: 400 },
+  );
+  const deleted = await deleteAppointment(commercialAdmin, wonOpportunity.id, {
+    reason: 'Venda anulada em conferência administrativa.',
+    confirmed: true,
+  });
+  assert(deleted.deleted_at);
+});
+
+void test('archiving a seller requires compatible reassignment, revokes sessions and preserves history', async () => {
+  await saveMember(
+    commercialAdmin,
+    {
+      name: commercialOther.name,
+      phone: commercialOther.phone,
+      email: commercialOther.email,
+      role: 'VENDEDOR',
+      commercial_areas: ['CASAMENTO', 'CORPORATIVO'],
+      status: 'ATIVO',
+      confirmed: true,
+    },
+    commercialOther.id,
+  );
+  const open = await saveAppointment(commercialAdmin, {
+    ...base,
+    client: 'Oportunidade a reatribuir',
+    owner_id: commercialSeller.id,
+    category: 'Corporativo',
+    starts_at: '2026-12-12T09:00:00-03:00',
+    ends_at: '2026-12-12T10:00:00-03:00',
+    is_opportunity: true,
+  });
+  const rawSession = token();
+  const db = await database();
+  await db.query(
+    "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
+    [digest(rawSession), commercialSeller.id],
+  );
+  const preview = await archivePreview(commercialAdmin, commercialSeller.id);
+  assert(preview.opportunities.some((item) => item.id === open.id));
+  await assert.rejects(
+    archiveMember(commercialAdmin, commercialSeller.id, {
+      reason: 'Desligamento da equipe.',
+      confirmed: true,
+      reassignments: [],
+    }),
+    { status: 409 },
+  );
+  await archiveMember(commercialAdmin, commercialSeller.id, {
+    reason: 'Desligamento da equipe.',
+    confirmed: true,
+    reassignments: preview.opportunities.map((item) => ({
+      opportunity_id: item.id,
+      seller_id: commercialOther.id,
+    })),
+  });
+  assert.equal(await sessionUser(rawSession), null);
+  const archived = (await listTeam(commercialAdmin)).find(
+    (person) => person.id === commercialSeller.id,
+  )!;
+  assert.equal(archived.status, 'ARQUIVADO');
+  assert.equal(archived.active, false);
+  assert.equal(
+    (await getAppointment(commercialAdmin, open.id)).appointment.owner_id,
+    commercialOther.id,
+  );
 });

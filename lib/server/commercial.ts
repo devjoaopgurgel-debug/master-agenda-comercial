@@ -6,6 +6,7 @@ import {
   CATEGORIES,
   opportunityStageSchema,
   dateKey,
+  profileAreas,
   type Appointment,
   type CommercialSummary,
   type Profile,
@@ -116,7 +117,7 @@ export async function changeOpportunityStage(
     async (tx) => {
       const row = (
         await tx.query<Appointment>(
-          'SELECT a.*,p.name AS owner_name FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1 FOR UPDATE OF a',
+          'SELECT a.*,p.name AS owner_name FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1 AND a.deleted_at IS NULL FOR UPDATE OF a',
           [id],
         )
       ).rows[0];
@@ -184,8 +185,9 @@ export async function listTargets(
   const rows = await asUser(user, async (tx) => {
     const sellers = (
       await tx.query<Profile>(
-        `SELECT id,name,email,commercial_area FROM profiles
-         WHERE role='VENDEDOR' AND active AND status='ATIVO' ORDER BY name`,
+        `SELECT p.id,p.name,p.email,p.commercial_area,
+         ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas
+         FROM profiles p WHERE p.role='VENDEDOR' AND p.active AND p.status='ATIVO' ORDER BY p.name`,
       )
     ).rows;
     const targets = (
@@ -194,23 +196,34 @@ export async function listTargets(
         seller_id: string;
         amount: unknown;
         version: number;
-      }>('SELECT id,seller_id,amount,version FROM sales_targets WHERE year=$1 AND month=$2', [year, month])
+      }>(
+        'SELECT id,seller_id,amount,version FROM sales_targets WHERE year=$1 AND month=$2',
+        [year, month],
+      )
     ).rows;
     const realized = (
-      await tx.query<{ seller_id: string; realized: unknown; won_contracts: number }>(
-        `SELECT owner_id AS seller_id,
-                coalesce(sum(opportunity_value),0) AS realized,
+      await tx.query<{
+        seller_id: string;
+        realized: unknown;
+        won_contracts: number;
+      }>(
+        `SELECT a.owner_id AS seller_id,
+                coalesce(sum(a.opportunity_value),0) AS realized,
                 count(*)::int AS won_contracts
-         FROM appointments
-         WHERE is_opportunity AND opportunity_stage='GANHO'
+         FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role='VENDEDOR'
+         WHERE a.deleted_at IS NULL AND a.is_opportunity AND a.opportunity_stage='GANHO'
            AND opportunity_closed_at >= $1::date
            AND opportunity_closed_at < $2::date
-         GROUP BY owner_id`,
+         GROUP BY a.owner_id`,
         [from, to],
       )
     ).rows;
-    const byTarget = new Map(targets.map((target) => [target.seller_id, target]));
-    const byRealized = new Map(realized.map((value) => [value.seller_id, value]));
+    const byTarget = new Map(
+      targets.map((target) => [target.seller_id, target]),
+    );
+    const byRealized = new Map(
+      realized.map((value) => [value.seller_id, value]),
+    );
     return sellers.map((seller): SalesTarget => {
       const target = byTarget.get(seller.id);
       const result = byRealized.get(seller.id);
@@ -222,6 +235,7 @@ export async function listTargets(
         seller_name: seller.name,
         seller_email: seller.email,
         commercial_area: seller.commercial_area!,
+        commercial_areas: profileAreas(seller),
         year,
         month,
         amount,
@@ -235,7 +249,11 @@ export async function listTargets(
   });
   const summary = await commercialSummary(
     user,
-    new URLSearchParams({ mode: 'month', year: String(year), month: String(month) }),
+    new URLSearchParams({
+      mode: 'month',
+      year: String(year),
+      month: String(month),
+    }),
   );
   return { year, month, closed: to <= today, rows, summary };
 }
@@ -305,10 +323,15 @@ export async function commercialSummary(
 ): Promise<CommercialSummary> {
   const period = periodFrom(params);
   if (user.role !== 'ADMIN' && period.owner && period.owner !== user.id)
-    throw new HttpError(403, 'Você só pode consultar seus próprios resultados.');
+    throw new HttpError(
+      403,
+      'Você só pode consultar seus próprios resultados.',
+    );
   return asUser(user, async (tx) => {
     const conditions = [
       'a.is_opportunity',
+      'a.deleted_at IS NULL',
+      "p.role='VENDEDOR'",
       "a.opportunity_stage IN ('GANHO','PERDA')",
       'a.opportunity_closed_at >= $1::date',
       'a.opportunity_closed_at < $2::date',
@@ -336,21 +359,26 @@ export async function commercialSummary(
     ).rows.map(normalizeAppointment);
     const sellers = (
       await tx.query<Profile>(
-        `SELECT id,name,email,commercial_area FROM profiles
-         WHERE role='VENDEDOR' AND active AND status='ATIVO' ORDER BY name`,
+        `SELECT p.id,p.name,p.email,p.commercial_area,
+         ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas
+         FROM profiles p WHERE p.role='VENDEDOR' AND p.active AND p.status='ATIVO' ORDER BY p.name`,
       )
     ).rows.filter(
       (seller) =>
         (!period.owner || seller.id === period.owner) &&
         (!period.category ||
-          !seller.commercial_area ||
-          ({
-            FORMATURA: 'Formatura',
-            BATIZADO: 'Batizado',
-            CASAMENTO: 'Casamento',
-            CORPORATIVO: 'Corporativo',
-            ANIVERSARIO: 'Aniversário',
-          } as Record<string, string>)[seller.commercial_area] === period.category),
+          profileAreas(seller).some(
+            (area) =>
+              (
+                ({
+                  FORMATURA: 'Formatura',
+                  BATIZADO: 'Batizado',
+                  CASAMENTO: 'Casamento',
+                  CORPORATIVO: 'Corporativo',
+                  ANIVERSARIO: 'Aniversário',
+                }) as Record<string, string>
+              )[area] === period.category,
+          )),
     );
     const targets = (
       await tx.query<{
@@ -364,7 +392,9 @@ export async function commercialSummary(
            AND (make_date(year,month,1) + interval '1 month')::date > $1::date`,
         [period.from, period.to],
       )
-    ).rows.filter((target) => sellers.some((seller) => seller.id === target.seller_id));
+    ).rows.filter((target) =>
+      sellers.some((seller) => seller.id === target.seller_id),
+    );
     const targetValue = (target: (typeof targets)[number]) => {
       const monthStart = `${target.year}-${String(target.month).padStart(2, '0')}-01`;
       const monthEnd = addMonths(monthStart, 1);
@@ -374,36 +404,66 @@ export async function commercialSummary(
       const monthDays = daysBetween(monthStart, monthEnd);
       return money(target.amount) * (overlapDays / monthDays);
     };
-    const won = opportunities.filter((row) => row.opportunity_stage === 'GANHO');
-    const totalSold = won.reduce((sum, row) => sum + money(row.opportunity_value), 0);
-    const teamTarget = targets.reduce((sum, target) => sum + targetValue(target), 0);
-    const ranking: SalesTarget[] = sellers.map((seller) => {
-      const sellerTargets = targets.filter((target) => target.seller_id === seller.id);
-      const amount = sellerTargets.reduce((sum, target) => sum + targetValue(target), 0);
-      const sellerSales = won.filter((row) => row.owner_id === seller.id);
-      const realized = sellerSales.reduce((sum, row) => sum + money(row.opportunity_value), 0);
-      return {
-        id: null,
-        seller_id: seller.id,
-        seller_name: seller.name,
-        seller_email: seller.email,
-        commercial_area: seller.commercial_area!,
-        year: Number(period.from.slice(0, 4)),
-        month: Number(period.from.slice(5, 7)),
-        amount,
-        has_target: sellerTargets.length > 0,
-        version: null,
-        realized,
-        won_contracts: sellerSales.length,
-        attainment: sellerTargets.length && amount > 0 ? (realized / amount) * 100 : null,
-      };
-    }).sort((a, b) => (b.attainment ?? -1) - (a.attainment ?? -1) || b.realized - a.realized);
+    const won = opportunities.filter(
+      (row) => row.opportunity_stage === 'GANHO',
+    );
+    const totalSold = won.reduce(
+      (sum, row) => sum + money(row.opportunity_value),
+      0,
+    );
+    const teamTarget = targets.reduce(
+      (sum, target) => sum + targetValue(target),
+      0,
+    );
+    const ranking: SalesTarget[] = sellers
+      .map((seller) => {
+        const sellerTargets = targets.filter(
+          (target) => target.seller_id === seller.id,
+        );
+        const amount = sellerTargets.reduce(
+          (sum, target) => sum + targetValue(target),
+          0,
+        );
+        const sellerSales = won.filter((row) => row.owner_id === seller.id);
+        const realized = sellerSales.reduce(
+          (sum, row) => sum + money(row.opportunity_value),
+          0,
+        );
+        return {
+          id: null,
+          seller_id: seller.id,
+          seller_name: seller.name,
+          seller_email: seller.email,
+          commercial_area: seller.commercial_area!,
+          commercial_areas: profileAreas(seller),
+          year: Number(period.from.slice(0, 4)),
+          month: Number(period.from.slice(5, 7)),
+          amount,
+          has_target: sellerTargets.length > 0,
+          version: null,
+          realized,
+          won_contracts: sellerSales.length,
+          attainment:
+            sellerTargets.length && amount > 0
+              ? (realized / amount) * 100
+              : null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          (b.attainment ?? -1) - (a.attainment ?? -1) ||
+          b.realized - a.realized,
+      );
     const today = dateKey();
     const containsToday = period.from <= today && today < period.to;
-    const elapsed = containsToday ? daysBetween(period.from, addDays(today, 1)) : 0;
+    const elapsed = containsToday
+      ? daysBetween(period.from, addDays(today, 1))
+      : 0;
     const duration = daysBetween(period.from, period.to);
-    const projection = containsToday && elapsed > 0 ? (totalSold / elapsed) * duration : null;
+    const projection =
+      containsToday && elapsed > 0 ? (totalSold / elapsed) * duration : null;
     return {
+      scope: user.role === 'ADMIN' ? 'TEAM' : 'PERSONAL',
       period: {
         from: period.from,
         to: addDays(period.to, -1),
@@ -415,12 +475,14 @@ export async function commercialSummary(
       won_contracts: won.length,
       team_target: teamTarget,
       target_defined: targets.length > 0,
-      conversion_rate: opportunities.length ? (won.length / opportunities.length) * 100 : 0,
+      conversion_rate: opportunities.length
+        ? (won.length / opportunities.length) * 100
+        : 0,
       projection,
-      active_sellers: sellers.length,
+      active_sellers: user.role === 'ADMIN' ? sellers.length : 0,
       opportunities: opportunities.length,
       sales: won,
-      ranking,
+      ranking: user.role === 'ADMIN' ? ranking : [],
     };
   });
 }

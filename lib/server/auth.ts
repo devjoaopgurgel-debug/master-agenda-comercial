@@ -16,7 +16,7 @@ export async function sessionUser(raw?: string): Promise<Profile | null> {
   if (!value) return null;
   const db = await database();
   const { rows } = await db.query<Profile>(
-    "SELECT p.id,p.name,p.phone,p.email,p.role,p.commercial_area,p.status,p.active,p.created_at,p.last_login_at FROM profiles p JOIN sessions s ON s.user_id=p.id WHERE s.token_hash=$1 AND s.expires_at>now() AND p.active=true AND p.status='ATIVO'",
+    "SELECT p.id,p.name,p.phone,p.email,p.role,p.commercial_area,p.status,p.active,p.created_at,p.last_login_at,p.archived_at,p.archived_by,ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas FROM profiles p JOIN sessions s ON s.user_id=p.id WHERE s.token_hash=$1 AND s.expires_at>now() AND p.active=true AND p.status='ATIVO'",
     [digest(value)],
   );
   return rows[0] || null;

@@ -7,18 +7,23 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   AREAS,
   AREA_LABEL,
   ACCOUNT_STATUSES,
   ACCOUNT_LABEL,
+  profileAreas,
+  type Area,
   type Profile,
   initials,
   dayLabel,
 } from '@/lib/domain';
 import { Picker, api } from './shared';
 import { Confirm } from './confirm';
+
 export function ProfileDetails({ person: p }: { person: Profile }) {
+  const areas = profileAreas(p);
   return (
     <dl className="profile-details">
       <dt>Telefone</dt>
@@ -27,12 +32,12 @@ export function ProfileDetails({ person: p }: { person: Profile }) {
       <dd>{p.email}</dd>
       <dt>Cargo</dt>
       <dd>{p.role}</dd>
-      <dt>Área comercial</dt>
+      <dt>Áreas comerciais</dt>
       <dd>
-        {p.commercial_area
-          ? AREA_LABEL[p.commercial_area]
+        {areas.length
+          ? areas.map((area) => AREA_LABEL[area]).join(', ')
           : p.role === 'ADMIN'
-            ? 'Todas as áreas'
+            ? 'Gestão de todas as áreas'
             : 'Aguardando definição'}
       </dd>
       <dt>Status</dt>
@@ -61,6 +66,7 @@ export function ProfileDetails({ person: p }: { person: Profile }) {
     </dl>
   );
 }
+
 export function PersonalProfile({ user }: { user: Profile }) {
   return (
     <section className="panel member-card">
@@ -72,6 +78,7 @@ export function PersonalProfile({ user }: { user: Profile }) {
     </section>
   );
 }
+
 export function Team({
   team,
   currentUser,
@@ -86,28 +93,33 @@ export function Team({
     <>
       <div className="team-toolbar">
         <span className="muted">
-          {team.filter((p) => p.active).length} pessoas ativas na equipe
+          {team.filter((person) => person.active).length} pessoas ativas na
+          equipe
         </span>
         <Link className="primary" href="/convites">
           Convidar pessoa
         </Link>
       </div>
       <div className="team-grid">
-        {team.map((p) => (
+        {team.map((person) => (
           <section
-            className={`panel member-card ${!p.active ? 'inactive-member' : ''}`}
-            key={p.id}
+            className={`panel member-card ${!person.active ? 'inactive-member' : ''}`}
+            key={person.id}
           >
             <div className="member-card-top">
-              <span className="avatar member-avatar">{initials(p.name)}</span>
-              <span className="member-state">{ACCOUNT_LABEL[p.status]}</span>
+              <span className="avatar member-avatar">
+                {initials(person.name)}
+              </span>
+              <span className="member-state">
+                {ACCOUNT_LABEL[person.status]}
+              </span>
             </div>
             <h2>
-              {p.name}
-              {p.id === currentUser.id && <span>Você</span>}
+              {person.name}
+              {person.id === currentUser.id && <span>Você</span>}
             </h2>
-            <ProfileDetails person={p} />
-            <button className="secondary" onClick={() => setEditing(p)}>
+            <ProfileDetails person={person} />
+            <button className="secondary" onClick={() => setEditing(person)}>
               Gerenciar acesso
             </button>
           </section>
@@ -130,6 +142,51 @@ export function Team({
     </>
   );
 }
+
+type ArchivePreview = {
+  member: Profile;
+  opportunities: {
+    id: string;
+    client: string;
+    category: string;
+    opportunity_stage: string;
+    eligible_sellers: { id: string; name: string }[];
+  }[];
+};
+
+function AreaChecklist({
+  value,
+  onChange,
+}: {
+  value: Area[];
+  onChange: (areas: Area[]) => void;
+}) {
+  return (
+    <fieldset className="area-checklist" aria-label="Áreas comerciais">
+      {AREAS.map((area) => (
+        <label
+          key={area}
+          className="check-label"
+          htmlFor={`member-area-${area}`}
+        >
+          <Checkbox
+            id={`member-area-${area}`}
+            checked={value.includes(area)}
+            onCheckedChange={(checked) =>
+              onChange(
+                checked
+                  ? [...new Set([...value, area])]
+                  : value.filter((current) => current !== area),
+              )
+            }
+          />
+          {AREA_LABEL[area]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function MemberEditor({
   member,
   onClose,
@@ -143,11 +200,18 @@ function MemberEditor({
   const [phone, setPhone] = useState(member.phone);
   const [email, setEmail] = useState(member.email);
   const [role, setRole] = useState(member.role);
-  const [area, setArea] = useState(member.commercial_area || '');
+  const [areas, setAreas] = useState<Area[]>(profileAreas(member));
   const [status, setStatus] = useState(member.status);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<'save' | 'revoke' | null>(null);
+  const [confirm, setConfirm] = useState<'save' | 'revoke' | 'archive' | null>(
+    null,
+  );
+  const [archive, setArchive] = useState<ArchivePreview | null>(null);
+  const [archiveReason, setArchiveReason] = useState('');
+  const [reassignments, setReassignments] = useState<Record<string, string>>(
+    {},
+  );
   const [history, setHistory] = useState<
     {
       id: string;
@@ -157,13 +221,15 @@ function MemberEditor({
     }[]
   >([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+
   useEffect(() => {
     api<typeof history>(`/api/team/${member.id}/history`)
       .then(setHistory)
-      .catch((e) => setError(e.message))
+      .catch((cause) => setError(cause.message))
       .finally(() => setHistoryLoading(false));
   }, [member.id]);
-  async function save() {
+
+  async function perform() {
     setBusy(true);
     setError('');
     try {
@@ -172,172 +238,331 @@ function MemberEditor({
           method: 'POST',
           body: '{}',
         });
+      else if (confirm === 'archive')
+        await api(`/api/team/${member.id}`, {
+          method: 'DELETE',
+          body: JSON.stringify({
+            reason: archiveReason,
+            confirmed: true,
+            reassignments: Object.entries(reassignments).map(
+              ([opportunity_id, seller_id]) => ({ opportunity_id, seller_id }),
+            ),
+          }),
+        });
       else
-        await api('/api/team/' + member.id, {
+        await api(`/api/team/${member.id}`, {
           method: 'PUT',
           body: JSON.stringify({
             name,
             phone,
             email,
             role,
-            commercial_area: role === 'ADMIN' ? null : area,
+            commercial_areas: role === 'ADMIN' ? [] : areas,
             status,
             confirmed: true,
           }),
         });
       onSaved();
-    } catch (e) {
+    } catch (cause) {
       setConfirm(null);
-      setError(e instanceof Error ? e.message : 'Não foi possível salvar.');
+      setError(
+        cause instanceof Error ? cause.message : 'Não foi possível concluir.',
+      );
     } finally {
       setBusy(false);
     }
   }
+
+  async function openArchive() {
+    setBusy(true);
+    setError('');
+    try {
+      setArchive(
+        await api<ArchivePreview>(`/api/team/${member.id}/archive-preview`),
+      );
+      setReassignments({});
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : 'Não foi possível preparar a exclusão.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const missingReassignment =
+    archive?.opportunities.some(
+      (opportunity) => !reassignments[opportunity.id],
+    ) ?? false;
+  const noEligibleSeller =
+    archive?.opportunities.some(
+      (opportunity) => opportunity.eligible_sellers.length === 0,
+    ) ?? false;
+  const statusOptions = ACCOUNT_STATUSES.filter(
+    (accountStatus) =>
+      accountStatus !== 'ARQUIVADO' || member.status === 'ARQUIVADO',
+  );
+
   return (
     <>
-      <Dialog
-        open
-        onOpenChange={(v) => {
-          if (!v && !busy) onClose();
-        }}
-      >
+      <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
         <DialogContent className="master-dialog member-dialog">
-          <DialogTitle>Gerenciar pessoa</DialogTitle>
+          <DialogTitle>
+            {archive ? 'Excluir usuário' : 'Gerenciar pessoa'}
+          </DialogTitle>
           <DialogDescription>
-            Mudanças de e-mail, cargo, área ou status encerram as sessões
-            anteriores.
+            {archive
+              ? 'A conta será arquivada, as sessões serão encerradas e o histórico será preservado.'
+              : 'Mudanças de e-mail, cargo, áreas ou status encerram as sessões anteriores.'}
           </DialogDescription>
-          <form
-            className="login-form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (role === 'VENDEDOR' && !area) {
-                setError('Escolha a área comercial.');
-                return;
-              }
-              setConfirm('save');
-            }}
-          >
-            <label>
-              Nome completo
-              <input
-                required
-                minLength={2}
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </label>
-            <label>
-              Telefone
-              <input
-                type="tel"
-                required
-                minLength={8}
-                maxLength={40}
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-            </label>
-            <label>
-              E-mail
-              <input
-                required
-                type="email"
-                maxLength={250}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </label>
-            <div className="form-label">
-              Cargo
-              <Picker
-                label="Cargo"
-                value={role}
-                onChange={(v) => setRole(v as Profile['role'])}
-                options={[
-                  { value: 'VENDEDOR', label: 'VENDEDOR' },
-                  { value: 'ADMIN', label: 'ADMIN' },
-                ]}
-              />
-            </div>
-            {role === 'VENDEDOR' && (
-              <div className="form-label">
-                Área comercial
-                <Picker
-                  label="Área comercial"
-                  value={area}
-                  onChange={setArea}
-                  options={[
-                    { value: '', label: 'Selecione a área' },
-                    ...AREAS.map((a) => ({ value: a, label: AREA_LABEL[a] })),
-                  ]}
+          {archive ? (
+            <form
+              className="login-form archive-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (archiveReason.trim().length < 3) {
+                  setError('Informe o motivo da exclusão.');
+                  return;
+                }
+                if (missingReassignment) {
+                  setError(
+                    'Reatribua todas as oportunidades abertas antes de continuar.',
+                  );
+                  return;
+                }
+                setConfirm('archive');
+              }}
+            >
+              {archive.opportunities.length > 0 && (
+                <section className="archive-opportunities">
+                  <strong>
+                    Este vendedor possui {archive.opportunities.length}{' '}
+                    {archive.opportunities.length === 1
+                      ? 'oportunidade aberta'
+                      : 'oportunidades abertas'}
+                    .
+                  </strong>
+                  <p>
+                    Escolha um responsável compatível para cada oportunidade.
+                  </p>
+                  {archive.opportunities.map((opportunity) => (
+                    <div
+                      key={opportunity.id}
+                      className="archive-opportunity-row"
+                    >
+                      <span>
+                        <b>{opportunity.client}</b>
+                        <small>{opportunity.category}</small>
+                      </span>
+                      {opportunity.eligible_sellers.length ? (
+                        <Picker
+                          label={`Novo responsável por ${opportunity.client}`}
+                          value={reassignments[opportunity.id] || ''}
+                          onChange={(sellerId) =>
+                            setReassignments((current) => ({
+                              ...current,
+                              [opportunity.id]: sellerId,
+                            }))
+                          }
+                          options={[
+                            { value: '', label: 'Selecione o vendedor' },
+                            ...opportunity.eligible_sellers.map((seller) => ({
+                              value: seller.id,
+                              label: seller.name,
+                            })),
+                          ]}
+                        />
+                      ) : (
+                        <span className="alert error">
+                          Nenhum vendedor ativo possui esta área.
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+              <label>
+                Motivo da exclusão *
+                <textarea
+                  required
+                  minLength={3}
+                  maxLength={1000}
+                  rows={3}
+                  value={archiveReason}
+                  onChange={(event) => setArchiveReason(event.target.value)}
+                  placeholder="Informe por que esta conta será arquivada."
                 />
-                <p className="field-help">
-                  Os registros anteriores serão preservados. A pessoa passará a
-                  ver apenas seus compromissos da área selecionada.
+              </label>
+              {error && (
+                <p className="alert error" role="alert">
+                  {error}
                 </p>
+              )}
+              <div className="editor-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => {
+                    setArchive(null);
+                    setError('');
+                  }}
+                  disabled={busy}
+                >
+                  Voltar
+                </button>
+                <button
+                  className="danger-button"
+                  disabled={
+                    busy ||
+                    noEligibleSeller ||
+                    missingReassignment ||
+                    archiveReason.trim().length < 3
+                  }
+                >
+                  Excluir usuário
+                </button>
               </div>
-            )}
-            <div className="form-label">
-              Status
-              <Picker
-                label="Status da conta"
-                value={status}
-                onChange={(v) => setStatus(v as Profile['status'])}
-                options={ACCOUNT_STATUSES.map((s) => ({
-                  value: s,
-                  label: ACCOUNT_LABEL[s],
-                }))}
-              />
-            </div>
-            {error && (
-              <p className="alert error" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="editor-actions">
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={onClose}
+            </form>
+          ) : (
+            <>
+              <form
+                className="login-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (role === 'VENDEDOR' && !areas.length) {
+                    setError('Escolha ao menos uma área comercial.');
+                    return;
+                  }
+                  setConfirm('save');
+                }}
               >
-                Voltar
-              </button>
-              <button className="primary" disabled={busy}>
-                Salvar pessoa
-              </button>
-            </div>
-          </form>
-          <button
-            className="secondary"
-            disabled={busy}
-            onClick={() => setConfirm('revoke')}
-          >
-            Revogar sessões
-          </button>
-          <details className="access-history">
-            <summary>Histórico de acesso e permissões</summary>
-            {historyLoading ? (
-              <p>Carregando…</p>
-            ) : history.length === 0 ? (
-              <p>Nenhuma alteração registrada.</p>
-            ) : (
-              history.map((h) => (
-                <article key={h.id}>
-                  <strong>{h.actor_name}</strong> · {dayLabel(h.created_at)}
-                  <ul>
-                    {Object.entries(h.changes).map(([k, v]) => (
-                      <li key={k}>
-                        {auditLabel(k)}: {auditValue(v)}
-                      </li>
-                    ))}
-                  </ul>
-                </article>
-              ))
-            )}
-          </details>
+                <label>
+                  Nome completo
+                  <input
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={name}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </label>
+                <label>
+                  Telefone
+                  <input
+                    type="tel"
+                    required
+                    minLength={8}
+                    maxLength={40}
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                  />
+                </label>
+                <label>
+                  E-mail
+                  <input
+                    required
+                    type="email"
+                    maxLength={250}
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                  />
+                </label>
+                <div className="form-label">
+                  Cargo
+                  <Picker
+                    label="Cargo"
+                    value={role}
+                    onChange={(value) => setRole(value as Profile['role'])}
+                    options={[
+                      { value: 'VENDEDOR', label: 'VENDEDOR' },
+                      { value: 'ADMIN', label: 'ADMIN' },
+                    ]}
+                  />
+                </div>
+                {role === 'VENDEDOR' && (
+                  <div className="form-label">
+                    Áreas comerciais *
+                    <AreaChecklist value={areas} onChange={setAreas} />
+                    <p className="field-help">
+                      A pessoa poderá trabalhar somente nas áreas selecionadas.
+                    </p>
+                  </div>
+                )}
+                <div className="form-label">
+                  Status
+                  <Picker
+                    label="Status da conta"
+                    value={status}
+                    onChange={(value) => setStatus(value as Profile['status'])}
+                    options={statusOptions.map((accountStatus) => ({
+                      value: accountStatus,
+                      label: ACCOUNT_LABEL[accountStatus],
+                    }))}
+                  />
+                </div>
+                {error && (
+                  <p className="alert error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <div className="editor-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={onClose}
+                  >
+                    Voltar
+                  </button>
+                  <button className="primary" disabled={busy}>
+                    Salvar pessoa
+                  </button>
+                </div>
+              </form>
+              <div className="member-security-actions">
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => setConfirm('revoke')}
+                >
+                  Revogar sessões
+                </button>
+                {member.status !== 'ARQUIVADO' && (
+                  <button
+                    className="text-button danger-text"
+                    disabled={busy}
+                    onClick={() => void openArchive()}
+                  >
+                    Excluir usuário
+                  </button>
+                )}
+              </div>
+              <details className="access-history">
+                <summary>Histórico de acesso e permissões</summary>
+                {historyLoading ? (
+                  <p>Carregando…</p>
+                ) : history.length === 0 ? (
+                  <p>Nenhuma alteração registrada.</p>
+                ) : (
+                  history.map((item) => (
+                    <article key={item.id}>
+                      <strong>{item.actor_name}</strong> ·{' '}
+                      {dayLabel(item.created_at)}
+                      <ul>
+                        {Object.entries(item.changes).map(([key, value]) => (
+                          <li key={key}>
+                            {auditLabel(key)}: {auditValue(value)}
+                          </li>
+                        ))}
+                      </ul>
+                    </article>
+                  ))
+                )}
+              </details>
+            </>
+          )}
         </DialogContent>
       </Dialog>
       {confirm && (
@@ -345,18 +570,31 @@ function MemberEditor({
           title={
             confirm === 'revoke'
               ? 'Revogar sessões?'
-              : 'Confirmar mudança de acesso?'
+              : confirm === 'archive'
+                ? 'Confirmar exclusão do usuário?'
+                : 'Confirmar mudança de acesso?'
           }
-          description={`A ação para ${name} será registrada no histórico. ${confirm === 'revoke' ? 'A pessoa precisará entrar novamente.' : 'Revise cargo, área e status antes de confirmar.'}`}
-          label={confirm === 'revoke' ? 'Revogar sessões' : 'Salvar alterações'}
+          description={
+            confirm === 'archive'
+              ? `A conta de ${name} será arquivada, sem apagar o histórico comercial.`
+              : `A ação para ${name} será registrada no histórico. ${confirm === 'revoke' ? 'A pessoa precisará entrar novamente.' : 'Revise cargo, áreas e status antes de confirmar.'}`
+          }
+          label={
+            confirm === 'revoke'
+              ? 'Revogar sessões'
+              : confirm === 'archive'
+                ? 'Excluir usuário'
+                : 'Salvar alterações'
+          }
           onCancel={() => setConfirm(null)}
-          onConfirm={() => void save()}
+          onConfirm={() => void perform()}
           busy={busy}
         />
       )}
     </>
   );
 }
+
 function auditLabel(key: string) {
   return (
     (
@@ -365,17 +603,21 @@ function auditLabel(key: string) {
         phone: 'Telefone',
         email: 'E-mail',
         role: 'Cargo',
-        commercial_area: 'Área',
+        commercial_area: 'Área principal',
+        commercial_areas: 'Áreas comerciais',
         status: 'Status',
         invitation: 'Convite',
         account: 'Conta',
         sessions: 'Sessões',
         active: 'Ativo',
         password: 'Senha',
+        reason: 'Motivo',
+        reassigned_opportunities: 'Oportunidades reatribuídas',
       } as Record<string, string>
     )[key] || key
   );
 }
+
 function auditValue(value: unknown): string {
   if (
     value &&
@@ -385,12 +627,15 @@ function auditValue(value: unknown): string {
   )
     return `${auditValue(value.before)} → ${auditValue(value.after)}`;
   if (value === null) return '—';
+  if (Array.isArray(value))
+    return value
+      .map((item) => (typeof item === 'string' ? item : 'registro'))
+      .join(', ');
   if (typeof value === 'object') return 'Alteração registrada';
-  return typeof value === 'string'
-    ? value
-    : typeof value === 'boolean' ||
-        typeof value === 'number' ||
-        typeof value === 'bigint'
-      ? value.toString()
-      : '—';
+  return typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint'
+    ? value.toString()
+    : '—';
 }

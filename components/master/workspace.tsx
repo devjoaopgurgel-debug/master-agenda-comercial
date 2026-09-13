@@ -19,6 +19,7 @@ import {
   LoaderCircle,
   SlidersHorizontal,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import {
   SidebarProvider,
@@ -48,10 +49,8 @@ import { TeamPerformance } from './team-performance';
 import { SalesReport, SalesView } from './sales';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
-import { Settings } from './settings';
 import {
   AREA_LABEL,
-  AREAS,
   addDays,
   landingFor,
   CATEGORIES,
@@ -61,6 +60,7 @@ import {
   dateKey,
   initials,
   dayLabel,
+  profileAreas,
   type Profile,
   type Appointment,
   type Notification,
@@ -87,11 +87,15 @@ export function Workspace({
   user: Profile;
   section: string;
 }) {
-  const areaLabel = user.commercial_area
-    ? AREA_LABEL[user.commercial_area]
-    : '';
+  const userAreas = profileAreas(user);
+  const areaLabel = userAreas.map((area) => AREA_LABEL[area]).join(' · ');
+  const allowedCategories =
+    user.role === 'ADMIN'
+      ? [...CATEGORIES]
+      : userAreas.map((area) => AREA_LABEL[area]);
   const isHome = section === 'painel' || section === 'inicio';
-  const appointmentContext = isHome || section === 'agenda' || section === 'funil';
+  const appointmentContext =
+    isHome || section === 'agenda' || section === 'funil';
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [category, setCategory] = useState('');
@@ -114,6 +118,11 @@ export function Workspace({
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [online, setOnline] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [deletedOpen, setDeletedOpen] = useState(false);
+  const [deletedLoading, setDeletedLoading] = useState(false);
+  const [deletedRows, setDeletedRows] = useState<
+    (Appointment & { deleted_by_name: string })[]
+  >([]);
   useEffect(() => {
     const timeout = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timeout);
@@ -274,8 +283,9 @@ export function Workspace({
   const nav = sections
     .filter(
       (s) =>
-        !['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
-        user.role === 'ADMIN',
+        (!['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
+          user.role === 'ADMIN') &&
+        (s.id !== 'configuracoes' || user.role === 'VENDEDOR'),
     )
     .map((s) =>
       user.role === 'ADMIN'
@@ -287,6 +297,25 @@ export function Workspace({
           },
     );
   const active = nav.find((s) => s.id === section)!;
+  const scopeLabel = `${category || 'Geral'} · ${
+    user.role === 'VENDEDOR'
+      ? user.name
+      : owner
+        ? team.find((person) => person.id === owner)?.name || 'Equipe'
+        : 'Toda equipe'
+  }`;
+  const loadingLabels: Record<string, string> = {
+    agenda: 'Carregando sua agenda...',
+    funil: 'Carregando funil...',
+    vendas: 'Carregando vendas...',
+    'relatorio-vendas': 'Carregando relatório...',
+    equipe: 'Carregando equipe...',
+    convites: 'Carregando convites...',
+    acompanhamento: 'Carregando desempenho da equipe...',
+    painel: 'Carregando visão geral...',
+    inicio: 'Carregando visão geral...',
+    configuracoes: 'Carregando perfil...',
+  };
   const unread = notifications.filter((n) => !n.read_at).length;
   return (
     <SidebarProvider
@@ -421,8 +450,7 @@ export function Workspace({
                       'relatorio-vendas':
                         'Resultados comerciais por período e vendedor.',
                       equipe: 'As pessoas que fazem a Master acontecer.',
-                      configuracoes:
-                        'Suas conexões e preferências de trabalho.',
+                      configuracoes: 'Seus dados de acesso.',
                     }[section]}
               </p>
             </div>
@@ -438,24 +466,26 @@ export function Workspace({
           </div>
           {appointmentContext && (
             <>
-              {user.role === 'ADMIN' && section !== 'funil' && (
-                <nav
-                  className="category-tabs"
-                  aria-label="Categorias de evento"
-                >
-                  {['Todas', ...CATEGORIES].map((c, i) => (
-                    <button
-                      key={c}
-                      className={
-                        category === (i === 0 ? '' : c) ? 'selected' : ''
-                      }
-                      onClick={() => setCategory(i === 0 ? '' : c)}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </nav>
-              )}
+              {(user.role === 'ADMIN' || userAreas.length > 1) &&
+                section !== 'funil' && (
+                  <nav
+                    className="category-tabs"
+                    aria-label="Categorias de evento"
+                  >
+                    {['Geral', ...allowedCategories].map((c, i) => (
+                      <button
+                        key={c}
+                        className={
+                          category === (i === 0 ? '' : c) ? 'selected' : ''
+                        }
+                        onClick={() => setCategory(i === 0 ? '' : c)}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </nav>
+                )}
+              <p className="scope-caption">Escopo: {scopeLabel}</p>
               <div className="filter-bar">
                 <div className="search-field">
                   <Search size={16} />
@@ -474,47 +504,55 @@ export function Workspace({
                       onChange={setOwner}
                       options={[
                         { value: '', label: 'Toda a equipe' },
-                        ...team.map((t) => ({ value: t.id, label: t.name })),
+                        ...team
+                          .filter((t) => t.active || t.id === owner)
+                          .map((t) => ({ value: t.id, label: t.name })),
                       ]}
                     />
                   )}
-                  {section !== 'funil' && <button
-                    aria-expanded={filterOpen}
-                    className={`secondary ${filterOpen ? 'filter-active' : ''}`}
-                    onClick={() => setFilterOpen(!filterOpen)}
-                  >
-                    <SlidersHorizontal size={15} />
-                    Filtros
-                    {(type || status || from || to) && (
-                      <i className="filter-dot" />
-                    )}
-                    <ChevronDown size={13} />
-                  </button>
-                  }
+                  {user.role === 'ADMIN' && section === 'agenda' && (
+                    <button
+                      className="secondary"
+                      onClick={async () => {
+                        setDeletedOpen(true);
+                        setDeletedLoading(true);
+                        try {
+                          setDeletedRows(
+                            await api('/api/appointments/deleted'),
+                          );
+                        } catch (cause) {
+                          setToast(
+                            cause instanceof Error
+                              ? cause.message
+                              : 'Não foi possível carregar a auditoria.',
+                          );
+                        } finally {
+                          setDeletedLoading(false);
+                        }
+                      }}
+                    >
+                      <Trash2 size={15} />
+                      Excluídos
+                    </button>
+                  )}
+                  {section !== 'funil' && (
+                    <button
+                      aria-expanded={filterOpen}
+                      className={`secondary ${filterOpen ? 'filter-active' : ''}`}
+                      onClick={() => setFilterOpen(!filterOpen)}
+                    >
+                      <SlidersHorizontal size={15} />
+                      Filtros
+                      {(type || status || from || to) && (
+                        <i className="filter-dot" />
+                      )}
+                      <ChevronDown size={13} />
+                    </button>
+                  )}
                 </div>
               </div>
               {filterOpen && section !== 'funil' && (
                 <div className="extended-filters">
-                  {user.role === 'ADMIN' && (
-                    <Picker
-                      label="Área comercial"
-                      value={
-                        Object.values(AREA_LABEL).includes(
-                          category as (typeof CATEGORIES)[number],
-                        )
-                          ? category
-                          : ''
-                      }
-                      onChange={setCategory}
-                      options={[
-                        { value: '', label: 'Todas as áreas' },
-                        ...AREAS.map((area) => ({
-                          value: AREA_LABEL[area],
-                          label: AREA_LABEL[area],
-                        })),
-                      ]}
-                    />
-                  )}
                   <Picker
                     label="Tipo de compromisso"
                     value={type}
@@ -584,7 +622,7 @@ export function Workspace({
           ) : !initialized ? (
             <div className="loading-state">
               <LoaderCircle size={24} className="spin" />
-              <span>Carregando sua agenda...</span>
+              <span>{loadingLabels[section] || 'Carregando...'}</span>
             </div>
           ) : (
             <>
@@ -635,12 +673,7 @@ export function Workspace({
                   }}
                 />
               )}
-              {section === 'configuracoes' &&
-                (user.role === 'ADMIN' ? (
-                  <Settings user={user} onMessage={setToast} />
-                ) : (
-                  <PersonalProfile user={user} />
-                ))}
+              {section === 'configuracoes' && <PersonalProfile user={user} />}
             </>
           )}
           <footer className="workspace-footer">
@@ -661,9 +694,7 @@ export function Workspace({
                 'funil',
                 'vendas',
                 'relatorio-vendas',
-              ].includes(
-                s.id,
-              ),
+              ].includes(s.id),
             )
             .map((s) => (
               <Link
@@ -689,6 +720,11 @@ export function Workspace({
             setEditor(null);
             reload();
             setToast('Compromisso salvo com sucesso.');
+          }}
+          onDeleted={() => {
+            setEditor(null);
+            reload();
+            setToast('Compromisso excluído com segurança.');
           }}
         />
       )}
@@ -756,6 +792,46 @@ export function Workspace({
             >
               Marcar todas como lidas
             </button>
+          )}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={deletedOpen} onOpenChange={setDeletedOpen}>
+        <DialogContent className="master-dialog deleted-dialog">
+          <DialogTitle>Compromissos excluídos</DialogTitle>
+          <DialogDescription>
+            Auditoria preservada. Estes registros não aparecem na Agenda, no
+            Funil ou nos relatórios.
+          </DialogDescription>
+          {deletedLoading ? (
+            <p className="muted">Carregando auditoria…</p>
+          ) : deletedRows.length === 0 ? (
+            <p className="muted notification-empty">
+              Nenhum compromisso foi excluído.
+            </p>
+          ) : (
+            <div className="deleted-list">
+              {deletedRows.map((row) => (
+                <article key={row.id}>
+                  <strong>{row.client}</strong>
+                  <span>
+                    {row.category} · {row.owner_name}
+                  </span>
+                  <small>
+                    Excluído por {row.deleted_by_name} em{' '}
+                    {row.deleted_at
+                      ? dayLabel(row.deleted_at, {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : '—'}
+                  </small>
+                  {row.deletion_reason && <p>{row.deletion_reason}</p>}
+                </article>
+              ))}
+            </div>
           )}
         </DialogContent>
       </Dialog>

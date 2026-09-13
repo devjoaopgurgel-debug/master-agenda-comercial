@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   Baby,
   BriefcaseBusiness,
@@ -25,13 +25,14 @@ import {
   dayLabel,
   formatCurrency,
   initials,
+  profileAreas,
   type Appointment,
   type OpportunityStage,
   type Profile,
 } from '@/lib/domain';
 
 const areaFilters = [
-  { value: '', label: 'Todas as áreas', icon: LayoutGrid },
+  { value: '', label: 'Geral', icon: LayoutGrid },
   { value: 'Corporativo', label: 'Corporativo', icon: BriefcaseBusiness },
   { value: 'Batizado', label: 'Batizado', icon: Baby },
   { value: 'Casamento', label: 'Casamento', icon: HeartHandshake },
@@ -59,6 +60,16 @@ export function Funnel({
   onMessage: (message: string) => void;
 }) {
   const rows = appointments.filter((appointment) => appointment.is_opportunity);
+  const allowedCategories =
+    user.role === 'ADMIN'
+      ? null
+      : new Set(profileAreas(user).map((area) => AREA_LABEL[area]));
+  const visibleAreaFilters = areaFilters.filter(
+    (filter) =>
+      !filter.value ||
+      !allowedCategories ||
+      allowedCategories.has(filter.value as never),
+  );
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<OpportunityStage | null>(null);
   const [mobileStage, setMobileStage] =
@@ -72,24 +83,18 @@ export function Funnel({
   const negotiating = rows.filter((row) =>
     ['ORCAMENTO', 'NEGOCIACAO'].includes(row.opportunity_stage || ''),
   );
-  const metrics = useMemo(
-    () => ({
-      total: rows.length,
-      negotiation: negotiating.reduce(
-        (sum, row) => sum + (row.opportunity_value || 0),
-        0,
-      ),
-      won: won.reduce(
-        (sum, row) => sum + (row.opportunity_value || 0),
-        0,
-      ),
-      conversion:
-        won.length + lost.length
-          ? (won.length / (won.length + lost.length)) * 100
-          : 0,
-    }),
-    [rows, negotiating, won, lost],
-  );
+  const metrics = {
+    total: rows.length,
+    negotiation: negotiating.reduce(
+      (sum, row) => sum + (row.opportunity_value || 0),
+      0,
+    ),
+    won: won.reduce((sum, row) => sum + (row.opportunity_value || 0), 0),
+    conversion:
+      won.length + lost.length
+        ? (won.length / (won.length + lost.length)) * 100
+        : 0,
+  };
 
   async function move(appointment: Appointment, stage: OpportunityStage) {
     if (appointment.opportunity_stage === stage) return;
@@ -123,34 +128,28 @@ export function Funnel({
   return (
     <>
       <div className="funnel-toolbar">
-        <fieldset
-          className="area-icon-filters"
-          aria-label="Filtrar funil por área comercial"
-        >
-          {areaFilters.map((filter) => {
-            const Icon = filter.icon;
-            const disabled =
-              user.role === 'VENDEDOR' &&
-              filter.value !== '' &&
-              filter.value !==
-                (user.commercial_area
-                  ? AREA_LABEL[user.commercial_area]
-                  : '');
-            return (
-              <button
-                type="button"
-                key={filter.label}
-                aria-label={`Filtrar por ${filter.label}`}
-                aria-pressed={category === filter.value}
-                title={filter.label}
-                disabled={disabled}
-                onClick={() => onCategory(filter.value)}
-              >
-                <Icon size={21} />
-              </button>
-            );
-          })}
-        </fieldset>
+        {(user.role === 'ADMIN' || profileAreas(user).length > 1) && (
+          <fieldset
+            className="area-icon-filters"
+            aria-label="Filtrar funil por área comercial"
+          >
+            {visibleAreaFilters.map((filter) => {
+              const Icon = filter.icon;
+              return (
+                <button
+                  type="button"
+                  key={filter.label}
+                  aria-label={`Filtrar por ${filter.label}`}
+                  aria-pressed={category === filter.value}
+                  title={filter.label}
+                  onClick={() => onCategory(filter.value)}
+                >
+                  <Icon size={21} />
+                </button>
+              );
+            })}
+          </fieldset>
+        )}
         <p className="funnel-help">
           Arraste os cartões ou use o seletor para avançar cada negociação.
         </p>
@@ -249,7 +248,10 @@ export function Funnel({
                       onClick={() => onOpen(appointment)}
                       onDragStart={(event) => {
                         setDragging(appointment.id);
-                        event.dataTransfer.setData('text/plain', appointment.id);
+                        event.dataTransfer.setData(
+                          'text/plain',
+                          appointment.id,
+                        );
                         event.dataTransfer.effectAllowed = 'move';
                       }}
                       onDragEnd={() => {
@@ -374,7 +376,9 @@ function OpportunityStageDialog({
           onSubmit={async (event) => {
             event.preventDefault();
             if (stage === 'GANHO' && Number(value) <= 0) {
-              setError('Informe um valor maior que zero para concluir a venda.');
+              setError(
+                'Informe um valor maior que zero para concluir a venda.',
+              );
               return;
             }
             if (stage === 'PERDA' && !reason.trim()) {

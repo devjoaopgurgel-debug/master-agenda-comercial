@@ -32,5 +32,7 @@ export default async function Section({
   )
     redirect(landingFor(user));
   if (section === 'inicio' && user.role === 'ADMIN') redirect(landingFor(user));
+  if (section === 'configuracoes' && user.role === 'ADMIN')
+    redirect(landingFor(user));
   return <Workspace user={user} section={section} />;
 }

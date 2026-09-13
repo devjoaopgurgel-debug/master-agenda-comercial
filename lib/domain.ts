@@ -1,6 +1,5 @@
 import { z } from 'zod';
 export const CATEGORIES = [
-  'Geral',
   'Formatura',
   'Batizado',
   'Casamento',
@@ -56,12 +55,14 @@ export const ACCOUNT_STATUSES = [
   'ATIVO',
   'BLOQUEADO',
   'DESATIVADO',
+  'ARQUIVADO',
 ] as const;
 export const ACCOUNT_LABEL = {
   CONVITE_PENDENTE: 'Convite pendente',
   ATIVO: 'Ativo',
   BLOQUEADO: 'Bloqueado',
   DESATIVADO: 'Desativado',
+  ARQUIVADO: 'Excluído',
 };
 export type Profile = {
   id: string;
@@ -70,13 +71,25 @@ export type Profile = {
   email: string;
   role: 'ADMIN' | 'VENDEDOR';
   commercial_area: Area | null;
+  commercial_areas?: Area[];
   status: (typeof ACCOUNT_STATUSES)[number];
   active: boolean;
   created_at?: string;
   last_login_at?: string | null;
+  archived_at?: string | null;
+  archived_by?: string | null;
 };
 export const landingFor = (user: Pick<Profile, 'role'>) =>
   user.role === 'ADMIN' ? '/painel' : '/inicio';
+export function profileAreas(
+  profile: Pick<Profile, 'commercial_area' | 'commercial_areas'>,
+) {
+  return profile.commercial_areas?.length
+    ? profile.commercial_areas
+    : profile.commercial_area
+      ? [profile.commercial_area]
+      : [];
+}
 export type Invitation = {
   id: string;
   user_id: string;
@@ -85,6 +98,7 @@ export type Invitation = {
   email: string;
   role: Profile['role'];
   commercial_area: Area | null;
+  commercial_areas?: Area[];
   state: 'PENDENTE' | 'ACEITO' | 'EXPIRADO' | 'CANCELADO';
   created_at: string;
   expires_at: string;
@@ -116,6 +130,9 @@ export type Appointment = {
   opportunity_value: number | null;
   opportunity_loss_reason: string;
   opportunity_closed_at: string | null;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  deletion_reason: string;
 };
 export type History = {
   id: string;
@@ -159,7 +176,12 @@ export const appointmentSchema = z
     status: z.enum(STATUSES).default('PENDENTE'),
     reason: z.string().trim().max(2000).default(''),
     is_opportunity: z.boolean().default(false),
-    opportunity_value: z.number().min(0).max(999999999999.99).nullable().default(null),
+    opportunity_value: z
+      .number()
+      .min(0)
+      .max(999999999999.99)
+      .nullable()
+      .default(null),
     override_conflict: z.boolean().default(false),
     version: z.number().int().positive().optional(),
   })
@@ -185,7 +207,11 @@ export const appointmentSchema = z
         message: 'Informe o motivo para continuar.',
         path: ['reason'],
       });
-    if (a.is_opportunity && a.opportunity_value !== null && a.opportunity_value < 0)
+    if (
+      a.is_opportunity &&
+      a.opportunity_value !== null &&
+      a.opportunity_value < 0
+    )
       ctx.addIssue({
         code: 'custom',
         message: 'O valor da oportunidade não pode ser negativo.',
@@ -230,6 +256,7 @@ export type SalesTarget = {
   seller_name: string;
   seller_email: string;
   commercial_area: Area;
+  commercial_areas: Area[];
   year: number;
   month: number;
   amount: number;
@@ -248,6 +275,7 @@ export type TargetHistory = {
   month: number;
 };
 export type CommercialSummary = {
+  scope: 'TEAM' | 'PERSONAL';
   period: { from: string; to: string; label: string; closed: boolean };
   total_sold: number;
   average_ticket: number;

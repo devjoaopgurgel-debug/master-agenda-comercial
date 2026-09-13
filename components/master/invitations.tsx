@@ -6,11 +6,13 @@ import {
   DialogTitle,
   DialogDescription,
 } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   AREAS,
   AREA_LABEL,
   dayLabel,
   type Invitation,
+  type Area,
   type Profile,
 } from '@/lib/domain';
 import { api, Picker } from './shared';
@@ -76,7 +78,7 @@ export function Invitations() {
               <p>
                 {i.role === 'ADMIN'
                   ? 'Administração'
-                  : `Comercial • ${i.commercial_area ? AREA_LABEL[i.commercial_area] : ''}`}
+                  : `Comercial • ${(i.commercial_areas?.length ? i.commercial_areas : i.commercial_area ? [i.commercial_area] : []).map((area) => AREA_LABEL[area]).join(', ')}`}
               </p>
               <p className="field-help">
                 Criado por {i.creator_name} em {dayLabel(i.created_at)}
@@ -217,7 +219,7 @@ function InvitationForm({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<Profile['role']>('VENDEDOR');
-  const [area, setArea] = useState('');
+  const [areas, setAreas] = useState<Area[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (
@@ -236,8 +238,8 @@ function InvitationForm({
           className="login-form"
           onSubmit={async (e) => {
             e.preventDefault();
-            if (role === 'VENDEDOR' && !area) {
-              setError('Escolha a área comercial.');
+            if (role === 'VENDEDOR' && !areas.length) {
+              setError('Escolha ao menos uma área comercial.');
               return;
             }
             setBusy(true);
@@ -251,7 +253,7 @@ function InvitationForm({
                     phone,
                     email,
                     role,
-                    commercial_area: role === 'VENDEDOR' ? area : null,
+                    commercial_areas: role === 'VENDEDOR' ? areas : [],
                   }),
                 }),
               );
@@ -309,16 +311,32 @@ function InvitationForm({
           </div>
           {role === 'VENDEDOR' && (
             <div className="form-label">
-              Área comercial *
-              <Picker
-                label="Área comercial"
-                value={area}
-                onChange={setArea}
-                options={[
-                  { value: '', label: 'Selecione a área' },
-                  ...AREAS.map((a) => ({ value: a, label: AREA_LABEL[a] })),
-                ]}
-              />
+              Áreas comerciais *
+              <fieldset
+                className="area-checklist"
+                aria-label="Áreas comerciais do convite"
+              >
+                {AREAS.map((area) => (
+                  <label
+                    className="check-label"
+                    htmlFor={`invite-area-${area}`}
+                    key={area}
+                  >
+                    <Checkbox
+                      id={`invite-area-${area}`}
+                      checked={areas.includes(area)}
+                      onCheckedChange={(checked) =>
+                        setAreas((current) =>
+                          checked
+                            ? [...new Set([...current, area])]
+                            : current.filter((item) => item !== area),
+                        )
+                      }
+                    />
+                    {AREA_LABEL[area]}
+                  </label>
+                ))}
+              </fieldset>
             </div>
           )}
           {error && (

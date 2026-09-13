@@ -7,6 +7,7 @@ import {
   LoaderCircle,
   Save,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import {
   Dialog,
@@ -31,6 +32,7 @@ import {
   dateKey,
   timeLabel,
   dayLabel,
+  profileAreas,
 } from '@/lib/domain';
 export function AppointmentEditor({
   user,
@@ -40,6 +42,7 @@ export function AppointmentEditor({
   defaultOpportunity = false,
   onClose,
   onSaved,
+  onDeleted,
 }: {
   user: Profile;
   team: Profile[];
@@ -48,20 +51,24 @@ export function AppointmentEditor({
   defaultOpportunity?: boolean;
   onClose: () => void;
   onSaved: () => void;
+  onDeleted: () => void;
 }) {
   const defaultOwner =
     a?.owner_id ||
     (user.role === 'ADMIN'
       ? team.find((p) => p.role === 'VENDEDOR' && p.active)?.id || user.id
       : user.id);
-  const defaultOwnerProfile = team.find((profile) => profile.id === defaultOwner);
+  const defaultOwnerProfile = team.find(
+    (profile) => profile.id === defaultOwner,
+  );
   const [client, setClient] = useState(a?.client || '');
   const [phone, setPhone] = useState(a?.phone || '');
+  const initialOwnerAreas = defaultOwnerProfile
+    ? profileAreas(defaultOwnerProfile)
+    : profileAreas(user);
   const [category, setCategory] = useState<string>(
     a?.category ||
-      (defaultOwnerProfile?.commercial_area
-        ? AREA_LABEL[defaultOwnerProfile.commercial_area]
-        : 'Geral'),
+      (initialOwnerAreas[0] ? AREA_LABEL[initialOwnerAreas[0]] : CATEGORIES[0]),
   );
   const [type, setType] = useState<string>(a?.type || 'Visita');
   const [date, setDate] = useState(a ? dateKey(a.starts_at) : defaultDate);
@@ -93,6 +100,8 @@ export function AppointmentEditor({
   );
   const [historyLoading, setHistoryLoading] = useState(!!a);
   const [reminderError, setReminderError] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletionReason, setDeletionReason] = useState('');
   const snapshot = JSON.stringify({
     client,
     phone,
@@ -113,6 +122,13 @@ export function AppointmentEditor({
   });
   const [initial] = useState(snapshot);
   const dirty = snapshot !== initial;
+  const selectedOwner = team.find((person) => person.id === owner);
+  const availableCategories =
+    user.role === 'VENDEDOR'
+      ? profileAreas(user).map((area) => AREA_LABEL[area])
+      : selectedOwner?.role === 'VENDEDOR'
+        ? profileAreas(selectedOwner).map((area) => AREA_LABEL[area])
+        : [...CATEGORIES];
   function requestClose() {
     if (busy) return;
     if (dirty) setConfirmation('discard');
@@ -171,6 +187,14 @@ export function AppointmentEditor({
     e.preventDefault();
     if (reasonRequired && !reason.trim()) {
       setError('Informe o motivo para continuar.');
+      return;
+    }
+    if (
+      isOpportunity &&
+      selectedOwner?.role !== 'VENDEDOR' &&
+      user.role === 'ADMIN'
+    ) {
+      setError('Escolha um vendedor responsável pela oportunidade.');
       return;
     }
     if (reasonRequired && a?.status !== status) {
@@ -238,12 +262,10 @@ export function AppointmentEditor({
                     label="Categoria do evento"
                     value={category}
                     onChange={setCategory}
-                    options={(user.role === 'ADMIN'
-                      ? CATEGORIES
-                      : user.commercial_area
-                        ? [AREA_LABEL[user.commercial_area]]
-                        : []
-                    ).map((s) => ({ value: s, label: s }))}
+                    options={availableCategories.map((value) => ({
+                      value,
+                      label: value,
+                    }))}
                   />
                 </div>
                 <div className="form-label">
@@ -264,21 +286,29 @@ export function AppointmentEditor({
                       onChange={(v) => {
                         setOwner(v);
                         const selected = team.find((person) => person.id === v);
-                        if (
-                          selected?.role === 'VENDEDOR' &&
-                          selected.commercial_area
-                        )
-                          setCategory(AREA_LABEL[selected.commercial_area]);
+                        const selectedAreas = selected
+                          ? profileAreas(selected)
+                          : [];
+                        if (selected?.role === 'VENDEDOR' && selectedAreas[0])
+                          setCategory(AREA_LABEL[selectedAreas[0]]);
                         setConflict(false);
                         setOverride(false);
                       }}
                       options={team
-                        .filter((t) => t.active || t.id === owner)
+                        .filter(
+                          (t) =>
+                            (t.active || t.id === owner) &&
+                            (!isOpportunity ||
+                              t.role === 'VENDEDOR' ||
+                              t.id === a?.owner_id),
+                        )
                         .map((t) => ({
                           value: t.id,
                           label: `${t.name}${
-                            t.role === 'VENDEDOR' && t.commercial_area
-                              ? ` · ${AREA_LABEL[t.commercial_area]}`
+                            t.role === 'VENDEDOR' && profileAreas(t).length
+                              ? ` · ${profileAreas(t)
+                                  .map((area) => AREA_LABEL[area])
+                                  .join(', ')}`
                               : ' · Administração'
                           }`,
                         }))}
@@ -395,15 +425,30 @@ export function AppointmentEditor({
                     <Checkbox
                       id="appointment-opportunity"
                       checked={isOpportunity}
-                      onCheckedChange={(checked) =>
-                        setIsOpportunity(checked === true)
-                      }
+                      onCheckedChange={(checked) => {
+                        const next = checked === true;
+                        setIsOpportunity(next);
+                        if (
+                          next &&
+                          user.role === 'ADMIN' &&
+                          selectedOwner?.role !== 'VENDEDOR'
+                        ) {
+                          const seller = team.find(
+                            (person) =>
+                              person.role === 'VENDEDOR' &&
+                              person.active &&
+                              profileAreas(person).length,
+                          );
+                          if (seller) {
+                            setOwner(seller.id);
+                            setCategory(AREA_LABEL[profileAreas(seller)[0]]);
+                          }
+                        }
+                      }}
                     />
                     <span>
                       <strong>Oportunidade</strong>
-                      <small>
-                        Inclua este compromisso no funil comercial.
-                      </small>
+                      <small>Inclua este compromisso no funil comercial.</small>
                     </span>
                   </label>
                   {isOpportunity && (
@@ -515,7 +560,7 @@ export function AppointmentEditor({
                     </p>
                   )}
                   <p className="field-help">
-                    Lembretes no sistema e no Google Calendar quando conectado.
+                    Lembretes exibidos no próprio sistema.
                   </p>
                 </div>
               </div>
@@ -538,6 +583,16 @@ export function AppointmentEditor({
                 </label>
               )}
               <div className="editor-actions">
+                {a && (
+                  <button
+                    type="button"
+                    className="text-button danger-text"
+                    disabled={busy}
+                    onClick={() => setDeleteOpen(true)}
+                  >
+                    <Trash2 size={15} /> Excluir compromisso
+                  </button>
+                )}
                 {a && status !== 'CANCELADA' && (
                   <button
                     type="button"
@@ -643,6 +698,92 @@ export function AppointmentEditor({
           }}
         />
       )}
+      {deleteOpen && a && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && !busy && setDeleteOpen(false)}
+        >
+          <DialogContent className="master-dialog reason-dialog">
+            <DialogTitle>Excluir compromisso?</DialogTitle>
+            <DialogDescription>
+              O registro deixará de aparecer na Agenda e no Funil, mas
+              continuará disponível para auditoria.
+            </DialogDescription>
+            <form
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (
+                  a.opportunity_stage === 'GANHO' &&
+                  deletionReason.trim().length < 3
+                ) {
+                  setError(
+                    'Informe a justificativa para excluir uma venda ganha.',
+                  );
+                  return;
+                }
+                setBusy(true);
+                setError('');
+                try {
+                  await api(`/api/appointments/${a.id}`, {
+                    method: 'DELETE',
+                    body: JSON.stringify({
+                      reason: deletionReason,
+                      confirmed: true,
+                    }),
+                  });
+                  onDeleted();
+                } catch (cause) {
+                  setError(
+                    cause instanceof Error
+                      ? cause.message
+                      : 'Não foi possível excluir.',
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <label>
+                Motivo {a.opportunity_stage === 'GANHO' ? '*' : '(opcional)'}
+                <textarea
+                  required={a.opportunity_stage === 'GANHO'}
+                  minLength={a.opportunity_stage === 'GANHO' ? 3 : undefined}
+                  maxLength={1000}
+                  rows={3}
+                  value={deletionReason}
+                  onChange={(event) => setDeletionReason(event.target.value)}
+                  placeholder="Registre o motivo para a auditoria."
+                />
+              </label>
+              {error && (
+                <p className="alert error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="editor-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => setDeleteOpen(false)}
+                >
+                  Voltar
+                </button>
+                <button
+                  className="danger-button"
+                  disabled={
+                    busy ||
+                    (a.opportunity_stage === 'GANHO' &&
+                      deletionReason.trim().length < 3)
+                  }
+                >
+                  Confirmar exclusão
+                </button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -686,9 +827,10 @@ function displayValue(value: unknown, key: string, team: Profile[]) {
     return team.find((t) => t.id === text)?.name || 'Responsável anterior';
   if (key === 'status') return STATUS_LABEL[text as Status] || text;
   if (key === 'opportunity_stage')
-    return OPPORTUNITY_STAGE_LABEL[
-      text as keyof typeof OPPORTUNITY_STAGE_LABEL
-    ] || text;
+    return (
+      OPPORTUNITY_STAGE_LABEL[text as keyof typeof OPPORTUNITY_STAGE_LABEL] ||
+      text
+    );
   if (key === 'is_opportunity') return text === 'true' ? 'Sim' : 'Não';
   if (key === 'opportunity_value')
     return Number(text).toLocaleString('pt-BR', {

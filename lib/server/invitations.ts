@@ -18,8 +18,26 @@ export const identitySchema = z.object({
     .max(250)
     .transform((v) => v.toLowerCase()),
   role: z.enum(['ADMIN', 'VENDEDOR']),
-  commercial_area: z.enum(AREAS).nullable().default(null),
+  commercial_area: z.enum(AREAS).nullable().optional(),
+  commercial_areas: z.array(z.enum(AREAS)).max(AREAS.length).optional(),
 });
+export function selectedAreas(data: {
+  role: Profile['role'];
+  commercial_area?: Profile['commercial_area'];
+  commercial_areas?: Profile['commercial_areas'];
+}) {
+  return data.role === 'ADMIN'
+    ? []
+    : [
+        ...new Set(
+          data.commercial_areas?.length
+            ? data.commercial_areas
+            : data.commercial_area
+              ? [data.commercial_area]
+              : [],
+        ),
+      ];
+}
 export async function adminTransaction<T>(
   user: Profile,
   fn: (tx: Db) => Promise<T>,
@@ -65,7 +83,7 @@ export async function listInvitations(user: Profile) {
     async (tx) =>
       (
         await tx.query<Invitation>(
-          `SELECT i.id,i.user_id,p.name,p.phone,p.email,p.role,p.commercial_area,CASE WHEN i.state='PENDENTE' AND i.expires_at<=now() THEN 'EXPIRADO' ELSE i.state END AS state,i.created_at,i.sent_at,i.expires_at,c.name AS creator_name FROM invitations i JOIN profiles p ON p.id=i.user_id JOIN profiles c ON c.id=i.created_by ORDER BY i.created_at DESC`,
+          `SELECT i.id,i.user_id,p.name,p.phone,p.email,p.role,p.commercial_area,ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas,CASE WHEN i.state='PENDENTE' AND i.expires_at<=now() THEN 'EXPIRADO' ELSE i.state END AS state,i.created_at,i.sent_at,i.expires_at,c.name AS creator_name FROM invitations i JOIN profiles p ON p.id=i.user_id JOIN profiles c ON c.id=i.created_by ORDER BY i.created_at DESC`,
         )
       ).rows,
   );
@@ -73,8 +91,12 @@ export async function listInvitations(user: Profile) {
 export async function createInvitation(user: Profile, input: unknown) {
   requireAdmin(user);
   const data = identitySchema.strict().parse(input);
-  if (data.role === 'VENDEDOR' && !data.commercial_area)
-    throw new HttpError(400, 'Escolha a área comercial do vendedor.');
+  const areas = selectedAreas(data);
+  if (data.role === 'VENDEDOR' && !areas.length)
+    throw new HttpError(
+      400,
+      'Escolha ao menos uma área comercial do vendedor.',
+    );
   const raw = token();
   const disabledHash = await hashPassword(token());
   const id = await adminTransaction(user, async (tx) => {
@@ -87,10 +109,15 @@ export async function createInvitation(user: Profile, input: unknown) {
           data.email,
           disabledHash,
           data.role,
-          data.role === 'ADMIN' ? null : data.commercial_area,
+          areas[0] || null,
         ],
       )
     ).rows[0];
+    for (const area of areas)
+      await tx.query(
+        'INSERT INTO profile_commercial_areas(profile_id,area) VALUES($1,$2) ON CONFLICT DO NOTHING',
+        [profile.id, area],
+      );
     const invite = (
       await tx.query<{ id: string }>(
         "INSERT INTO invitations(user_id,created_by,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '48 hours') RETURNING id",
@@ -100,7 +127,7 @@ export async function createInvitation(user: Profile, input: unknown) {
     await auditAccess(tx, profile.id, user.id, {
       invitation: 'CRIADO',
       role: data.role,
-      commercial_area: data.commercial_area,
+      commercial_areas: areas,
     });
     return invite.id;
   });
@@ -183,8 +210,9 @@ export async function validateInvitation(input: unknown) {
       name: string;
       role: Profile['role'];
       commercial_area: Profile['commercial_area'];
+      commercial_areas: Profile['commercial_areas'];
     }>(
-      "SELECT p.name,p.role,p.commercial_area FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active",
+      "SELECT p.name,p.role,p.commercial_area,ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active",
       [digest(data.token), data.email],
     )
   ).rows[0];

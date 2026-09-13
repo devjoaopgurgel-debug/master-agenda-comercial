@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { asUser } from './db';
+import { requireAdmin } from './auth';
 import { HttpError } from './security';
 import {
   AREA_LABEL,
@@ -8,12 +9,13 @@ import {
   TYPES,
   appointmentSchema,
   statusSchema,
+  profileAreas,
   type Profile,
   type Appointment,
   type History,
 } from '../domain';
 const appointmentColumns =
-  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at,is_opportunity,opportunity_stage,opportunity_value,opportunity_loss_reason,opportunity_closed_at';
+  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at,is_opportunity,opportunity_stage,opportunity_value,opportunity_loss_reason,opportunity_closed_at,deleted_at,deleted_by,deletion_reason';
 const projection =
   appointmentColumns
     .split(',')
@@ -24,7 +26,7 @@ const projection =
     )
     .join(',') + ',p.name AS owner_name';
 export async function listAppointments(user: Profile, params: URLSearchParams) {
-  const filters = ['true'];
+  const filters = ['a.deleted_at IS NULL'];
   const values: unknown[] = [];
   const add = (sql: string, value: unknown) => {
     values.push(value);
@@ -76,7 +78,7 @@ export async function getAppointment(user: Profile, id: string) {
   z.uuid().parse(id);
   return asUser(user, async (tx) => {
     const { rows } = await tx.query<Appointment>(
-      `SELECT ${projection} FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1`,
+      `SELECT ${projection} FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1 AND a.deleted_at IS NULL`,
       [id],
     );
     if (!rows[0]) throw new HttpError(404, 'Compromisso não encontrado.');
@@ -103,7 +105,7 @@ export async function saveAppointment(
       if (id) {
         previous = (
           await tx.query<Appointment>(
-            `SELECT ${appointmentColumns} FROM appointments WHERE id=$1 FOR UPDATE`,
+            `SELECT ${appointmentColumns} FROM appointments WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
             [id],
           )
         ).rows[0];
@@ -126,8 +128,7 @@ export async function saveAppointment(
       );
       if (
         user.role !== 'ADMIN' &&
-        data.category !==
-          (user.commercial_area ? AREA_LABEL[user.commercial_area] : null)
+        !profileAreas(user).some((area) => AREA_LABEL[area] === data.category)
       )
         throw new HttpError(403, 'Você só pode acessar sua área comercial.');
       if (user.role !== 'ADMIN' && data.owner_id !== user.id)
@@ -140,7 +141,9 @@ export async function saveAppointment(
         );
       const owner = (
         await tx.query<Profile>(
-          'SELECT id,name,role,active,commercial_area FROM profiles WHERE id=$1 AND (active=true OR id=$2::uuid)',
+          `SELECT p.id,p.name,p.role,p.active,p.status,p.commercial_area,
+           ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas
+           FROM profiles p WHERE p.id=$1 AND (p.active=true OR p.id=$2::uuid)`,
           [data.owner_id, previous?.owner_id || null],
         )
       ).rows[0];
@@ -153,16 +156,20 @@ export async function saveAppointment(
       if (
         assignmentChanged &&
         owner.role === 'VENDEDOR' &&
-        (!owner.commercial_area ||
-          data.category !== AREA_LABEL[owner.commercial_area])
+        !profileAreas(owner).some((area) => data.category === AREA_LABEL[area])
       )
         throw new HttpError(
           400,
-          `A área do compromisso deve ser ${owner.commercial_area ? AREA_LABEL[owner.commercial_area] : 'definida pela administração'} para este vendedor.`,
+          'O responsável não possui acesso à área comercial escolhida.',
+        );
+      if (data.is_opportunity && owner.role !== 'VENDEDOR')
+        throw new HttpError(
+          400,
+          'Escolha um VENDEDOR responsável pela oportunidade.',
         );
       const overlap = (
         await tx.query<{ id: string }>(
-          `SELECT id FROM appointments WHERE owner_id=$1 AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
+          `SELECT id FROM appointments WHERE owner_id=$1 AND deleted_at IS NULL AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
           [data.owner_id, data.starts_at, data.ends_at, id || null],
         )
       ).rows[0];
@@ -251,5 +258,82 @@ export async function saveAppointment(
       };
     },
     true,
+  );
+}
+
+const deleteSchema = z
+  .object({
+    reason: z.string().trim().max(2000).default(''),
+    confirmed: z.literal(true),
+  })
+  .strict();
+
+export async function deleteAppointment(
+  user: Profile,
+  id: string,
+  input: unknown,
+) {
+  z.uuid().parse(id);
+  const data = deleteSchema.parse(input);
+  return asUser(
+    user,
+    async (tx) => {
+      const row = (
+        await tx.query<Appointment>(
+          `SELECT ${appointmentColumns} FROM appointments
+           WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!row) throw new HttpError(404, 'Compromisso não encontrado.');
+      if (user.role !== 'ADMIN' && row.owner_id !== user.id)
+        throw new HttpError(
+          403,
+          'Você só pode excluir seus próprios compromissos.',
+        );
+      if (
+        user.role !== 'ADMIN' &&
+        ['GANHO', 'PERDA'].includes(row.opportunity_stage || '')
+      )
+        throw new HttpError(
+          403,
+          'Uma oportunidade fechada só pode ser excluída pela administração.',
+        );
+      if (row.opportunity_stage === 'GANHO' && user.role !== 'ADMIN')
+        throw new HttpError(
+          403,
+          'Uma venda ganha só pode ser excluída pela administração.',
+        );
+      if (row.opportunity_stage === 'GANHO' && !data.reason)
+        throw new HttpError(
+          400,
+          'Informe a justificativa para excluir uma venda ganha.',
+        );
+      const result = (
+        await tx.query<Appointment>(
+          `UPDATE appointments SET deleted_at=now(),deleted_by=$1,deletion_reason=$2,
+           version=version+1,updated_at=now() WHERE id=$3 RETURNING ${appointmentColumns}`,
+          [user.id, data.reason, id],
+        )
+      ).rows[0];
+      return result;
+    },
+    true,
+  );
+}
+
+export async function listDeletedAppointments(user: Profile) {
+  requireAdmin(user);
+  return asUser(
+    user,
+    async (tx) =>
+      (
+        await tx.query<Appointment & { deleted_by_name: string }>(
+          `SELECT ${projection},d.name AS deleted_by_name
+           FROM appointments a JOIN profiles p ON p.id=a.owner_id
+           JOIN profiles d ON d.id=a.deleted_by
+           WHERE a.deleted_at IS NOT NULL ORDER BY a.deleted_at DESC LIMIT 200`,
+        )
+      ).rows,
   );
 }
