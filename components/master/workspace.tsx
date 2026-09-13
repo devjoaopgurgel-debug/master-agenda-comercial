@@ -128,13 +128,16 @@ export function Workspace({
       }
     });
     const params = new URLSearchParams();
-    if (category) params.set('category', category);
-    if (owner) params.set('owner', owner);
-    if (type) params.set('type', type);
-    if (status) params.set('status', status);
-    if (from) params.set('from', from);
-    if (to) params.set('to', addDays(to, 1));
-    if (query) params.set('q', query);
+    if (appointmentContext && category) params.set('category', category);
+    if (appointmentContext && owner) params.set('owner', owner);
+    if (section === 'funil') params.set('opportunity', 'true');
+    if (section !== 'funil' && appointmentContext) {
+      if (type) params.set('type', type);
+      if (status) params.set('status', status);
+      if (from) params.set('from', from);
+      if (to) params.set('to', addDays(to, 1));
+    }
+    if (appointmentContext && query) params.set('q', query);
     Promise.all([
       api<Appointment[]>(`/api/appointments?${params}`),
       user.role === 'ADMIN'
@@ -159,7 +162,19 @@ export function Workspace({
     return () => {
       current = false;
     };
-  }, [category, owner, type, status, from, to, query, revision, user]);
+  }, [
+    appointmentContext,
+    category,
+    owner,
+    type,
+    status,
+    from,
+    to,
+    query,
+    revision,
+    section,
+    user,
+  ]);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     update();

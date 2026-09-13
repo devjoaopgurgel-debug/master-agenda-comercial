@@ -116,7 +116,7 @@ export async function changeOpportunityStage(
     async (tx) => {
       const row = (
         await tx.query<Appointment>(
-          'SELECT a.*,p.name AS owner_name FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1 FOR UPDATE',
+          'SELECT a.*,p.name AS owner_name FROM appointments a JOIN profiles p ON p.id=a.owner_id WHERE a.id=$1 FOR UPDATE OF a',
           [id],
         )
       ).rows[0];

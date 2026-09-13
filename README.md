@@ -32,4 +32,4 @@ Execute `pnpm test`, `pnpm typecheck`, `pnpm lint` e `pnpm build`. Os testes usa
 
 ## Integrações opcionais
 
-Agenda, quadro, equipe e relatórios CSV funcionam sem serviços Google. Google Calendar depende de um cliente OAuth e de `TOKEN_ENCRYPTION_KEY`. O worker e `/api/jobs` existem para integração com um agendador protegido por `CRON_SECRET`.
+Agenda, funil, metas, vendas, equipe e relatórios CSV funcionam sem serviços Google. Google Calendar depende de um cliente OAuth e de `TOKEN_ENCRYPTION_KEY`. O worker e `/api/jobs` existem para integração com um agendador protegido por `CRON_SECRET`.

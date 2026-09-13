@@ -21,8 +21,9 @@ CHECK (
     AND (opportunity_stage <> 'GANHO' OR opportunity_value > 0)
     AND (opportunity_stage <> 'PERDA' OR length(trim(opportunity_loss_reason)) > 0)
     AND (
-      opportunity_stage IN ('GANHO','PERDA')
-      OR opportunity_closed_at IS NULL
+      (opportunity_stage IN ('GANHO','PERDA') AND opportunity_closed_at IS NOT NULL)
+      OR
+      (opportunity_stage NOT IN ('GANHO','PERDA') AND opportunity_closed_at IS NULL)
     )
   )
 );

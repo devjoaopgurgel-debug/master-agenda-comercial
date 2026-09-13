@@ -1494,112 +1494,6 @@ textarea::placeholder {
 .mobile-agenda-list {
   display: none;
 }
-.board-hint {
-  font-size: 12px;
-  color: #8b939f;
-  margin-bottom: 20px;
-}
-.kanban-board {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(230px, 1fr));
-  gap: 16px;
-  overflow-x: auto;
-  align-items: start;
-  padding-bottom: 15px;
-}
-.kanban-column {
-  background: #eef0f3;
-  border: 1px solid #e6e9ed;
-  border-radius: 9px;
-  min-height: 430px;
-  padding: 14px 11px;
-}
-.kanban-column.drag-over {
-  background: #e4e8ed;
-  outline: 2px dashed #999;
-}
-.kanban-column > header {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 19px;
-  padding: 2px 3px;
-}
-.kanban-column h2 {
-  font-size: 13px;
-  font-weight: 500;
-}
-.column-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.column-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  background: white;
-  border-radius: 5px;
-  font-size: 10px;
-  color: #8c939f;
-}
-.kanban-column > header > button {
-  margin-left: auto;
-  border: 0;
-  background: none;
-  color: #8a92a0;
-}
-.column-cards {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.draggable-card {
-  border-radius: 8px;
-  box-shadow: 0 2px 4px #00000004;
-  background: white;
-  border: 1px solid var(--line);
-}
-.draggable-card .appointment-card {
-  border: 0;
-  box-shadow: none;
-  padding: 16px 14px 10px;
-}
-.draggable-card .appointment-card h3 {
-  font-size: 14px;
-}
-.draggable-card .card-bottom {
-  flex-wrap: wrap;
-  gap: 9px;
-}
-.card-status-menu {
-  border-top: 1px solid #f3f4f6;
-  display: flex;
-  align-items: center;
-  padding: 3px 10px;
-  color: #a4abb5;
-}
-.card-status-menu .master-select {
-  border: 0 !important;
-  background: transparent !important;
-  min-width: 0 !important;
-  width: 100%;
-  height: 30px !important;
-  box-shadow: none !important;
-  font-size: 10px !important;
-}
-.dragging {
-  opacity: 0.4;
-}
-.empty-column {
-  padding: 55px 10px;
-  text-align: center;
-  font-size: 12px;
-  color: #a0a7b2;
-}
 .master-dialog {
   max-height: 90dvh;
   overflow: auto;
@@ -2643,29 +2537,6 @@ textarea::placeholder {
   .day-grid .compact-card .card-time {
     font-size: 13px;
   }
-  .kanban-board {
-    grid-template-columns: repeat(4, 280px);
-    margin-right: -18px;
-    padding-right: 18px;
-    scroll-snap-type: x proximity;
-  }
-  .kanban-column {
-    scroll-snap-align: start;
-  }
-  .kanban-column h2 {
-    font-size: 15px;
-  }
-  .draggable-card .appointment-card h3 {
-    font-size: 16px;
-  }
-  .card-status-menu .master-select {
-    height: 40px !important;
-    font-size: 12px !important;
-  }
-  .board-hint {
-    font-size: 12px;
-    line-height: 1.7;
-  }
   .master-dialog {
     padding: 22px !important;
     max-height: 94dvh !important;
@@ -3544,8 +3415,9 @@ textarea::placeholder {
     display: flex;
     gap: 7px;
     overflow-x: auto;
-    margin: 2px -18px 12px;
-    padding: 0 18px 5px;
+    width: 100%;
+    margin: 2px 0 12px;
+    padding: 0 0 5px;
   }
   .pipeline-mobile-tabs button {
     min-height: 40px;
@@ -3636,7 +3508,6 @@ textarea::placeholder {
 .person-mini,
 .timeline-info > p,
 .type-summary > div,
-.board-hint,
 .form-label,
 .appointment-form label,
 .sidebar-user strong {
@@ -3801,9 +3672,6 @@ textarea::placeholder {
   }
   .page-eyebrow {
     font-size: 11px;
-  }
-  .card-status-menu .master-select {
-    font-size: 13px !important;
   }
   .category-tabs button {
     font-size: 14px;
@@ -4146,8 +4014,7 @@ button {
   min-width: 32px;
   min-height: 32px;
 }
-.mobile-calendar,
-.board-mobile-tabs {
+.mobile-calendar {
   display: none;
 }
 .calendar-date-button {
@@ -4213,38 +4080,6 @@ button {
 .calendar-panel .day-grid .day-events {
   align-items: start;
 }
-.kanban-column {
-  border: 1px solid #e3e5e9;
-  background: #eef0f2;
-  border-radius: 11px;
-}
-.kanban-column > header {
-  padding: 17px 15px;
-}
-.kanban-column h2 {
-  font-weight: 550;
-  font-size: 14px;
-}
-.column-count {
-  color: #5c6471;
-  background: #e1e4e8;
-}
-.empty-column {
-  border: 1px dashed #cdd2d9;
-  margin: 4px;
-  color: #6d7683;
-  min-height: 95px;
-}
-.card-status-menu {
-  padding-top: 10px;
-}
-.card-status-menu .master-select {
-  min-width: 0 !important;
-  width: 100% !important;
-}
-.board-hint {
-  color: #68717c;
-}
 .compact-card h3 {
   font-size: 14px;
 }
@@ -4282,9 +4117,6 @@ button {
   }
   .timeline-status {
     margin-top: 9px;
-  }
-  .kanban-board {
-    grid-template-columns: repeat(4, minmax(240px, 1fr));
   }
 }
 @media (max-width: 767px) {
@@ -4487,60 +4319,6 @@ button {
   }
   .mobile-calendar-events .empty-state {
     padding: 24px 8px;
-  }
-  .board-mobile-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin: 18px 0;
-  }
-  .board-mobile-tabs button {
-    min-height: 44px;
-    border: 1px solid #dfe2e7;
-    border-radius: 8px;
-    background: white;
-    font-size: 12px;
-    color: #596270;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 10px 12px;
-  }
-  .board-mobile-tabs button[aria-pressed='true'] {
-    background: #23272e;
-    border-color: #23272e;
-    color: white;
-  }
-  .board-mobile-tabs span {
-    font-variant-numeric: tabular-nums;
-    opacity: 0.7;
-  }
-  .kanban-board {
-    display: block !important;
-    overflow: visible;
-    margin: 0;
-    padding: 0;
-  }
-  .kanban-column {
-    display: none;
-    min-height: 180px;
-  }
-  .kanban-column.mobile-selected {
-    display: block;
-  }
-  .column-cards {
-    padding: 0 12px 16px;
-  }
-  .kanban-column > header {
-    padding: 18px 16px;
-  }
-  .draggable-card .appointment-card {
-    padding: 18px;
-  }
-  .card-status-menu .master-select {
-    min-height: 44px !important;
-    font-size: 13px !important;
   }
   .master-dialog {
     padding: 22px 18px !important;

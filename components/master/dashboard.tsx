@@ -5,7 +5,6 @@ import {
   CalendarDays,
   Check,
   Clock3,
-  ArrowRight,
   MapPin,
   Users,
   Video,
@@ -318,8 +317,8 @@ export function Dashboard({
             <h2>Próximos compromissos</h2>
             <p>O que vem a seguir na sua agenda.</p>
           </div>
-          <Link href="/quadro">
-            Abrir quadro <ArrowRight size={15} />
+          <Link href="/funil">
+            Abrir funil <ArrowUpRight size={15} />
           </Link>
         </div>
         {next.length ? (

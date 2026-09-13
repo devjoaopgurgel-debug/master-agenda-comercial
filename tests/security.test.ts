@@ -37,6 +37,13 @@ import {
   type Profile,
   type Appointment,
 } from '../lib/domain';
+import {
+  changeOpportunityStage,
+  commercialSummary,
+  listTargets,
+  saveTarget,
+  targetHistory,
+} from '../lib/server/commercial';
 Object.assign(process.env, {
   NODE_ENV: 'test',
   PGLITE_PATH: ':memory:',
@@ -878,4 +885,316 @@ void test('concurrent admin demotions leave one active administrator', async () 
       .rows.length,
     1,
   );
+});
+
+let commercialAdmin: Profile;
+let commercialSeller: Profile;
+let commercialOther: Profile;
+let wonOpportunity: Appointment;
+let lostOpportunity: Appointment;
+
+void test('commercial test accounts are isolated and appointments enter the funnel only when marked', async () => {
+  const db = await database();
+  const hash = await hashPassword('ComercialSeguro!2026');
+  const people: Profile[] = [];
+  for (const [name, email, role, area] of [
+    ['Admin Comercial', 'admin-commercial@test.local', 'ADMIN', null],
+    ['Vendedor Comercial', 'seller-commercial@test.local', 'VENDEDOR', 'CORPORATIVO'],
+    ['Outro Comercial', 'other-commercial@test.local', 'VENDEDOR', 'CASAMENTO'],
+  ] as const) {
+    people.push(
+      (
+        await db.query<Profile>(
+          'INSERT INTO profiles(name,email,password_hash,role,commercial_area,phone) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',
+          [name, email, hash, role, area, '11999999999'],
+        )
+      ).rows[0],
+    );
+  }
+  [commercialAdmin, commercialSeller, commercialOther] = people;
+  const common = {
+    client: 'Cliente Comercial',
+    category: 'Corporativo',
+    type: 'Reunião',
+    owner_id: commercialSeller.id,
+    starts_at: '2026-09-20T09:00:00-03:00',
+    ends_at: '2026-09-20T10:00:00-03:00',
+    reminder_minutes: [30],
+  };
+  await saveAppointment(commercialAdmin, common);
+  wonOpportunity = await saveAppointment(commercialAdmin, {
+    ...common,
+    client: 'Contrato Alfa',
+    starts_at: '2026-09-20T10:00:00-03:00',
+    ends_at: '2026-09-20T11:00:00-03:00',
+    is_opportunity: true,
+  });
+  const funnel = await listAppointments(
+    commercialAdmin,
+    new URLSearchParams({ opportunity: 'true' }),
+  );
+  assert.equal(funnel.length, 1);
+  assert.equal(funnel[0].id, wonOpportunity.id);
+  assert.equal(funnel[0].opportunity_stage, 'PROSPECCAO');
+});
+
+void test('opportunity advances independently from appointment status and persists after reload', async () => {
+  wonOpportunity = await changeOpportunityStage(
+    commercialAdmin,
+    wonOpportunity.id,
+    { stage: 'ORCAMENTO', value: 3000, reason: '', version: wonOpportunity.version },
+  );
+  wonOpportunity = await changeOpportunityStage(
+    commercialAdmin,
+    wonOpportunity.id,
+    { stage: 'NEGOCIACAO', value: 3000, reason: '', version: wonOpportunity.version },
+  );
+  const reloaded = (await getAppointment(commercialAdmin, wonOpportunity.id)).appointment;
+  assert.equal(reloaded.opportunity_stage, 'NEGOCIACAO');
+  assert.equal(reloaded.status, 'PENDENTE');
+  assert.equal(reloaded.opportunity_value, 3000);
+});
+
+void test('loss requires a justification and won sale requires a positive value', async () => {
+  const baseOpportunity = {
+    client: 'Contrato Beta',
+    category: 'Corporativo',
+    type: 'Call',
+    owner_id: commercialSeller.id,
+    starts_at: '2026-09-21T09:00:00-03:00',
+    ends_at: '2026-09-21T10:00:00-03:00',
+    reminder_minutes: [],
+    is_opportunity: true,
+  };
+  lostOpportunity = await saveAppointment(commercialAdmin, baseOpportunity);
+  await assert.rejects(
+    changeOpportunityStage(commercialAdmin, lostOpportunity.id, {
+      stage: 'PERDA',
+      value: 1200,
+      reason: ' ',
+      version: lostOpportunity.version,
+    }),
+    /justificativa/,
+  );
+  await assert.rejects(
+    changeOpportunityStage(commercialAdmin, wonOpportunity.id, {
+      stage: 'GANHO',
+      value: 0,
+      reason: '',
+      version: wonOpportunity.version,
+    }),
+    /maior que zero/,
+  );
+  lostOpportunity = await changeOpportunityStage(
+    commercialAdmin,
+    lostOpportunity.id,
+    {
+      stage: 'PERDA',
+      value: 1200,
+      reason: 'Cliente escolheu outro fornecedor.',
+      version: lostOpportunity.version,
+    },
+  );
+  assert.equal(lostOpportunity.opportunity_loss_reason, 'Cliente escolheu outro fornecedor.');
+  assert(lostOpportunity.opportunity_closed_at);
+});
+
+void test('won opportunities become sales with correct totals, ticket and conversion', async () => {
+  wonOpportunity = await changeOpportunityStage(
+    commercialAdmin,
+    wonOpportunity.id,
+    { stage: 'GANHO', value: 3000, reason: '', version: wonOpportunity.version },
+  );
+  let second = await saveAppointment(commercialAdmin, {
+    client: 'Contrato Gama',
+    category: 'Corporativo',
+    type: 'Visita',
+    owner_id: commercialSeller.id,
+    starts_at: '2026-09-22T09:00:00-03:00',
+    ends_at: '2026-09-22T10:00:00-03:00',
+    reminder_minutes: [],
+    is_opportunity: true,
+    opportunity_value: 2000,
+  });
+  second = await changeOpportunityStage(commercialAdmin, second.id, {
+    stage: 'GANHO',
+    value: 2000,
+    reason: '',
+    version: second.version,
+  });
+  assert.equal(second.opportunity_stage, 'GANHO');
+  const today = dateKey();
+  const report = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: today.slice(0, 4),
+      month: String(Number(today.slice(5, 7))),
+      owner: commercialSeller.id,
+    }),
+  );
+  assert.equal(report.total_sold, 5000);
+  assert.equal(report.average_ticket, 2500);
+  assert.equal(report.won_contracts, 2);
+  assert.equal(Math.round(report.conversion_rate), 67);
+  assert(report.sales.every((sale) => sale.opportunity_stage === 'GANHO'));
+});
+
+void test('monthly target keeps history and supports attainment above one hundred percent', async () => {
+  const today = dateKey();
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const first = (await saveTarget(commercialAdmin, commercialSeller.id, {
+    year,
+    month,
+    amount: 4500,
+    version: null,
+  })) as { version: number };
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year,
+    month,
+    amount: 4000,
+    version: first.version,
+  });
+  const targets = await listTargets(
+    commercialAdmin,
+    String(year),
+    String(month),
+  );
+  const row = targets.rows.find((value) => value.seller_id === commercialSeller.id)!;
+  assert.equal(row.amount, 4000);
+  assert.equal(row.realized, 5000);
+  assert.equal(Math.round(row.attainment!), 125);
+  const history = await targetHistory(commercialAdmin, commercialSeller.id);
+  assert.equal(history.length, 2);
+  assert.equal(Number(history[0].changes.amount.after), 4000);
+});
+
+void test('seller cannot change targets through service or database role', async () => {
+  const today = dateKey();
+  await assert.rejects(
+    saveTarget(commercialSeller, commercialSeller.id, {
+      year: Number(today.slice(0, 4)),
+      month: Number(today.slice(5, 7)),
+      amount: 1,
+      version: 2,
+    }),
+    { status: 403 },
+  );
+  const bypass = await asUser(commercialSeller, (tx) =>
+    tx.query('UPDATE sales_targets SET amount=1 WHERE seller_id=$1 RETURNING id', [commercialSeller.id]),
+  );
+  assert.equal(bypass.rows.length, 0);
+});
+
+void test('commercial RLS blocks IDOR and forged owner changes', async () => {
+  await assert.rejects(
+    changeOpportunityStage(commercialOther, wonOpportunity.id, {
+      stage: 'ORCAMENTO',
+      value: 3000,
+      reason: '',
+      version: wonOpportunity.version,
+    }),
+    { status: 404 },
+  );
+  await assert.rejects(
+    changeOpportunityStage(commercialSeller, wonOpportunity.id, {
+      stage: 'ORCAMENTO',
+      value: 3000,
+      reason: '',
+      version: wonOpportunity.version,
+      owner_id: commercialOther.id,
+    }),
+  );
+  await assert.rejects(
+    commercialSummary(
+      commercialSeller,
+      new URLSearchParams({ mode: 'month', owner: commercialOther.id }),
+    ),
+    { status: 403 },
+  );
+});
+
+void test('commercial reports filter by seller, area, year, month and custom period', async () => {
+  const today = dateKey();
+  const common = {
+    year: today.slice(0, 4),
+    month: String(Number(today.slice(5, 7))),
+  };
+  const sellerReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'month', ...common, owner: commercialSeller.id }),
+  );
+  const areaReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'month', ...common, category: 'Corporativo' }),
+  );
+  const wrongArea = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'month', ...common, category: 'Casamento' }),
+  );
+  const yearReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'year', year: common.year }),
+  );
+  const customReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'custom', from: today, to: today }),
+  );
+  assert.equal(sellerReport.total_sold, 5000);
+  assert.equal(areaReport.total_sold, 5000);
+  assert.equal(wrongArea.total_sold, 0);
+  assert(yearReport.total_sold >= 5000);
+  assert(customReport.total_sold >= 5000);
+});
+
+void test('ranking uses target attainment, projections only cover the current open period', async () => {
+  const today = dateKey();
+  const current = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: today.slice(0, 4),
+      month: String(Number(today.slice(5, 7))),
+    }),
+  );
+  const ranked = current.ranking.find((row) => row.seller_id === commercialSeller.id)!;
+  assert.equal(Math.round(ranked.attainment!), 125);
+  assert(current.projection !== null && current.projection >= current.total_sold);
+  const closed = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({ mode: 'custom', from: '2025-01-01', to: '2025-01-31' }),
+  );
+  assert.equal(closed.projection, null);
+  assert.equal(closed.period.closed, true);
+});
+
+void test('database constraints independently enforce lost reason and won value', async () => {
+  await assert.rejects(
+    asUser(commercialSeller, (tx) =>
+      tx.query(
+        "UPDATE appointments SET opportunity_stage='PERDA',opportunity_loss_reason='' WHERE id=$1",
+        [wonOpportunity.id],
+      ),
+    ),
+    /valid_opportunity/,
+  );
+  await assert.rejects(
+    asUser(commercialSeller, (tx) =>
+      tx.query(
+        "UPDATE appointments SET opportunity_stage='GANHO',opportunity_value=0 WHERE id=$1",
+        [wonOpportunity.id],
+      ),
+    ),
+    /valid_opportunity/,
+  );
+});
+
+void test('opportunity stage, loss reason, actor and time remain auditable', async () => {
+  const wonHistory = (await getAppointment(commercialAdmin, wonOpportunity.id)).history;
+  assert(wonHistory.some((row) => row.changes.opportunity_stage));
+  assert(wonHistory.some((row) => row.actor_name === commercialAdmin.name));
+  const lostDetails = await getAppointment(commercialAdmin, lostOpportunity.id);
+  assert.equal(lostDetails.appointment.opportunity_stage, 'PERDA');
+  assert(lostDetails.history.some((row) => row.changes.opportunity_loss_reason));
 });
