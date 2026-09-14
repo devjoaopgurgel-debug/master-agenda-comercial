@@ -3,7 +3,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   serverExternalPackages: ['@electric-sql/pglite', 'pg', 'nodemailer'],
   poweredByHeader: false,
-  // Hosted requests use managed PostgreSQL and the Netlify image CDN.
+  // Hosted requests use the PostgreSQL configured explicitly in DATABASE_URL.
   // Local database files and binaries for other operating systems never ship.
   ...(process.env.NETLIFY==='true' ? {outputFileTracingExcludes:{'/*':[
     './data/**/*','./.env*','./node_modules/@electric-sql/pglite/**/*',

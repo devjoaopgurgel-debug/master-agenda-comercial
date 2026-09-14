@@ -139,6 +139,20 @@ export async function saveAppointment(
           'Este compromisso foi atualizado por outra pessoa. Feche e abra novamente.',
           { code: 'STALE_VERSION' },
         );
+      if (
+        previous?.is_opportunity &&
+        ['GANHO', 'PERDA'].includes(previous.opportunity_stage || '') &&
+        user.role !== 'ADMIN' &&
+        !statusOnly &&
+        (!data.is_opportunity ||
+          data.category !== previous.category ||
+          Number(data.opportunity_value || 0) !==
+            Number(previous.opportunity_value || 0))
+      )
+        throw new HttpError(
+          403,
+          'O resultado comercial fechado só pode ser alterado pela administração.',
+        );
       const owner = (
         await tx.query<Profile>(
           `SELECT p.id,p.name,p.role,p.active,p.status,p.commercial_area,

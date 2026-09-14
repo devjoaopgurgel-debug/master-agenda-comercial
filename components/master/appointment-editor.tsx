@@ -102,6 +102,10 @@ export function AppointmentEditor({
   const [reminderError, setReminderError] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletionReason, setDeletionReason] = useState('');
+  const commercialOutcomeLocked =
+    user.role !== 'ADMIN' &&
+    !!a?.is_opportunity &&
+    ['GANHO', 'PERDA'].includes(a.opportunity_stage || '');
   const snapshot = JSON.stringify({
     client,
     phone,
@@ -378,7 +382,7 @@ export function AppointmentEditor({
                   <input
                     type="url"
                     maxLength={1500}
-                    placeholder="https://meet.google.com/..."
+                    placeholder="https://..."
                     value={link}
                     onChange={(e) => setLink(e.target.value)}
                   />
@@ -425,6 +429,7 @@ export function AppointmentEditor({
                     <Checkbox
                       id="appointment-opportunity"
                       checked={isOpportunity}
+                      disabled={commercialOutcomeLocked}
                       onCheckedChange={(checked) => {
                         const next = checked === true;
                         setIsOpportunity(next);
@@ -463,6 +468,7 @@ export function AppointmentEditor({
                           step="0.01"
                           placeholder="0,00"
                           value={opportunityValue}
+                          disabled={commercialOutcomeLocked}
                           onChange={(event) =>
                             setOpportunityValue(event.target.value)
                           }

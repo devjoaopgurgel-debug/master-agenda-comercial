@@ -169,7 +169,7 @@ export async function saveMember(user: Profile, input: unknown, id?: string) {
     if (Object.keys(changed).length)
       await auditAccess(tx, id, user.id, changed);
     return { ok: true };
-  });
+  }, true);
 }
 
 type OpenOpportunity = {
@@ -306,7 +306,7 @@ export async function archiveMember(user: Profile, id: string, input: unknown) {
       })),
     });
     return { ok: true, reassigned: details.opportunities.length };
-  });
+  }, true);
 }
 
 export async function revokeSessions(user: Profile, id: string) {

@@ -89,12 +89,13 @@ export function Team({
   onSaved: () => void;
 }) {
   const [editing, setEditing] = useState<Profile | null>(null);
+  const activeCount = team.filter((person) => person.active).length;
   return (
     <>
       <div className="team-toolbar">
         <span className="muted">
-          {team.filter((person) => person.active).length} pessoas ativas na
-          equipe
+          {activeCount} {activeCount === 1 ? 'pessoa ativa' : 'pessoas ativas'}{' '}
+          na equipe
         </span>
         <Link className="primary" href="/convites">
           Convidar pessoa

@@ -98,6 +98,15 @@ export function Funnel({
 
   async function move(appointment: Appointment, stage: OpportunityStage) {
     if (appointment.opportunity_stage === stage) return;
+    if (
+      user.role !== 'ADMIN' &&
+      ['GANHO', 'PERDA'].includes(appointment.opportunity_stage || '')
+    ) {
+      onMessage(
+        'Uma oportunidade fechada só pode ser alterada pela administração.',
+      );
+      return;
+    }
     if (stage === 'GANHO' || stage === 'PERDA') {
       setPending({ appointment, stage });
       return;
@@ -243,7 +252,10 @@ export function Funnel({
                   >
                     <button
                       type="button"
-                      draggable
+                      draggable={
+                        user.role === 'ADMIN' ||
+                        !['GANHO', 'PERDA'].includes(stage)
+                      }
                       className="opportunity-card-main"
                       onClick={() => onOpen(appointment)}
                       onDragStart={(event) => {

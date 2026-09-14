@@ -41,11 +41,14 @@ export function selectedAreas(data: {
 export async function adminTransaction<T>(
   user: Profile,
   fn: (tx: Db) => Promise<T>,
+  lockAppointments = false,
 ) {
   requireAdmin(user);
   return (await database()).transaction(async (tx) => {
     // Lock before rows: concurrent role changes cannot remove the last administrator.
     await tx.exec('LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE');
+    if (lockAppointments)
+      await tx.exec('LOCK TABLE appointments IN SHARE ROW EXCLUSIVE MODE');
     if (
       !(
         await tx.query(

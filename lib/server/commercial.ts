@@ -124,6 +124,14 @@ export async function changeOpportunityStage(
       if (!row) throw new HttpError(404, 'Oportunidade não encontrada.');
       if (!row.is_opportunity)
         throw new HttpError(400, 'Este compromisso não é uma oportunidade.');
+      if (
+        user.role !== 'ADMIN' &&
+        ['GANHO', 'PERDA'].includes(row.opportunity_stage || '')
+      )
+        throw new HttpError(
+          403,
+          'Uma oportunidade fechada só pode ser alterada pela administração.',
+        );
       if (row.version !== data.version)
         throw new HttpError(
           409,

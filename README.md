@@ -10,11 +10,11 @@ O ambiente local usa PGlite no diretório configurado por `PGLITE_PATH`. A publi
 
 ## Publicação
 
-Projeto Netlify: `master-agenda-comercial`. O `netlify.toml` usa o adaptador oficial Next.js para renderização no servidor, rotas de API e cookies. O build da hospedagem aplica migrations pendentes antes de compilar a aplicação.
+Projeto Netlify: `master-agenda-comercial`. O `netlify.toml` usa o adaptador oficial Next.js para renderização no servidor, rotas de API e cookies. O build da hospedagem apenas compila a aplicação; migrations nunca são executadas automaticamente no deploy.
 
-`APP_URL` deve conter a URL HTTPS pública. A Netlify fornece a conexão gerenciada no servidor; em outra hospedagem, configure `DATABASE_URL` com PostgreSQL e TLS. Nunca coloque credenciais em variáveis `NEXT_PUBLIC_`, no Git ou no navegador.
+`APP_URL` deve conter a URL HTTPS pública. Configure `DATABASE_URL` como secret na Netlify, apontando explicitamente para o PostgreSQL de produção com TLS. Sem essa variável, a aplicação hospedada falha de forma clara em vez de usar outro banco. Nunca coloque credenciais em variáveis `NEXT_PUBLIC_`, no Git ou no navegador.
 
-Migrations versionadas estão em `db/migrations`. Para atualizar o banco, execute `pnpm db:setup` com a conexão correta. O script registra cada migration aplicada e não volta a executá-la. Faça backup antes de futuras alterações estruturais e não resete o banco para atualizar código.
+Migrations versionadas estão em `db/migrations`. Para atualizar o banco, execute `pnpm db:setup` de forma explícita e controlada, com a conexão correta. O script registra cada migration aplicada e não volta a executá-la. Faça backup antes de futuras alterações estruturais e não resete o banco para atualizar código.
 
 ## Acesso e segurança
 
@@ -30,6 +30,6 @@ O envio de convites é manual: a tela exibe o link privado uma vez para ser enca
 
 Execute `pnpm test`, `pnpm typecheck`, `pnpm lint` e `pnpm build`. Os testes usam banco isolado em memória e exercitam RLS, privacidade entre vendedores, sessões, validação, concorrência, convites e histórico. Eles não acessam o PostgreSQL de produção.
 
-## Integrações opcionais
+## Operação
 
-Agenda, funil, metas, vendas, equipe e relatórios CSV não dependem de integrações Google. O worker e `/api/jobs` processam lembretes, e-mails e tarefas de manutenção, protegidos por `CRON_SECRET`.
+O worker e `/api/jobs` processam lembretes, e-mails e tarefas de manutenção, protegidos por `CRON_SECRET`.

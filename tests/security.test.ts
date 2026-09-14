@@ -1150,6 +1150,33 @@ void test('commercial RLS blocks IDOR and forged owner changes', async () => {
   );
 });
 
+void test('seller cannot rewrite or reopen a closed commercial outcome', async () => {
+  await assert.rejects(
+    changeOpportunityStage(commercialSeller, wonOpportunity.id, {
+      stage: 'ORCAMENTO',
+      value: wonOpportunity.opportunity_value,
+      reason: '',
+      version: wonOpportunity.version,
+    }),
+    { status: 403 },
+  );
+  await assert.rejects(
+    saveAppointment(
+      commercialSeller,
+      {
+        ...wonOpportunity,
+        starts_at: new Date(wonOpportunity.starts_at).toISOString(),
+        ends_at: new Date(wonOpportunity.ends_at).toISOString(),
+        is_opportunity: false,
+        opportunity_value: null,
+        version: wonOpportunity.version,
+      },
+      wonOpportunity.id,
+    ),
+    { status: 403 },
+  );
+});
+
 void test('commercial reports filter by seller, area, year, month and custom period', async () => {
   const today = dateKey();
   const common = {
@@ -1445,6 +1472,19 @@ void test('archiving a seller requires compatible reassignment, revokes sessions
     })),
   });
   assert.equal(await sessionUser(rawSession), null);
+  await assert.rejects(
+    saveAppointment(
+      commercialSeller,
+      {
+        status: 'REALIZADA',
+        reason: '',
+        version: lostOpportunity.version,
+      },
+      lostOpportunity.id,
+      true,
+    ),
+    { status: 401 },
+  );
   const archived = (await listTeam(commercialAdmin)).find(
     (person) => person.id === commercialSeller.id,
   )!;

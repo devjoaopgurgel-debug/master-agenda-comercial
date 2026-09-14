@@ -1282,9 +1282,11 @@ textarea::placeholder {
   padding: 23px;
 }
 .calendar-toolbar h2 {
-  text-transform: capitalize;
   font-size: 21px;
   margin-bottom: 4px;
+}
+.calendar-toolbar h2::first-letter {
+  text-transform: uppercase;
 }
 .calendar-toolbar .muted {
   font-size: 12px;
@@ -2643,7 +2645,9 @@ textarea::placeholder {
   .mobile-day-heading h3 {
     font-size: 13px;
     font-weight: 500;
-    text-transform: capitalize;
+  }
+  .mobile-day-heading h3::first-letter {
+    text-transform: uppercase;
   }
   .mobile-day-heading .icon-button {
     height: 32px;
