@@ -33,6 +33,8 @@ import {
   timeLabel,
   dayLabel,
   profileAreas,
+  appointmentFormDateTimes,
+  appointmentEndsNextDay,
 } from '@/lib/domain';
 export function AppointmentEditor({
   user,
@@ -74,6 +76,9 @@ export function AppointmentEditor({
   const [date, setDate] = useState(a ? dateKey(a.starts_at) : defaultDate);
   const [start, setStart] = useState(a ? timeLabel(a.starts_at) : '09:00');
   const [end, setEnd] = useState(a ? timeLabel(a.ends_at) : '10:00');
+  const [endsNextDay, setEndsNextDay] = useState(
+    a ? appointmentEndsNextDay(a) : false,
+  );
   const [owner, setOwner] = useState(defaultOwner);
   const [location, setLocation] = useState(a?.location || '');
   const [link, setLink] = useState(a?.link || '');
@@ -114,6 +119,7 @@ export function AppointmentEditor({
     date,
     start,
     end,
+    endsNextDay,
     owner,
     location,
     link,
@@ -150,6 +156,12 @@ export function AppointmentEditor({
     setBusy(true);
     setError('');
     try {
+      const interval = appointmentFormDateTimes(
+        date,
+        start,
+        end,
+        endsNextDay,
+      );
       await api(a ? `/api/appointments/${a.id}` : '/api/appointments', {
         method: a ? 'PUT' : 'POST',
         body: JSON.stringify({
@@ -157,8 +169,7 @@ export function AppointmentEditor({
           phone,
           category,
           type,
-          starts_at: `${date}T${start}:00-03:00`,
-          ends_at: `${date}T${end}:00-03:00`,
+          ...interval,
           owner_id: user.role === 'ADMIN' ? owner : user.id,
           location,
           link,
@@ -189,6 +200,12 @@ export function AppointmentEditor({
   const reasonRequired = status === 'NAO_REALIZADA' || status === 'CANCELADA';
   function submit(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!endsNextDay && end <= start) {
+      setError(
+        'O horário final deve ser posterior ao inicial. Para eventos após a meia-noite, marque “Termina no dia seguinte”.',
+      );
+      return;
+    }
     if (reasonRequired && !reason.trim()) {
       setError('Informe o motivo para continuar.');
       return;
@@ -367,6 +384,28 @@ export function AppointmentEditor({
                       setConflict(false);
                     }}
                   />
+                </label>
+                <label
+                  className="overnight-option check-label span-2"
+                  htmlFor="appointment-ends-next-day"
+                >
+                  <Checkbox
+                    id="appointment-ends-next-day"
+                    checked={endsNextDay}
+                    onCheckedChange={(checked) => {
+                      setEndsNextDay(checked === true);
+                      setOverride(false);
+                      setConflict(false);
+                    }}
+                  />
+                  <span>
+                    <strong>Termina no dia seguinte</strong>
+                    <small>
+                      {endsNextDay
+                        ? `Fim previsto: ${end} (+1 dia)`
+                        : 'Marque para compromissos que atravessam a meia-noite.'}
+                    </small>
+                  </span>
                 </label>
                 <label className="span-2">
                   Local

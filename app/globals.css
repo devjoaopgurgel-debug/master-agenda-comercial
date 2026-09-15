@@ -1602,6 +1602,26 @@ textarea::placeholder {
   font-weight: 400;
   height: 44px;
 }
+.overnight-option {
+  align-items: flex-start;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8f9fa;
+  padding: 11px 12px;
+}
+.overnight-option > span,
+.opportunity-check > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.overnight-option small,
+.opportunity-check small {
+  color: #7d8693;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+}
 .reminder-choices {
   display: flex;
   flex-wrap: wrap;

@@ -37,8 +37,12 @@ import {
 } from '../lib/server/invitations';
 import {
   appointmentSchema,
+  appointmentEndLabel,
+  appointmentEndsNextDay,
+  appointmentFormDateTimes,
   csvCell,
   dateKey,
+  timeLabel,
   type Profile,
   type Appointment,
 } from '../lib/domain';
@@ -232,6 +236,113 @@ void test('adjacent appointments do not conflict', async () => {
     ends_at: '2026-10-15T16:00:00-03:00',
   });
   assert(a.id);
+});
+void test('same-day appointment keeps its effective end date', () => {
+  const interval = appointmentFormDateTimes(
+    '2027-01-05',
+    '14:00',
+    '16:00',
+    false,
+  );
+  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(dateKey(interval.ends_at), '2027-01-05');
+});
+void test('20:00 to 02:00 is valid when it ends the next day', () => {
+  const interval = appointmentFormDateTimes(
+    '2027-01-05',
+    '20:00',
+    '02:00',
+    true,
+  );
+  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(dateKey(interval.ends_at), '2027-01-06');
+});
+void test('23:00 to 00:30 is valid when it ends the next day', () => {
+  const interval = appointmentFormDateTimes(
+    '2027-01-06',
+    '23:00',
+    '00:30',
+    true,
+  );
+  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+});
+void test('22:00 to 05:00 is valid when it ends the next day', () => {
+  const interval = appointmentFormDateTimes(
+    '2027-01-07',
+    '22:00',
+    '05:00',
+    true,
+  );
+  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+});
+void test('inverted or equal same-day times remain invalid', () => {
+  for (const end of ['19:00', '20:00']) {
+    const interval = appointmentFormDateTimes(
+      '2027-01-08',
+      '20:00',
+      end,
+      false,
+    );
+    assert.equal(
+      appointmentSchema.safeParse({ ...base, ...interval }).success,
+      false,
+    );
+  }
+});
+void test('overnight interval conflicts on both calendar dates but not after it ends', async () => {
+  const overnight = await saveAppointment(seller, {
+    ...base,
+    client: 'Evento madrugada',
+    ...appointmentFormDateTimes('2027-01-10', '20:00', '02:00', true),
+  });
+  assert(overnight.id);
+  await assert.rejects(
+    saveAppointment(seller, {
+      ...base,
+      client: 'Conflito antes da meia-noite',
+      ...appointmentFormDateTimes('2027-01-10', '21:00', '22:00', false),
+    }),
+    { status: 409 },
+  );
+  await assert.rejects(
+    saveAppointment(seller, {
+      ...base,
+      client: 'Conflito depois da meia-noite',
+      ...appointmentFormDateTimes('2027-01-11', '00:30', '01:30', false),
+    }),
+    { status: 409 },
+  );
+  const after = await saveAppointment(seller, {
+    ...base,
+    client: 'Após o evento madrugada',
+    ...appointmentFormDateTimes('2027-01-11', '03:00', '04:00', false),
+  });
+  assert(after.id);
+});
+void test('editing an overnight appointment preserves its next-day meaning', async () => {
+  const original = await saveAppointment(seller, {
+    ...base,
+    client: 'Evento editável madrugada',
+    ...appointmentFormDateTimes('2027-01-12', '23:00', '00:30', true),
+  });
+  assert.equal(appointmentEndsNextDay(original), true);
+  assert.equal(appointmentEndLabel(original), '00:30 (+1 dia)');
+  const rehydrated = appointmentFormDateTimes(
+    dateKey(original.starts_at),
+    timeLabel(original.starts_at),
+    timeLabel(original.ends_at),
+    appointmentEndsNextDay(original),
+  );
+  const updated = await saveAppointment(
+    seller,
+    { ...base, ...rehydrated, version: original.version },
+    original.id,
+  );
+  assert.equal(appointmentEndsNextDay(updated), true);
+  assert.equal(
+    new Date(updated.ends_at).getTime() - new Date(updated.starts_at).getTime(),
+    90 * 60 * 1000,
+  );
 });
 void test('concurrent bookings allow only one request in same free slot', async () => {
   const input = {

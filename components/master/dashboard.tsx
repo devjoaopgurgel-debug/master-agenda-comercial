@@ -22,6 +22,7 @@ import {
   dayLabel,
   timeLabel,
   initials,
+  appointmentEndLabel,
 } from '@/lib/domain';
 import { Empty, StatusBadge, typeIcons, AppointmentCard } from './shared';
 export function Dashboard({
@@ -142,7 +143,7 @@ export function Dashboard({
                   >
                     <div className="timeline-hour">
                       <strong>{timeLabel(a.starts_at)}</strong>
-                      <span>{timeLabel(a.ends_at)}</span>
+                      <span>{appointmentEndLabel(a)}</span>
                     </div>
                     <div
                       className={`timeline-marker ${a.status === 'REALIZADA' ? 'completed' : ''}`}

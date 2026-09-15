@@ -331,6 +331,27 @@ export function addDays(key: string, days: number) {
   d.setUTCDate(d.getUTCDate() + days);
   return dateKey(d);
 }
+export function appointmentFormDateTimes(
+  date: string,
+  start: string,
+  end: string,
+  endsNextDay: boolean,
+) {
+  return {
+    starts_at: `${date}T${start}:00-03:00`,
+    ends_at: `${endsNextDay ? addDays(date, 1) : date}T${end}:00-03:00`,
+  };
+}
+export function appointmentEndsNextDay(
+  appointment: Pick<Appointment, 'starts_at' | 'ends_at'>,
+) {
+  return dateKey(appointment.ends_at) > dateKey(appointment.starts_at);
+}
+export function appointmentEndLabel(
+  appointment: Pick<Appointment, 'starts_at' | 'ends_at'>,
+) {
+  return `${timeLabel(appointment.ends_at)}${appointmentEndsNextDay(appointment) ? ' (+1 dia)' : ''}`;
+}
 export function weekStart(key: string) {
   const day = new Date(`${key}T12:00:00-03:00`).getUTCDay();
   return addDays(key, -((day + 6) % 7));
