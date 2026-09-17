@@ -234,19 +234,6 @@ function segmentForCategory(category: string): TargetSegment | null {
   return null;
 }
 
-function sellerMatchesReportGroup(
-  seller: Profile,
-  group: TargetPerformanceScope | undefined,
-) {
-  if (!group || group === 'GERAL') return true;
-  const areas = profileAreas(seller);
-  return group === 'FORMATURA'
-    ? areas.includes('FORMATURA')
-    : areas.some((area) =>
-        ['CORPORATIVO', 'CASAMENTO', 'BATIZADO', 'ANIVERSARIO'].includes(area),
-      );
-}
-
 function normalizeAppointment(row: Appointment) {
   return {
     ...row,
@@ -759,7 +746,6 @@ export async function commercialSummary(
     ).rows.filter(
       (seller) =>
         (!period.owner || seller.id === period.owner) &&
-        sellerMatchesReportGroup(seller, period.group) &&
         (!period.category ||
           profileAreas(seller).some(
             (area) =>
@@ -950,7 +936,9 @@ export async function commercialSummary(
     const projection =
       containsToday && elapsed > 0 ? (totalSold / elapsed) * duration : null;
     let monthlyTargets: MonthlyTargetProgress | null = null;
-    if (user.role === 'VENDEDOR' && period.mode === 'month') {
+    const targetSellerId =
+      period.owner || (user.role === 'VENDEDOR' ? user.id : null);
+    if (targetSellerId && period.mode === 'month') {
       const personalRealized = (
         await tx.query<SegmentRealizedRow>(
           `SELECT a.owner_id AS seller_id,
@@ -967,14 +955,14 @@ export async function commercialSummary(
            GROUP BY a.owner_id,
                     CASE WHEN a.category='Formatura' THEN 'FORMATURA'
                          ELSE 'CORPORATIVO_SOCIAL' END`,
-          [user.id, period.from, period.to],
+          [targetSellerId, period.from, period.to],
         )
       ).rows;
       const personalSegments = segmentTargets.filter(
-        (row) => row.seller_id === user.id,
+        (row) => row.seller_id === targetSellerId,
       );
       const personalLegacy = legacyTargets.find(
-        (row) => row.seller_id === user.id,
+        (row) => row.seller_id === targetSellerId,
       );
       monthlyTargets = monthlyTargetProgress(
         Number(period.from.slice(0, 4)),

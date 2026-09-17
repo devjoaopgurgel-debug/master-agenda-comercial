@@ -164,9 +164,11 @@ function PersonalTargetMetric({
 function PersonalMonthlyTargets({
   targets,
   scope,
+  title = 'Minhas metas',
 }: {
   targets: MonthlyTargetProgress;
   scope: TargetPerformanceScope;
+  title?: string;
 }) {
   const label = new Intl.DateTimeFormat('pt-BR', {
     month: 'long',
@@ -181,7 +183,7 @@ function PersonalMonthlyTargets({
     <section className="panel personal-targets-panel">
       <div className="panel-heading">
         <div>
-          <h2>Minhas metas</h2>
+          <h2>{title}</h2>
           <p className="capitalize">Progresso mensal · {label}</p>
         </div>
       </div>
@@ -528,6 +530,9 @@ export function SalesReport({
   const scopeLabel = REPORT_AREA_OPTIONS.find(
     (option) => option.value === reportScope,
   )!.label;
+  const selectedSeller = owner
+    ? team.find((person) => person.id === owner) || null
+    : null;
   return (
     <>
       <section className="panel report-filter-panel">
@@ -703,16 +708,6 @@ export function SalesReport({
                   : `Seus resultados em ${data.period.label.toLowerCase()}.`}
               </p>
             </div>
-            <a
-              className={`secondary ${data.sales.length ? '' : 'disabled'}`}
-              aria-disabled={!data.sales.length}
-              href={
-                data.sales.length ? `/api/commercial/csv?${query}` : undefined
-              }
-            >
-              <Download size={16} />
-              Exportar CSV
-            </a>
           </div>
           {user.role === 'ADMIN' ? (
             <section className="management-cards">
@@ -788,10 +783,15 @@ export function SalesReport({
             </section>
           )}
 
-          {user.role === 'VENDEDOR' && data.monthly_targets && (
+          {data.monthly_targets && (user.role === 'VENDEDOR' || selectedSeller) && (
             <PersonalMonthlyTargets
               targets={data.monthly_targets}
               scope={reportScope}
+              title={
+                user.role === 'VENDEDOR'
+                  ? 'Minhas metas'
+                  : `Metas de ${selectedSeller?.name}`
+              }
             />
           )}
 

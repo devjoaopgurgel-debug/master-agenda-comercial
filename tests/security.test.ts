@@ -1804,6 +1804,11 @@ void test('realized target metrics separate Formatura from Corporativo and Socia
   assert.equal(formaturaReport.team_target, 1000);
   assert.equal(formaturaReport.won_contracts, 1);
   assert(formaturaReport.sales.every((sale) => sale.category === 'Formatura'));
+  assert.equal(formaturaReport.monthly_targets!.formatura.revenue.target, 1000);
+  assert.equal(formaturaReport.monthly_targets!.formatura.revenue.realized, 100);
+  assert.equal(formaturaReport.monthly_targets!.formatura.contracts!.target, 10);
+  assert.equal(formaturaReport.monthly_targets!.formatura.contracts!.realized, 1);
+  assert.equal(formaturaReport.monthly_targets!.formatura.adhesions!.realized, null);
   assert.equal(socialReport.total_sold, 1400);
   assert.equal(socialReport.team_target, 2000);
   assert.equal(socialReport.won_contracts, 4);
@@ -1817,6 +1822,34 @@ void test('realized target metrics separate Formatura from Corporativo and Socia
   assert.equal(
     formaturaReport.total_sold + socialReport.total_sold,
     generalReport.total_sold,
+  );
+  assert.equal(
+    socialReport.monthly_targets!.corporate_social.revenue.target,
+    2000,
+  );
+  assert.equal(
+    socialReport.monthly_targets!.corporate_social.revenue.realized,
+    1400,
+  );
+  await db.query(
+    "DELETE FROM profile_commercial_areas WHERE profile_id=$1 AND area='FORMATURA'",
+    [commercialSeller.id],
+  );
+  const rankingWithoutProfileArea = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: '2027',
+      month: '2',
+      owner: commercialSeller.id,
+      group: 'FORMATURA',
+    }),
+  );
+  assert.equal(rankingWithoutProfileArea.active_sellers, 1);
+  assert.equal(rankingWithoutProfileArea.ranking[0]?.seller_id, commercialSeller.id);
+  await db.query(
+    "INSERT INTO profile_commercial_areas(profile_id,area) VALUES($1,'FORMATURA')",
+    [commercialSeller.id],
   );
   await assert.rejects(
     commercialSummary(
