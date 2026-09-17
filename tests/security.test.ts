@@ -244,7 +244,10 @@ void test('same-day appointment keeps its effective end date', () => {
     '16:00',
     false,
   );
-  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(
+    appointmentSchema.safeParse({ ...base, ...interval }).success,
+    true,
+  );
   assert.equal(dateKey(interval.ends_at), '2027-01-05');
 });
 void test('20:00 to 02:00 is valid when it ends the next day', () => {
@@ -254,7 +257,10 @@ void test('20:00 to 02:00 is valid when it ends the next day', () => {
     '02:00',
     true,
   );
-  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(
+    appointmentSchema.safeParse({ ...base, ...interval }).success,
+    true,
+  );
   assert.equal(dateKey(interval.ends_at), '2027-01-06');
 });
 void test('23:00 to 00:30 is valid when it ends the next day', () => {
@@ -264,7 +270,10 @@ void test('23:00 to 00:30 is valid when it ends the next day', () => {
     '00:30',
     true,
   );
-  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(
+    appointmentSchema.safeParse({ ...base, ...interval }).success,
+    true,
+  );
 });
 void test('22:00 to 05:00 is valid when it ends the next day', () => {
   const interval = appointmentFormDateTimes(
@@ -273,7 +282,10 @@ void test('22:00 to 05:00 is valid when it ends the next day', () => {
     '05:00',
     true,
   );
-  assert.equal(appointmentSchema.safeParse({ ...base, ...interval }).success, true);
+  assert.equal(
+    appointmentSchema.safeParse({ ...base, ...interval }).success,
+    true,
+  );
 });
 void test('inverted or equal same-day times remain invalid', () => {
   for (const end of ['19:00', '20:00']) {
@@ -1181,21 +1193,42 @@ void test('won opportunities become sales with correct totals, ticket and conver
   assert(report.sales.every((sale) => sale.opportunity_stage === 'GANHO'));
 });
 
-void test('monthly target keeps history and supports attainment above one hundred percent', async () => {
+void test('ADMIN creates and updates both monthly target blocks with audit history', async () => {
   const today = dateKey();
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
-  const first = (await saveTarget(commercialAdmin, commercialSeller.id, {
-    year,
-    month,
-    amount: 4500,
-    version: null,
-  })) as { version: number };
   await saveTarget(commercialAdmin, commercialSeller.id, {
     year,
     month,
-    amount: 4000,
-    version: first.version,
+    formatura: {
+      adhesions_target: 25,
+      contracts_target: 10,
+      revenue_target: 2500,
+      version: null,
+    },
+    corporate_social: { revenue_target: 2000, version: null },
+  });
+  const firstTargets = await listTargets(
+    commercialAdmin,
+    String(year),
+    String(month),
+  );
+  const first = firstTargets.rows.find(
+    (value) => value.seller_id === commercialSeller.id,
+  )!;
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year,
+    month,
+    formatura: {
+      adhesions_target: 25,
+      contracts_target: 10,
+      revenue_target: 2000,
+      version: first.targets!.formatura.version,
+    },
+    corporate_social: {
+      revenue_target: 2000,
+      version: first.targets!.corporate_social.version,
+    },
   });
   const targets = await listTargets(
     commercialAdmin,
@@ -1208,9 +1241,14 @@ void test('monthly target keeps history and supports attainment above one hundre
   assert.equal(row.amount, 4000);
   assert.equal(row.realized, 5000);
   assert.equal(Math.round(row.attainment!), 125);
+  assert.equal(row.targets!.formatura.adhesions!.target, 25);
+  assert.equal(row.targets!.formatura.adhesions!.realized, null);
+  assert.equal(row.targets!.formatura.contracts!.target, 10);
+  assert.equal(row.targets!.corporate_social.revenue.target, 2000);
   const history = await targetHistory(commercialAdmin, commercialSeller.id);
-  assert.equal(history.length, 2);
-  assert.equal(Number(history[0].changes.amount.after), 4000);
+  assert.equal(history.filter((item) => item.source === 'SEGMENTED').length, 3);
+  assert.equal(history[0].segment, 'FORMATURA');
+  assert.equal(Number(history[0].changes.revenue_target.after), 2000);
 });
 
 void test('seller cannot change targets through service or database role', async () => {
@@ -1219,18 +1257,230 @@ void test('seller cannot change targets through service or database role', async
     saveTarget(commercialSeller, commercialSeller.id, {
       year: Number(today.slice(0, 4)),
       month: Number(today.slice(5, 7)),
-      amount: 1,
-      version: 2,
+      formatura: {
+        adhesions_target: 1,
+        contracts_target: 1,
+        revenue_target: 1,
+        version: 2,
+      },
+      corporate_social: { revenue_target: 1, version: 2 },
     }),
     { status: 403 },
   );
   const bypass = await asUser(commercialSeller, (tx) =>
     tx.query(
-      'UPDATE sales_targets SET amount=1 WHERE seller_id=$1 RETURNING id',
+      'UPDATE sales_target_segments SET revenue_target=1 WHERE seller_id=$1 RETURNING id',
       [commercialSeller.id],
     ),
   );
   assert.equal(bypass.rows.length, 0);
+});
+
+void test('segmented targets stay independent by month and seller', async () => {
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year: 2027,
+    month: 1,
+    formatura: {
+      adhesions_target: 11,
+      contracts_target: 4,
+      revenue_target: 1000,
+      version: null,
+    },
+    corporate_social: { revenue_target: 2000, version: null },
+  });
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year: 2027,
+    month: 2,
+    formatura: {
+      adhesions_target: 22,
+      contracts_target: 8,
+      revenue_target: 3000,
+      version: null,
+    },
+    corporate_social: { revenue_target: 4000, version: null },
+  });
+  await saveTarget(commercialAdmin, commercialOther.id, {
+    year: 2027,
+    month: 1,
+    formatura: {
+      adhesions_target: 33,
+      contracts_target: 12,
+      revenue_target: 5000,
+      version: null,
+    },
+    corporate_social: { revenue_target: 6000, version: null },
+  });
+  const january = await listTargets(commercialAdmin, '2027', '1');
+  const february = await listTargets(commercialAdmin, '2027', '2');
+  const januarySeller = january.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  const januaryOther = january.rows.find(
+    (row) => row.seller_id === commercialOther.id,
+  )!;
+  const februarySeller = february.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(januarySeller.targets!.formatura.adhesions!.target, 11);
+  assert.equal(januarySeller.amount, 3000);
+  assert.equal(februarySeller.targets!.formatura.adhesions!.target, 22);
+  assert.equal(februarySeller.amount, 7000);
+  assert.equal(januaryOther.targets!.formatura.adhesions!.target, 33);
+  assert.equal(januaryOther.amount, 11000);
+});
+
+void test('seller reads only personal target rows and cannot read third-party history', async () => {
+  const visible = await listTargets(commercialSeller, '2027', '1');
+  assert.deepEqual(
+    visible.rows.map((row) => row.seller_id),
+    [commercialSeller.id],
+  );
+  await assert.rejects(targetHistory(commercialSeller, commercialOther.id), {
+    status: 403,
+  });
+  const personalHistory = await targetHistory(
+    commercialSeller,
+    commercialSeller.id,
+  );
+  assert(personalHistory.every((row) => row.source !== undefined));
+});
+
+void test('target validation rejects negative and fractional counts and accepts BRL cents', async () => {
+  const valid = {
+    year: 2027,
+    month: 3,
+    formatura: {
+      adhesions_target: 5,
+      contracts_target: 2,
+      revenue_target: 1234.56,
+      version: null,
+    },
+    corporate_social: { revenue_target: 789.1, version: null },
+  };
+  await assert.rejects(
+    saveTarget(commercialAdmin, commercialSeller.id, {
+      ...valid,
+      formatura: { ...valid.formatura, adhesions_target: -1 },
+    }),
+  );
+  await assert.rejects(
+    saveTarget(commercialAdmin, commercialSeller.id, {
+      ...valid,
+      formatura: { ...valid.formatura, contracts_target: 1.5 },
+    }),
+  );
+  await assert.rejects(
+    saveTarget(commercialAdmin, commercialSeller.id, {
+      ...valid,
+      corporate_social: { revenue_target: -0.01, version: null },
+    }),
+  );
+  await saveTarget(commercialAdmin, commercialSeller.id, valid);
+  const row = (
+    await listTargets(commercialAdmin, String(valid.year), String(valid.month))
+  ).rows.find((item) => item.seller_id === commercialSeller.id)!;
+  assert.equal(row.targets!.formatura.revenue.target, 1234.56);
+  assert.equal(row.targets!.corporate_social.revenue.target, 789.1);
+});
+
+void test('legacy monthly target and history remain available without creating a General segment', async () => {
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `INSERT INTO sales_targets(seller_id,year,month,amount,created_by)
+       VALUES($1,2028,3,9876.54,$2)`,
+      [commercialSeller.id, commercialAdmin.id],
+    ),
+  );
+  const legacy = await listTargets(commercialAdmin, '2028', '3');
+  const row = legacy.rows.find(
+    (item) => item.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(row.amount, 9876.54);
+  assert.equal(row.targets!.legacy_revenue_target, 9876.54);
+  assert.equal(row.targets!.formatura.revenue.target, null);
+  assert.equal(row.targets!.corporate_social.revenue.target, null);
+  const history = await targetHistory(commercialAdmin, commercialSeller.id);
+  assert(
+    history.some(
+      (item) =>
+        item.source === 'LEGACY' && item.year === 2028 && item.month === 3,
+    ),
+  );
+  const db = await database();
+  assert.equal(
+    (
+      await db.query(
+        `SELECT id FROM sales_targets
+         WHERE seller_id=$1 AND year=2028 AND month=3 AND amount=9876.54`,
+        [commercialSeller.id],
+      )
+    ).rows.length,
+    1,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "SELECT id FROM sales_target_segments WHERE segment NOT IN ('FORMATURA','CORPORATIVO_SOCIAL')",
+      )
+    ).rows.length,
+    0,
+  );
+  await assert.rejects(
+    db.query(
+      `INSERT INTO sales_target_segments(
+         seller_id,year,month,segment,revenue_target,
+         adhesions_target,contracts_target,created_by
+       ) VALUES($1,2028,4,'GERAL',1,NULL,NULL,$2)`,
+      [commercialSeller.id, commercialAdmin.id],
+    ),
+  );
+});
+
+void test('realized target metrics separate Formatura from Corporativo and Social without duplicates', async () => {
+  const db = await database();
+  for (const area of ['FORMATURA', 'CASAMENTO', 'BATIZADO', 'ANIVERSARIO'])
+    await db.query(
+      'INSERT INTO profile_commercial_areas(profile_id,area) VALUES($1,$2) ON CONFLICT DO NOTHING',
+      [commercialSeller.id, area],
+    );
+  const sales = [
+    ['Formatura', 100],
+    ['Corporativo', 200],
+    ['Casamento', 300],
+    ['Batizado', 400],
+    ['Aniversário', 500],
+  ] as const;
+  for (const [category, value] of sales)
+    await db.query(
+      `INSERT INTO appointments(
+         client,category,type,starts_at,ends_at,owner_id,
+         is_opportunity,opportunity_stage,opportunity_value,
+         opportunity_closed_at
+       ) VALUES($1,$2,'Reunião','2027-02-10T09:00:00-03:00',
+                '2027-02-10T10:00:00-03:00',$3,true,'GANHO',$4,
+                '2027-02-10T10:00:00-03:00')`,
+      [`Venda ${category}`, category, commercialSeller.id, value],
+    );
+  const targets = await listTargets(commercialAdmin, '2027', '2');
+  const row = targets.rows.find(
+    (item) => item.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(row.targets!.formatura.revenue.realized, 100);
+  assert.equal(row.targets!.formatura.contracts!.realized, 1);
+  assert.equal(row.targets!.formatura.adhesions!.realized, null);
+  assert.equal(row.targets!.corporate_social.revenue.realized, 1400);
+  assert.equal(row.targets!.total_revenue_realized, 1500);
+  assert.equal(row.realized, 1500);
+  const report = await commercialSummary(
+    commercialSeller,
+    new URLSearchParams({ mode: 'month', year: '2027', month: '2' }),
+  );
+  assert.equal(report.total_sold, 1500);
+  assert.equal(report.monthly_targets!.total_revenue_realized, 1500);
+  assert.equal(report.monthly_targets!.formatura.contracts!.realized, 1);
+  assert.equal(report.monthly_targets!.formatura.adhesions!.realized, null);
+  assert.deepEqual(report.ranking, []);
+  assert(report.sales.every((sale) => sale.owner_id === commercialSeller.id));
 });
 
 void test('commercial RLS blocks IDOR and forged owner changes', async () => {

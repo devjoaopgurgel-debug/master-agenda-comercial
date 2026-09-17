@@ -9,8 +9,10 @@ import {
   profileAreas,
   type Appointment,
   type CommercialSummary,
+  type MonthlyTargetProgress,
   type Profile,
   type SalesTarget,
+  type TargetSegment,
   type TargetHistory,
 } from '../domain';
 
@@ -31,10 +33,41 @@ const targetSchema = z
   .object({
     year: z.number().int().min(2020).max(2200),
     month: z.number().int().min(1).max(12),
-    amount: z.number().min(0).max(999999999999.99),
-    version: z.number().int().positive().nullable().optional(),
+    formatura: z
+      .object({
+        adhesions_target: z.number().int().min(0).max(2147483647),
+        contracts_target: z.number().int().min(0).max(2147483647),
+        revenue_target: z.number().min(0).max(999999999999.99),
+        version: z.number().int().positive().nullable().optional(),
+      })
+      .strict(),
+    corporate_social: z
+      .object({
+        revenue_target: z.number().min(0).max(999999999999.99),
+        version: z.number().int().positive().nullable().optional(),
+      })
+      .strict(),
   })
   .strict();
+
+type SegmentTargetRow = {
+  id: string;
+  seller_id: string;
+  year: number;
+  month: number;
+  segment: TargetSegment;
+  revenue_target: unknown;
+  adhesions_target: number | null;
+  contracts_target: number | null;
+  version: number;
+};
+
+type SegmentRealizedRow = {
+  seller_id: string;
+  segment: TargetSegment;
+  revenue_realized: unknown;
+  won_contracts: number;
+};
 
 function addMonths(key: string, count: number) {
   const [year, month] = key.split('-').map(Number);
@@ -95,6 +128,86 @@ function addDays(key: string, amount: number) {
 function money(value: unknown) {
   const number = Number(value || 0);
   return Number.isFinite(number) ? number : 0;
+}
+
+function metric(target: number | null, realized: number | null) {
+  return {
+    target,
+    realized,
+    attainment:
+      target !== null && realized !== null && target > 0
+        ? (realized / target) * 100
+        : null,
+  };
+}
+
+function monthlyTargetProgress(
+  year: number,
+  month: number,
+  targets: SegmentTargetRow[],
+  realized: SegmentRealizedRow[],
+  legacyTarget: unknown = null,
+): MonthlyTargetProgress {
+  const formatura = targets.find((row) => row.segment === 'FORMATURA');
+  const corporateSocial = targets.find(
+    (row) => row.segment === 'CORPORATIVO_SOCIAL',
+  );
+  const formaturaRealized = realized.find((row) => row.segment === 'FORMATURA');
+  const corporateSocialRealized = realized.find(
+    (row) => row.segment === 'CORPORATIVO_SOCIAL',
+  );
+  const hasSegmented = targets.length > 0;
+  const legacy = legacyTarget == null ? null : money(legacyTarget);
+  const totalRevenueTarget = hasSegmented
+    ? targets.reduce((sum, row) => sum + money(row.revenue_target), 0)
+    : (legacy ?? 0);
+  const formaturaRevenue = money(formaturaRealized?.revenue_realized);
+  const corporateSocialRevenue = money(
+    corporateSocialRealized?.revenue_realized,
+  );
+  return {
+    year,
+    month,
+    legacy_revenue_target: hasSegmented ? null : legacy,
+    formatura: {
+      id: formatura?.id || null,
+      segment: 'FORMATURA',
+      version: formatura?.version || null,
+      revenue: metric(
+        formatura ? money(formatura.revenue_target) : null,
+        formaturaRevenue,
+      ),
+      // O modelo atual não possui um evento inequívoco de adesão.
+      adhesions: metric(formatura?.adhesions_target ?? null, null),
+      contracts: metric(
+        formatura?.contracts_target ?? null,
+        Number(formaturaRealized?.won_contracts || 0),
+      ),
+    },
+    corporate_social: {
+      id: corporateSocial?.id || null,
+      segment: 'CORPORATIVO_SOCIAL',
+      version: corporateSocial?.version || null,
+      revenue: metric(
+        corporateSocial ? money(corporateSocial.revenue_target) : null,
+        corporateSocialRevenue,
+      ),
+      adhesions: null,
+      contracts: null,
+    },
+    total_revenue_target: totalRevenueTarget,
+    total_revenue_realized: formaturaRevenue + corporateSocialRevenue,
+    revenue_target_defined: hasSegmented || legacy !== null,
+  };
+}
+
+function segmentForCategory(category: string): TargetSegment | null {
+  if (category === 'Formatura') return 'FORMATURA';
+  if (
+    ['Corporativo', 'Casamento', 'Batizado', 'Aniversário'].includes(category)
+  )
+    return 'CORPORATIVO_SOCIAL';
+  return null;
 }
 
 function normalizeAppointment(row: Appointment) {
@@ -199,46 +312,60 @@ export async function listTargets(
       )
     ).rows;
     const targets = (
-      await tx.query<{
-        id: string;
-        seller_id: string;
-        amount: unknown;
-        version: number;
-      }>(
-        'SELECT id,seller_id,amount,version FROM sales_targets WHERE year=$1 AND month=$2',
+      await tx.query<SegmentTargetRow>(
+        `SELECT id,seller_id,year,month,segment,revenue_target,
+                adhesions_target,contracts_target,version
+         FROM sales_target_segments WHERE year=$1 AND month=$2`,
+        [year, month],
+      )
+    ).rows;
+    const legacyTargets = (
+      await tx.query<{ seller_id: string; amount: unknown }>(
+        'SELECT seller_id,amount FROM sales_targets WHERE year=$1 AND month=$2',
         [year, month],
       )
     ).rows;
     const realized = (
-      await tx.query<{
-        seller_id: string;
-        realized: unknown;
-        won_contracts: number;
-      }>(
+      await tx.query<SegmentRealizedRow>(
         `SELECT a.owner_id AS seller_id,
-                coalesce(sum(a.opportunity_value),0) AS realized,
+                CASE WHEN a.category='Formatura' THEN 'FORMATURA'
+                     ELSE 'CORPORATIVO_SOCIAL' END AS segment,
+                coalesce(sum(a.opportunity_value),0) AS revenue_realized,
                 count(*)::int AS won_contracts
          FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role='VENDEDOR'
          WHERE a.deleted_at IS NULL AND a.is_opportunity AND a.opportunity_stage='GANHO'
            AND opportunity_closed_at >= $1::date
            AND opportunity_closed_at < $2::date
-         GROUP BY a.owner_id`,
+           AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
+         GROUP BY a.owner_id,
+                  CASE WHEN a.category='Formatura' THEN 'FORMATURA'
+                       ELSE 'CORPORATIVO_SOCIAL' END`,
         [from, to],
       )
     ).rows;
-    const byTarget = new Map(
-      targets.map((target) => [target.seller_id, target]),
-    );
-    const byRealized = new Map(
-      realized.map((value) => [value.seller_id, value]),
+    const legacyBySeller = new Map(
+      legacyTargets.map((target) => [target.seller_id, target.amount]),
     );
     return sellers.map((seller): SalesTarget => {
-      const target = byTarget.get(seller.id);
-      const result = byRealized.get(seller.id);
-      const amount = money(target?.amount);
-      const sold = money(result?.realized);
+      const sellerTargets = targets.filter(
+        (target) => target.seller_id === seller.id,
+      );
+      const sellerRealized = realized.filter(
+        (value) => value.seller_id === seller.id,
+      );
+      const progress = monthlyTargetProgress(
+        year,
+        month,
+        sellerTargets,
+        sellerRealized,
+        legacyBySeller.get(seller.id) ?? null,
+      );
+      const wonContracts = sellerRealized.reduce(
+        (sum, value) => sum + Number(value.won_contracts || 0),
+        0,
+      );
       return {
-        id: target?.id || null,
+        id: sellerTargets[0]?.id || null,
         seller_id: seller.id,
         seller_name: seller.name,
         seller_email: seller.email,
@@ -246,12 +373,18 @@ export async function listTargets(
         commercial_areas: profileAreas(seller),
         year,
         month,
-        amount,
-        has_target: !!target,
-        version: target?.version || null,
-        realized: sold,
-        won_contracts: Number(result?.won_contracts || 0),
-        attainment: target && amount > 0 ? (sold / amount) * 100 : null,
+        amount: progress.total_revenue_target,
+        has_target: progress.revenue_target_defined,
+        version: null,
+        realized: progress.total_revenue_realized,
+        won_contracts: wonContracts,
+        attainment:
+          progress.revenue_target_defined && progress.total_revenue_target > 0
+            ? (progress.total_revenue_realized /
+                progress.total_revenue_target) *
+              100
+            : null,
+        targets: progress,
       };
     });
   });
@@ -283,27 +416,79 @@ export async function saveTarget(
     ).rows[0];
     if (!seller) throw new HttpError(400, 'Vendedor ativo não encontrado.');
     const previous = (
-      await tx.query<{ id: string; version: number }>(
-        'SELECT id,version FROM sales_targets WHERE seller_id=$1 AND year=$2 AND month=$3 FOR UPDATE',
+      await tx.query<{ id: string; segment: TargetSegment; version: number }>(
+        `SELECT id,segment,version FROM sales_target_segments
+         WHERE seller_id=$1 AND year=$2 AND month=$3
+         ORDER BY segment FOR UPDATE`,
         [sellerId, data.year, data.month],
       )
-    ).rows[0];
-    if (previous && data.version !== previous.version)
-      throw new HttpError(
-        409,
-        'Esta meta foi atualizada por outra pessoa. Atualize a página.',
-        { code: 'STALE_VERSION' },
-      );
-    const result = previous
-      ? await tx.query(
-          'UPDATE sales_targets SET amount=$1 WHERE id=$2 RETURNING id,seller_id,year,month,amount::float8 AS amount,version,updated_at',
-          [data.amount, previous.id],
-        )
-      : await tx.query(
-          'INSERT INTO sales_targets(seller_id,year,month,amount,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id,seller_id,year,month,amount::float8 AS amount,version,updated_at',
-          [sellerId, data.year, data.month, data.amount, user.id],
+    ).rows;
+    const bySegment = new Map(previous.map((row) => [row.segment, row]));
+    const submitted = [
+      {
+        segment: 'FORMATURA' as const,
+        revenueTarget: data.formatura.revenue_target,
+        adhesionsTarget: data.formatura.adhesions_target,
+        contractsTarget: data.formatura.contracts_target,
+        version: data.formatura.version,
+      },
+      {
+        segment: 'CORPORATIVO_SOCIAL' as const,
+        revenueTarget: data.corporate_social.revenue_target,
+        adhesionsTarget: null,
+        contractsTarget: null,
+        version: data.corporate_social.version,
+      },
+    ];
+    for (const target of submitted) {
+      const existing = bySegment.get(target.segment);
+      if (existing && target.version !== existing.version)
+        throw new HttpError(
+          409,
+          'Estas metas foram atualizadas por outra pessoa. Atualize a página.',
+          { code: 'STALE_VERSION' },
         );
-    return result.rows[0];
+    }
+    const result: unknown[] = [];
+    for (const target of submitted) {
+      const existing = bySegment.get(target.segment);
+      const saved = existing
+        ? await tx.query(
+            `UPDATE sales_target_segments
+             SET revenue_target=$1,adhesions_target=$2,contracts_target=$3
+             WHERE id=$4
+             RETURNING id,seller_id,year,month,segment,
+                       revenue_target::float8 AS revenue_target,
+                       adhesions_target,contracts_target,version,updated_at`,
+            [
+              target.revenueTarget,
+              target.adhesionsTarget,
+              target.contractsTarget,
+              existing.id,
+            ],
+          )
+        : await tx.query(
+            `INSERT INTO sales_target_segments(
+               seller_id,year,month,segment,revenue_target,
+               adhesions_target,contracts_target,created_by
+             ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+             RETURNING id,seller_id,year,month,segment,
+                       revenue_target::float8 AS revenue_target,
+                       adhesions_target,contracts_target,version,updated_at`,
+            [
+              sellerId,
+              data.year,
+              data.month,
+              target.segment,
+              target.revenueTarget,
+              target.adhesionsTarget,
+              target.contractsTarget,
+              user.id,
+            ],
+          );
+      result.push(saved.rows[0]);
+    }
+    return { year: data.year, month: data.month, targets: result };
   });
 }
 
@@ -316,8 +501,15 @@ export async function targetHistory(user: Profile, sellerId: string) {
     async (tx) =>
       (
         await tx.query<TargetHistory>(
-          `SELECT id,actor_name,changes,created_at,year,month
-           FROM sales_target_history WHERE seller_id=$1
+          `SELECT * FROM (
+             SELECT id,actor_name,changes,created_at,year,month,
+                    segment,'SEGMENTED'::text AS source
+             FROM sales_target_segment_history WHERE seller_id=$1
+             UNION ALL
+             SELECT id,actor_name,changes,created_at,year,month,
+                    NULL::text AS segment,'LEGACY'::text AS source
+             FROM sales_target_history WHERE seller_id=$1
+           ) history
            ORDER BY created_at DESC LIMIT 100`,
           [sellerId],
         )
@@ -388,7 +580,19 @@ export async function commercialSummary(
               )[area] === period.category,
           )),
     );
-    const targets = (
+    const segmentTargets = (
+      await tx.query<SegmentTargetRow>(
+        `SELECT id,seller_id,year,month,segment,revenue_target,
+                adhesions_target,contracts_target,version
+         FROM sales_target_segments
+         WHERE make_date(year,month,1) < $2::date
+           AND (make_date(year,month,1) + interval '1 month')::date > $1::date`,
+        [period.from, period.to],
+      )
+    ).rows.filter((target) =>
+      sellers.some((seller) => seller.id === target.seller_id),
+    );
+    const legacyTargets = (
       await tx.query<{
         seller_id: string;
         year: number;
@@ -403,6 +607,58 @@ export async function commercialSummary(
     ).rows.filter((target) =>
       sellers.some((seller) => seller.id === target.seller_id),
     );
+    const targetKeys = new Set([
+      ...segmentTargets.map(
+        (row) => `${row.seller_id}:${row.year}:${row.month}`,
+      ),
+      ...legacyTargets.map(
+        (row) => `${row.seller_id}:${row.year}:${row.month}`,
+      ),
+    ]);
+    const categorySegment = period.category
+      ? segmentForCategory(period.category)
+      : null;
+    const targets = [...targetKeys]
+      .map((key) => {
+        const [sellerId, yearValue, monthValue] = key.split(':');
+        const rows = segmentTargets.filter(
+          (row) =>
+            row.seller_id === sellerId &&
+            row.year === Number(yearValue) &&
+            row.month === Number(monthValue),
+        );
+        if (rows.length) {
+          const selected = categorySegment
+            ? rows.filter((row) => row.segment === categorySegment)
+            : rows;
+          return selected.length
+            ? {
+                seller_id: sellerId,
+                year: Number(yearValue),
+                month: Number(monthValue),
+                amount: selected.reduce(
+                  (sum, row) => sum + money(row.revenue_target),
+                  0,
+                ),
+              }
+            : null;
+        }
+        const legacy = legacyTargets.find(
+          (row) =>
+            row.seller_id === sellerId &&
+            row.year === Number(yearValue) &&
+            row.month === Number(monthValue),
+        );
+        return legacy
+          ? {
+              seller_id: sellerId,
+              year: Number(yearValue),
+              month: Number(monthValue),
+              amount: money(legacy.amount),
+            }
+          : null;
+      })
+      .filter((target): target is NonNullable<typeof target> => !!target);
     const targetValue = (target: (typeof targets)[number]) => {
       const monthStart = `${target.year}-${String(target.month).padStart(2, '0')}-01`;
       const monthEnd = addMonths(monthStart, 1);
@@ -410,7 +666,7 @@ export async function commercialSummary(
       const overlapEnd = period.to < monthEnd ? period.to : monthEnd;
       const overlapDays = Math.max(0, daysBetween(overlapStart, overlapEnd));
       const monthDays = daysBetween(monthStart, monthEnd);
-      return money(target.amount) * (overlapDays / monthDays);
+      return target.amount * (overlapDays / monthDays);
     };
     const won = opportunities.filter(
       (row) => row.opportunity_stage === 'GANHO',
@@ -455,6 +711,7 @@ export async function commercialSummary(
             sellerTargets.length && amount > 0
               ? (realized / amount) * 100
               : null,
+          targets: null,
         };
       })
       .sort(
@@ -470,6 +727,41 @@ export async function commercialSummary(
     const duration = daysBetween(period.from, period.to);
     const projection =
       containsToday && elapsed > 0 ? (totalSold / elapsed) * duration : null;
+    let monthlyTargets: MonthlyTargetProgress | null = null;
+    if (user.role === 'VENDEDOR' && period.mode === 'month') {
+      const personalRealized = (
+        await tx.query<SegmentRealizedRow>(
+          `SELECT a.owner_id AS seller_id,
+                  CASE WHEN a.category='Formatura' THEN 'FORMATURA'
+                       ELSE 'CORPORATIVO_SOCIAL' END AS segment,
+                  coalesce(sum(a.opportunity_value),0) AS revenue_realized,
+                  count(*)::int AS won_contracts
+           FROM appointments a
+           WHERE a.owner_id=$1 AND a.deleted_at IS NULL AND a.is_opportunity
+             AND a.opportunity_stage='GANHO'
+             AND a.opportunity_closed_at >= $2::date
+             AND a.opportunity_closed_at < $3::date
+             AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
+           GROUP BY a.owner_id,
+                    CASE WHEN a.category='Formatura' THEN 'FORMATURA'
+                         ELSE 'CORPORATIVO_SOCIAL' END`,
+          [user.id, period.from, period.to],
+        )
+      ).rows;
+      const personalSegments = segmentTargets.filter(
+        (row) => row.seller_id === user.id,
+      );
+      const personalLegacy = legacyTargets.find(
+        (row) => row.seller_id === user.id,
+      );
+      monthlyTargets = monthlyTargetProgress(
+        Number(period.from.slice(0, 4)),
+        Number(period.from.slice(5, 7)),
+        personalSegments,
+        personalRealized,
+        personalLegacy?.amount ?? null,
+      );
+    }
     return {
       scope: user.role === 'ADMIN' ? 'TEAM' : 'PERSONAL',
       period: {
@@ -491,6 +783,7 @@ export async function commercialSummary(
       opportunities: opportunities.length,
       sales: won,
       ranking: user.role === 'ADMIN' ? ranking : [],
+      monthly_targets: monthlyTargets,
     };
   });
 }

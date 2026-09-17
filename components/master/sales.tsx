@@ -8,6 +8,7 @@ import {
   Search,
   Target,
   TrendingUp,
+  UserPlus,
   Users,
   WalletCards,
 } from 'lucide-react';
@@ -29,7 +30,9 @@ import {
   profileAreas,
   type Appointment,
   type CommercialSummary,
+  type MonthlyTargetProgress,
   type Profile,
+  type TargetMetricProgress,
 } from '@/lib/domain';
 
 function useCommercialReport(query: string) {
@@ -103,6 +106,122 @@ function SummaryMetric({
         {help && <em>{help}</em>}
       </span>
     </div>
+  );
+}
+
+function PersonalTargetMetric({
+  icon: Icon,
+  label,
+  progress,
+  currency = false,
+  unavailable,
+}: {
+  icon: typeof Target;
+  label: string;
+  progress: TargetMetricProgress | null;
+  currency?: boolean;
+  unavailable?: string;
+}) {
+  const value = (number: number | null) =>
+    number === null ? '—' : currency ? formatCurrency(number) : String(number);
+  return (
+    <div className="personal-target-row">
+      <i>
+        <Icon size={18} />
+      </i>
+      <span>
+        <small>{label}</small>
+        {unavailable ? (
+          <strong className="target-unavailable">{unavailable}</strong>
+        ) : (
+          <strong>
+            {value(progress?.realized ?? null)} /{' '}
+            {value(progress?.target ?? null)}
+          </strong>
+        )}
+      </span>
+      {!unavailable &&
+        progress?.attainment !== null &&
+        progress?.attainment !== undefined && (
+          <b>
+            {progress.attainment.toLocaleString('pt-BR', {
+              maximumFractionDigits: 1,
+            })}
+            %
+          </b>
+        )}
+    </div>
+  );
+}
+
+function PersonalMonthlyTargets({
+  targets,
+}: {
+  targets: MonthlyTargetProgress;
+}) {
+  const label = new Intl.DateTimeFormat('pt-BR', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'America/Sao_Paulo',
+  }).format(
+    new Date(
+      `${targets.year}-${String(targets.month).padStart(2, '0')}-01T12:00:00-03:00`,
+    ),
+  );
+  return (
+    <section className="panel personal-targets-panel">
+      <div className="panel-heading">
+        <div>
+          <h2>Minhas metas</h2>
+          <p className="capitalize">Progresso mensal · {label}</p>
+        </div>
+      </div>
+      {targets.legacy_revenue_target !== null && (
+        <p className="legacy-target-note">
+          Sua meta histórica consolidada de{' '}
+          <strong>{formatCurrency(targets.legacy_revenue_target)}</strong>{' '}
+          permanece preservada. A divisão por bloco ainda não foi definida para
+          este mês.
+        </p>
+      )}
+      <div className="personal-target-grid">
+        <section>
+          <header>
+            <span>Meta mensal</span>
+            <h3>Formatura</h3>
+          </header>
+          <PersonalTargetMetric
+            icon={UserPlus}
+            label="Adesões"
+            progress={targets.formatura.adhesions}
+            unavailable="Realizado aguardando definição"
+          />
+          <PersonalTargetMetric
+            icon={FileCheck2}
+            label="Contratos"
+            progress={targets.formatura.contracts}
+          />
+          <PersonalTargetMetric
+            icon={WalletCards}
+            label="Faturamento"
+            progress={targets.formatura.revenue}
+            currency
+          />
+        </section>
+        <section>
+          <header>
+            <span>Meta mensal</span>
+            <h3>Corporativo / Social</h3>
+          </header>
+          <PersonalTargetMetric
+            icon={WalletCards}
+            label="Faturamento"
+            progress={targets.corporate_social.revenue}
+            currency
+          />
+        </section>
+      </div>
+    </section>
   );
 }
 
@@ -646,6 +765,10 @@ export function SalesReport({
                 help="fechados no período"
               />
             </section>
+          )}
+
+          {user.role === 'VENDEDOR' && data.monthly_targets && (
+            <PersonalMonthlyTargets targets={data.monthly_targets} />
           )}
 
           <div className="sales-report-grid">

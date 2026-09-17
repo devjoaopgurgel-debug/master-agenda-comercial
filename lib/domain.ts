@@ -265,6 +265,32 @@ export type SalesTarget = {
   realized: number;
   won_contracts: number;
   attainment: number | null;
+  targets: MonthlyTargetProgress | null;
+};
+export const TARGET_SEGMENTS = ['FORMATURA', 'CORPORATIVO_SOCIAL'] as const;
+export type TargetSegment = (typeof TARGET_SEGMENTS)[number];
+export type TargetMetricProgress = {
+  target: number | null;
+  realized: number | null;
+  attainment: number | null;
+};
+export type TargetSegmentProgress = {
+  id: string | null;
+  segment: TargetSegment;
+  version: number | null;
+  revenue: TargetMetricProgress;
+  adhesions: TargetMetricProgress | null;
+  contracts: TargetMetricProgress | null;
+};
+export type MonthlyTargetProgress = {
+  year: number;
+  month: number;
+  legacy_revenue_target: number | null;
+  formatura: TargetSegmentProgress;
+  corporate_social: TargetSegmentProgress;
+  total_revenue_target: number;
+  total_revenue_realized: number;
+  revenue_target_defined: boolean;
 };
 export type TargetHistory = {
   id: string;
@@ -273,6 +299,8 @@ export type TargetHistory = {
   created_at: string;
   year: number;
   month: number;
+  segment: TargetSegment | null;
+  source: 'SEGMENTED' | 'LEGACY';
 };
 export type CommercialSummary = {
   scope: 'TEAM' | 'PERSONAL';
@@ -288,6 +316,7 @@ export type CommercialSummary = {
   opportunities: number;
   sales: Appointment[];
   ranking: SalesTarget[];
+  monthly_targets: MonthlyTargetProgress | null;
 };
 export function dateKey(value: Date | string = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
