@@ -502,9 +502,9 @@ export function TeamPerformance({
                     <div className="target-realized-list">
                       <ProgressRow
                         icon={UserPlus}
-                        label="Adesões realizadas"
+                        label="Meta de adesões"
                         progress={selected.targets?.formatura.adhesions || null}
-                        unavailable="Aguardando definição da fonte de adesões"
+                        unavailable={String(selected.targets?.formatura.adhesions?.target ?? 'Não definida')}
                       />
                       <ProgressRow
                         icon={FileCheck2}
