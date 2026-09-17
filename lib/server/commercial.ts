@@ -27,9 +27,16 @@ const reportQuerySchema = z
     to: z.iso.date().optional(),
     owner: z.uuid().optional(),
     category: z.enum(CATEGORIES).optional(),
+    group: z
+      .enum(['GERAL', 'FORMATURA', 'CORPORATIVO_SOCIAL'])
+      .optional(),
     q: z.string().trim().max(150).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => !(value.category && value.group), {
+    message: 'Use área individual ou agrupamento comercial, não ambos.',
+    path: ['group'],
+  });
 
 const targetSchema = z
   .object({
@@ -225,6 +232,19 @@ function segmentForCategory(category: string): TargetSegment | null {
   )
     return 'CORPORATIVO_SOCIAL';
   return null;
+}
+
+function sellerMatchesReportGroup(
+  seller: Profile,
+  group: TargetPerformanceScope | undefined,
+) {
+  if (!group || group === 'GERAL') return true;
+  const areas = profileAreas(seller);
+  return group === 'FORMATURA'
+    ? areas.includes('FORMATURA')
+    : areas.some((area) =>
+        ['CORPORATIVO', 'CASAMENTO', 'BATIZADO', 'ANIVERSARIO'].includes(area),
+      );
 }
 
 function normalizeAppointment(row: Appointment) {
@@ -710,6 +730,11 @@ export async function commercialSummary(
     };
     if (period.owner) add('a.owner_id=?', period.owner);
     if (period.category) add('a.category=?', period.category);
+    if (period.group === 'FORMATURA') conditions.push("a.category='Formatura'");
+    if (period.group === 'CORPORATIVO_SOCIAL')
+      conditions.push(
+        "a.category IN ('Corporativo','Casamento','Batizado','Aniversário')",
+      );
     if (period.q)
       add(
         '(a.client ILIKE ? OR a.phone ILIKE ? OR p.name ILIKE ?)',
@@ -734,6 +759,7 @@ export async function commercialSummary(
     ).rows.filter(
       (seller) =>
         (!period.owner || seller.id === period.owner) &&
+        sellerMatchesReportGroup(seller, period.group) &&
         (!period.category ||
           profileAreas(seller).some(
             (area) =>
@@ -805,9 +831,12 @@ export async function commercialSummary(
         (row) => `${row.seller_id}:${row.year}:${row.month}`,
       ),
     ]);
-    const categorySegment = period.category
-      ? segmentForCategory(period.category)
-      : null;
+    const selectedSegment =
+      period.group && period.group !== 'GERAL'
+        ? period.group
+        : period.category
+          ? segmentForCategory(period.category)
+          : null;
     const targets = [...targetKeys]
       .map((key) => {
         const [sellerId, yearValue, monthValue] = key.split(':');
@@ -818,8 +847,8 @@ export async function commercialSummary(
             row.month === Number(monthValue),
         );
         if (rows.length) {
-          const selected = categorySegment
-            ? rows.filter((row) => row.segment === categorySegment)
+          const selected = selectedSegment
+            ? rows.filter((row) => row.segment === selectedSegment)
             : rows;
           return selected.length
             ? {
@@ -834,6 +863,7 @@ export async function commercialSummary(
             : null;
         }
         if (archivedTargetPeriods.has(key)) return null;
+        if (period.group && period.group !== 'GERAL') return null;
         const legacy = legacyTargets.find(
           (row) =>
             row.seller_id === sellerId &&

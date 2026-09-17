@@ -32,6 +32,7 @@ import {
   type CommercialSummary,
   type MonthlyTargetProgress,
   type Profile,
+  type TargetPerformanceScope,
   type TargetMetricProgress,
 } from '@/lib/domain';
 
@@ -83,6 +84,12 @@ function areaOptions(user: Profile) {
     })),
   ];
 }
+
+const REPORT_AREA_OPTIONS: { value: TargetPerformanceScope; label: string }[] = [
+  { value: 'GERAL', label: 'Geral' },
+  { value: 'FORMATURA', label: 'Formatura' },
+  { value: 'CORPORATIVO_SOCIAL', label: 'Corporativo / Social' },
+];
 
 function SummaryMetric({
   icon: Icon,
@@ -156,8 +163,10 @@ function PersonalTargetMetric({
 
 function PersonalMonthlyTargets({
   targets,
+  scope,
 }: {
   targets: MonthlyTargetProgress;
+  scope: TargetPerformanceScope;
 }) {
   const label = new Intl.DateTimeFormat('pt-BR', {
     month: 'long',
@@ -176,7 +185,7 @@ function PersonalMonthlyTargets({
           <p className="capitalize">Progresso mensal · {label}</p>
         </div>
       </div>
-      {targets.legacy_revenue_target !== null && (
+      {scope === 'GERAL' && targets.legacy_revenue_target !== null && (
         <p className="legacy-target-note">
           Sua meta histórica consolidada de{' '}
           <strong>{formatCurrency(targets.legacy_revenue_target)}</strong>{' '}
@@ -185,7 +194,7 @@ function PersonalMonthlyTargets({
         </p>
       )}
       <div className="personal-target-grid">
-        <section>
+        {(scope === 'GERAL' || scope === 'FORMATURA') && <section>
           <header>
             <span>Meta mensal</span>
             <h3>Formatura</h3>
@@ -207,8 +216,8 @@ function PersonalMonthlyTargets({
             progress={targets.formatura.revenue}
             currency
           />
-        </section>
-        <section>
+        </section>}
+        {(scope === 'GERAL' || scope === 'CORPORATIVO_SOCIAL') && <section>
           <header>
             <span>Meta mensal</span>
             <h3>Corporativo / Social</h3>
@@ -219,7 +228,7 @@ function PersonalMonthlyTargets({
             progress={targets.corporate_social.revenue}
             currency
           />
-        </section>
+        </section>}
       </div>
     </section>
   );
@@ -476,8 +485,8 @@ export function SalesReport({
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`);
   const [to, setTo] = useState(today);
   const [owner, setOwner] = useState('');
-  const [category, setCategory] = useState('');
-  const showAreaFilter = user.role === 'ADMIN' || profileAreas(user).length > 1;
+  const [reportScope, setReportScope] =
+    useState<TargetPerformanceScope>('GERAL');
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -491,9 +500,9 @@ export function SalesReport({
       params.set('to', to);
     }
     if (user.role === 'ADMIN' && owner) params.set('owner', owner);
-    if (category) params.set('category', category);
+    params.set('group', reportScope);
     return params.toString();
-  }, [mode, year, month, from, to, owner, category, user.role]);
+  }, [mode, year, month, from, to, owner, reportScope, user.role]);
   const { data, loading, error, retry } = useCommercialReport(query);
   const years = Array.from({ length: 7 }, (_, index) =>
     String(Number(today.slice(0, 4)) - 4 + index),
@@ -516,100 +525,112 @@ export function SalesReport({
     data?.target_defined && data.team_target > 0
       ? (data.total_sold / data.team_target) * 100
       : null;
+  const scopeLabel = REPORT_AREA_OPTIONS.find(
+    (option) => option.value === reportScope,
+  )!.label;
   return (
     <>
-      <div className="report-filter-grid">
-        {user.role === 'ADMIN' && (
-          <div className="filter-control">
-            <span>Vendedor</span>
-            <Picker
-              label="Filtrar relatório por vendedor"
-              value={owner}
-              onChange={setOwner}
-              options={sellerOptions(team)}
-            />
+      <section className="panel report-filter-panel">
+        <div className="report-filter-heading">
+          <div>
+            <strong>Filtros do relatório</strong>
+            <p>Os resultados são atualizados automaticamente.</p>
           </div>
-        )}
-        <div className="filter-control period-control">
-          <span>Período</span>
-          <div className="period-modes">
-            {(
-              [
-                ['year', 'Ano'],
-                ['month', 'Mês'],
-                ['custom', 'Personalizado'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                type="button"
-                aria-pressed={mode === value}
-                onClick={() => setMode(value)}
-                key={value}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <span>{loading ? 'Atualizando…' : 'Dados atualizados'}</span>
         </div>
-        {mode !== 'custom' ? (
-          <>
+        <div className={`report-filter-grid report-mode-${mode}`}>
+          {user.role === 'ADMIN' && (
             <div className="filter-control">
-              <span>Ano</span>
+              <span>Vendedor</span>
               <Picker
-                label="Ano do relatório"
-                value={year}
-                onChange={setYear}
-                options={years.map((value) => ({ value, label: value }))}
+                label="Filtrar relatório por vendedor"
+                value={owner}
+                onChange={setOwner}
+                options={sellerOptions(team)}
               />
             </div>
-            {mode === 'month' && (
-              <div className="filter-control">
-                <span>Mês</span>
-                <Picker
-                  label="Mês do relatório"
-                  value={month}
-                  onChange={setMonth}
-                  options={months.map((label, index) => ({
-                    value: String(index + 1),
-                    label,
-                  }))}
-                />
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <label>
-              De
-              <input
-                type="date"
-                value={from}
-                onChange={(event) => setFrom(event.target.value)}
-              />
-            </label>
-            <label>
-              Até
-              <input
-                type="date"
-                min={from}
-                value={to}
-                onChange={(event) => setTo(event.target.value)}
-              />
-            </label>
-          </>
-        )}
-        {showAreaFilter && (
-          <div className="filter-control">
+          )}
+          <div className="filter-control report-area-control">
             <span>Área comercial</span>
             <Picker
               label="Filtrar relatório por área"
-              value={category}
-              onChange={setCategory}
-              options={areaOptions(user)}
+              value={reportScope}
+              onChange={(value) =>
+                setReportScope(value as TargetPerformanceScope)
+              }
+              options={REPORT_AREA_OPTIONS}
             />
           </div>
-        )}
-      </div>
+          <div className="filter-control period-control">
+            <span>Período</span>
+            <div className="period-modes">
+              {(
+                [
+                  ['year', 'Ano'],
+                  ['month', 'Mês'],
+                  ['custom', 'Personalizado'],
+                ] as const
+              ).map(([value, label]) => (
+                <button
+                  type="button"
+                  aria-pressed={mode === value}
+                  onClick={() => setMode(value)}
+                  key={value}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {mode !== 'custom' ? (
+            <>
+              <div className="filter-control">
+                <span>Ano</span>
+                <Picker
+                  label="Ano do relatório"
+                  value={year}
+                  onChange={setYear}
+                  options={years.map((value) => ({ value, label: value }))}
+                />
+              </div>
+              {mode === 'month' && (
+                <div className="filter-control">
+                  <span>Mês</span>
+                  <Picker
+                    label="Mês do relatório"
+                    value={month}
+                    onChange={setMonth}
+                    options={months.map((label, index) => ({
+                      value: String(index + 1),
+                      label,
+                    }))}
+                  />
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <label className="report-date-control">
+                Data inicial
+                <input
+                  type="date"
+                  value={from}
+                  onChange={(event) => setFrom(event.target.value)}
+                />
+              </label>
+              <label className="report-date-control">
+                Data final
+                <input
+                  type="date"
+                  min={from}
+                  value={to}
+                  onChange={(event) => setTo(event.target.value)}
+                />
+              </label>
+            </>
+          )}
+        </div>
+      </section>
       {!valid && (
         <p className="alert error">
           A data final deve ser igual ou posterior à inicial.
@@ -678,7 +699,7 @@ export function SalesReport({
               </h2>
               <p>
                 {user.role === 'ADMIN'
-                  ? 'Visão consolidada do desempenho no período selecionado.'
+                  ? `Visão de ${scopeLabel} no período selecionado.`
                   : `Seus resultados em ${data.period.label.toLowerCase()}.`}
               </p>
             </div>
@@ -768,7 +789,10 @@ export function SalesReport({
           )}
 
           {user.role === 'VENDEDOR' && data.monthly_targets && (
-            <PersonalMonthlyTargets targets={data.monthly_targets} />
+            <PersonalMonthlyTargets
+              targets={data.monthly_targets}
+              scope={reportScope}
+            />
           )}
 
           <div className="sales-report-grid">
@@ -788,7 +812,7 @@ export function SalesReport({
                           {[
                             '#',
                             'Vendedor',
-                            'Área',
+                            'Grupo',
                             'Vendido',
                             'Meta',
                             'Atingimento',
@@ -807,7 +831,7 @@ export function SalesReport({
                               <strong>{row.seller_name}</strong>
                             </TableCell>
                             <TableCell>
-                              {AREA_LABEL[row.commercial_area]}
+                              {scopeLabel}
                             </TableCell>
                             <TableCell>
                               <strong>{formatCurrency(row.realized)}</strong>

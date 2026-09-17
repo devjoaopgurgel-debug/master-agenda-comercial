@@ -3787,10 +3787,18 @@ textarea::placeholder {
   opacity: 0.5;
 }
 .report-filter-grid {
-  grid-template-columns: repeat(5, minmax(150px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 .period-control {
-  grid-column: span 2;
+  flex: 1.6 1 280px !important;
 }
 .period-modes {
   min-height: 44px;
@@ -3812,6 +3820,40 @@ textarea::placeholder {
   background: #171c24;
   color: #fff;
   box-shadow: 0 3px 9px rgb(16 24 40 / 16%);
+}
+.report-filter-panel {
+  margin-bottom: 16px;
+  padding: 18px;
+}
+.report-filter-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 15px;
+}
+.report-filter-heading strong {
+  color: #202630;
+  font-size: 14px;
+}
+.report-filter-heading p {
+  margin-top: 3px;
+  color: #747e8e;
+  font-size: 12px;
+}
+.report-filter-heading > span {
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #f2f4f7;
+  color: #677181;
+  font-size: 10px;
+  font-weight: 700;
+}
+.report-filter-grid > label,
+.report-filter-grid > div {
+  flex: 1 1 150px;
+  padding: 0;
+  background: transparent;
 }
 .sales-section-heading {
   display: flex;
@@ -3873,6 +3915,9 @@ textarea::placeholder {
   .commercial-filters,
   .report-filter-grid {
     grid-template-columns: repeat(3, minmax(150px, 1fr));
+  }
+  .report-filter-grid {
+    grid-template-columns: repeat(2, minmax(170px, 1fr));
   }
   .pipeline-board {
     grid-template-columns: repeat(5, minmax(230px, 1fr));
@@ -3966,8 +4011,15 @@ textarea::placeholder {
     grid-template-columns: 1fr 1fr;
     overflow: visible;
   }
+  .report-filter-grid {
+    display: grid;
+  }
   .period-control {
+    min-width: 0;
     grid-column: 1 / -1;
+  }
+  .report-filter-panel {
+    padding: 14px;
   }
   .team-performance-grid,
   .sales-report-grid {
@@ -4035,6 +4087,12 @@ textarea::placeholder {
   }
   .period-control {
     grid-column: auto;
+  }
+  .report-filter-grid .period-control {
+    grid-column: 1 / -1;
+  }
+  .report-filter-heading > span {
+    display: none;
   }
 }
 

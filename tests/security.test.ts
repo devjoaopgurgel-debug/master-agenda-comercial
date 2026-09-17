@@ -1753,6 +1753,77 @@ void test('realized target metrics separate Formatura from Corporativo and Socia
   assert.equal(report.monthly_targets!.formatura.adhesions!.realized, null);
   assert.deepEqual(report.ranking, []);
   assert(report.sales.every((sale) => sale.owner_id === commercialSeller.id));
+
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year: 2027,
+    month: 2,
+    formatura: {
+      adhesions_target: 20,
+      contracts_target: 10,
+      revenue_target: 1000,
+      version: row.targets!.formatura.version,
+    },
+    corporate_social: {
+      revenue_target: 2000,
+      version: row.targets!.corporate_social.version,
+    },
+  });
+  const generalReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: '2027',
+      month: '2',
+      owner: commercialSeller.id,
+      group: 'GERAL',
+    }),
+  );
+  const formaturaReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: '2027',
+      month: '2',
+      owner: commercialSeller.id,
+      group: 'FORMATURA',
+    }),
+  );
+  const socialReport = await commercialSummary(
+    commercialAdmin,
+    new URLSearchParams({
+      mode: 'month',
+      year: '2027',
+      month: '2',
+      owner: commercialSeller.id,
+      group: 'CORPORATIVO_SOCIAL',
+    }),
+  );
+  assert.equal(generalReport.total_sold, 1500);
+  assert.equal(generalReport.team_target, 3000);
+  assert.equal(formaturaReport.total_sold, 100);
+  assert.equal(formaturaReport.team_target, 1000);
+  assert.equal(formaturaReport.won_contracts, 1);
+  assert(formaturaReport.sales.every((sale) => sale.category === 'Formatura'));
+  assert.equal(socialReport.total_sold, 1400);
+  assert.equal(socialReport.team_target, 2000);
+  assert.equal(socialReport.won_contracts, 4);
+  assert(
+    socialReport.sales.every((sale) =>
+      ['Corporativo', 'Casamento', 'Batizado', 'Aniversário'].includes(
+        sale.category,
+      ),
+    ),
+  );
+  assert.equal(
+    formaturaReport.total_sold + socialReport.total_sold,
+    generalReport.total_sold,
+  );
+  await assert.rejects(
+    commercialSummary(
+      commercialAdmin,
+      new URLSearchParams({ mode: 'month', group: 'CASAMENTO' }),
+    ),
+  );
 });
 
 void test('commercial RLS blocks IDOR and forged owner changes', async () => {
