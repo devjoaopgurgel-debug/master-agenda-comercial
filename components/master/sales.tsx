@@ -203,9 +203,9 @@ function PersonalMonthlyTargets({
           </header>
           <PersonalTargetMetric
             icon={UserPlus}
-            label="Adesões"
+            label="Meta de adesões"
             progress={targets.formatura.adhesions}
-            unavailable="Realizado aguardando definição"
+            unavailable={String(targets.formatura.adhesions?.target ?? 'Não definida')}
           />
           <PersonalTargetMetric
             icon={FileCheck2}
