@@ -14,6 +14,8 @@ import {
   type SalesTarget,
   type TargetSegment,
   type TargetHistory,
+  type TargetPerformanceScope,
+  type TargetPerformanceSummary,
 } from '../domain';
 
 const reportQuerySchema = z
@@ -50,6 +52,19 @@ const targetSchema = z
   })
   .strict();
 
+const archiveTargetSchema = z
+  .object({
+    year: z.number().int().min(2020).max(2200),
+    month: z.number().int().min(1).max(12),
+    versions: z
+      .object({
+        formatura: z.number().int().positive(),
+        corporate_social: z.number().int().positive(),
+      })
+      .strict(),
+  })
+  .strict();
+
 type SegmentTargetRow = {
   id: string;
   seller_id: string;
@@ -60,6 +75,7 @@ type SegmentTargetRow = {
   adhesions_target: number | null;
   contracts_target: number | null;
   version: number;
+  archived_at: string | null;
 };
 
 type SegmentRealizedRow = {
@@ -67,6 +83,7 @@ type SegmentRealizedRow = {
   segment: TargetSegment;
   revenue_realized: unknown;
   won_contracts: number;
+  lost_contracts?: number;
 };
 
 function addMonths(key: string, count: number) {
@@ -303,10 +320,11 @@ export async function listTargets(
     .parse(monthInput || today.slice(5, 7));
   const from = `${year}-${String(month).padStart(2, '0')}-01`;
   const to = addMonths(from, 1);
-  const rows = await asUser(user, async (tx) => {
+  const targetData = await asUser(user, async (tx) => {
     const sellers = (
       await tx.query<Profile>(
         `SELECT p.id,p.name,p.email,p.commercial_area,
+         (SELECT photo.updated_at FROM profile_photos photo WHERE photo.profile_id=p.id) AS avatar_updated_at,
          ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas
          FROM profiles p WHERE p.role='VENDEDOR' AND p.active AND p.status='ATIVO' ORDER BY p.name`,
       )
@@ -314,11 +332,27 @@ export async function listTargets(
     const targets = (
       await tx.query<SegmentTargetRow>(
         `SELECT id,seller_id,year,month,segment,revenue_target,
-                adhesions_target,contracts_target,version
-         FROM sales_target_segments WHERE year=$1 AND month=$2`,
+                adhesions_target,contracts_target,version,archived_at
+         FROM sales_target_segments
+         WHERE year=$1 AND month=$2 AND archived_at IS NULL`,
         [year, month],
       )
     ).rows;
+    const archivedTargetPeriods = new Set(
+      (
+        await tx.query<{ seller_id: string }>(
+          `SELECT DISTINCT seller_id FROM (
+             SELECT DISTINCT ON (seller_id,segment)
+                    seller_id,segment,action
+             FROM sales_target_segment_history
+             WHERE year=$1 AND month=$2 AND action IS NOT NULL
+             ORDER BY seller_id,segment,created_at DESC,id DESC
+           ) latest
+           WHERE action='ARQUIVAMENTO'`,
+          [year, month],
+        )
+      ).rows.map((row) => row.seller_id),
+    );
     const legacyTargets = (
       await tx.query<{ seller_id: string; amount: unknown }>(
         'SELECT seller_id,amount FROM sales_targets WHERE year=$1 AND month=$2',
@@ -330,10 +364,18 @@ export async function listTargets(
         `SELECT a.owner_id AS seller_id,
                 CASE WHEN a.category='Formatura' THEN 'FORMATURA'
                      ELSE 'CORPORATIVO_SOCIAL' END AS segment,
-                coalesce(sum(a.opportunity_value),0) AS revenue_realized,
-                count(*)::int AS won_contracts
+                coalesce(sum(a.opportunity_value) FILTER (
+                  WHERE a.opportunity_stage='GANHO'
+                ),0) AS revenue_realized,
+                count(*) FILTER (
+                  WHERE a.opportunity_stage='GANHO'
+                )::int AS won_contracts,
+                count(*) FILTER (
+                  WHERE a.opportunity_stage='PERDA'
+                )::int AS lost_contracts
          FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role='VENDEDOR'
-         WHERE a.deleted_at IS NULL AND a.is_opportunity AND a.opportunity_stage='GANHO'
+         WHERE a.deleted_at IS NULL AND a.is_opportunity
+           AND a.opportunity_stage IN ('GANHO','PERDA')
            AND opportunity_closed_at >= $1::date
            AND opportunity_closed_at < $2::date
            AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
@@ -346,7 +388,7 @@ export async function listTargets(
     const legacyBySeller = new Map(
       legacyTargets.map((target) => [target.seller_id, target.amount]),
     );
-    return sellers.map((seller): SalesTarget => {
+    const mappedRows = sellers.map((seller): SalesTarget => {
       const sellerTargets = targets.filter(
         (target) => target.seller_id === seller.id,
       );
@@ -358,7 +400,9 @@ export async function listTargets(
         month,
         sellerTargets,
         sellerRealized,
-        legacyBySeller.get(seller.id) ?? null,
+        archivedTargetPeriods.has(seller.id)
+          ? null
+          : (legacyBySeller.get(seller.id) ?? null),
       );
       const wonContracts = sellerRealized.reduce(
         (sum, value) => sum + Number(value.won_contracts || 0),
@@ -369,6 +413,7 @@ export async function listTargets(
         seller_id: seller.id,
         seller_name: seller.name,
         seller_email: seller.email,
+        seller_avatar_updated_at: seller.avatar_updated_at || null,
         commercial_area: seller.commercial_area!,
         commercial_areas: profileAreas(seller),
         year,
@@ -387,6 +432,56 @@ export async function listTargets(
         targets: progress,
       };
     });
+    const summarize = (
+      scope: TargetPerformanceScope,
+    ): TargetPerformanceSummary => {
+      const segment = scope === 'GERAL' ? null : scope;
+      const realizedRows = segment
+        ? realized.filter((row) => row.segment === segment)
+        : realized;
+      const wonContracts = realizedRows.reduce(
+        (sum, row) => sum + Number(row.won_contracts || 0),
+        0,
+      );
+      const lostContracts = realizedRows.reduce(
+        (sum, row) => sum + Number(row.lost_contracts || 0),
+        0,
+      );
+      const rowTargets = mappedRows.map((row) => {
+        if (!segment)
+          return { defined: row.has_target, amount: row.amount };
+        const progress =
+          segment === 'FORMATURA'
+            ? row.targets!.formatura
+            : row.targets!.corporate_social;
+        return {
+          defined: progress.revenue.target !== null,
+          amount: progress.revenue.target || 0,
+        };
+      });
+      return {
+        team_target: rowTargets.reduce((sum, row) => sum + row.amount, 0),
+        target_defined: rowTargets.some((row) => row.defined),
+        total_sold: realizedRows.reduce(
+          (sum, row) => sum + money(row.revenue_realized),
+          0,
+        ),
+        won_contracts: wonContracts,
+        lost_contracts: lostContracts,
+        conversion_rate:
+          wonContracts + lostContracts > 0
+            ? (wonContracts / (wonContracts + lostContracts)) * 100
+            : 0,
+      };
+    };
+    return {
+      rows: mappedRows,
+      segment_summaries: {
+        GERAL: summarize('GERAL'),
+        FORMATURA: summarize('FORMATURA'),
+        CORPORATIVO_SOCIAL: summarize('CORPORATIVO_SOCIAL'),
+      },
+    };
   });
   const summary = await commercialSummary(
     user,
@@ -396,7 +491,7 @@ export async function listTargets(
       month: String(month),
     }),
   );
-  return { year, month, closed: to <= today, rows, summary };
+  return { year, month, closed: to <= today, ...targetData, summary };
 }
 
 export async function saveTarget(
@@ -416,8 +511,13 @@ export async function saveTarget(
     ).rows[0];
     if (!seller) throw new HttpError(400, 'Vendedor ativo não encontrado.');
     const previous = (
-      await tx.query<{ id: string; segment: TargetSegment; version: number }>(
-        `SELECT id,segment,version FROM sales_target_segments
+      await tx.query<{
+        id: string;
+        segment: TargetSegment;
+        version: number;
+        archived_at: string | null;
+      }>(
+        `SELECT id,segment,version,archived_at FROM sales_target_segments
          WHERE seller_id=$1 AND year=$2 AND month=$3
          ORDER BY segment FOR UPDATE`,
         [sellerId, data.year, data.month],
@@ -442,7 +542,11 @@ export async function saveTarget(
     ];
     for (const target of submitted) {
       const existing = bySegment.get(target.segment);
-      if (existing && target.version !== existing.version)
+      if (
+        existing &&
+        existing.archived_at === null &&
+        target.version !== existing.version
+      )
         throw new HttpError(
           409,
           'Estas metas foram atualizadas por outra pessoa. Atualize a página.',
@@ -455,7 +559,8 @@ export async function saveTarget(
       const saved = existing
         ? await tx.query(
             `UPDATE sales_target_segments
-             SET revenue_target=$1,adhesions_target=$2,contracts_target=$3
+             SET revenue_target=$1,adhesions_target=$2,contracts_target=$3,
+                 archived_at=NULL,archived_by=NULL
              WHERE id=$4
              RETURNING id,seller_id,year,month,segment,
                        revenue_target::float8 AS revenue_target,
@@ -492,6 +597,68 @@ export async function saveTarget(
   });
 }
 
+export async function archiveTargets(
+  user: Profile,
+  sellerId: string,
+  input: unknown,
+) {
+  requireAdmin(user);
+  z.uuid().parse(sellerId);
+  const data = archiveTargetSchema.parse(input);
+  return asUser(user, async (tx) => {
+    const seller = (
+      await tx.query<Profile>(
+        "SELECT id,name FROM profiles WHERE id=$1 AND role='VENDEDOR' AND active AND status='ATIVO'",
+        [sellerId],
+      )
+    ).rows[0];
+    if (!seller) throw new HttpError(400, 'Vendedor ativo não encontrado.');
+    const rows = (
+      await tx.query<{
+        id: string;
+        segment: TargetSegment;
+        version: number;
+      }>(
+        `SELECT id,segment,version FROM sales_target_segments
+         WHERE seller_id=$1 AND year=$2 AND month=$3 AND archived_at IS NULL
+         ORDER BY segment FOR UPDATE`,
+        [sellerId, data.year, data.month],
+      )
+    ).rows;
+    if (!rows.length)
+      throw new HttpError(404, 'Não há metas ativas neste período.');
+    if (rows.length !== 2)
+      throw new HttpError(
+        409,
+        'As metas deste período estão incompletas. Atualize a página.',
+        { code: 'INCOMPLETE_TARGETS' },
+      );
+    const expected = {
+      FORMATURA: data.versions.formatura,
+      CORPORATIVO_SOCIAL: data.versions.corporate_social,
+    } as const;
+    if (rows.some((row) => row.version !== expected[row.segment]))
+      throw new HttpError(
+        409,
+        'Estas metas foram atualizadas por outra pessoa. Atualize a página.',
+        { code: 'STALE_VERSION' },
+      );
+    const archived = await tx.query<{ id: string }>(
+      `UPDATE sales_target_segments
+       SET archived_at=now(),archived_by=$1
+       WHERE seller_id=$2 AND year=$3 AND month=$4 AND archived_at IS NULL
+       RETURNING id`,
+      [user.id, sellerId, data.year, data.month],
+    );
+    return {
+      seller_id: sellerId,
+      year: data.year,
+      month: data.month,
+      archived: archived.rows.length,
+    };
+  });
+}
+
 export async function targetHistory(user: Profile, sellerId: string) {
   z.uuid().parse(sellerId);
   if (user.role !== 'ADMIN' && user.id !== sellerId)
@@ -503,11 +670,11 @@ export async function targetHistory(user: Profile, sellerId: string) {
         await tx.query<TargetHistory>(
           `SELECT * FROM (
              SELECT id,actor_name,changes,created_at,year,month,
-                    segment,'SEGMENTED'::text AS source
+                    segment,'SEGMENTED'::text AS source,action
              FROM sales_target_segment_history WHERE seller_id=$1
              UNION ALL
              SELECT id,actor_name,changes,created_at,year,month,
-                    NULL::text AS segment,'LEGACY'::text AS source
+                    NULL::text AS segment,'LEGACY'::text AS source,NULL::text AS action
              FROM sales_target_history WHERE seller_id=$1
            ) history
            ORDER BY created_at DESC LIMIT 100`,
@@ -560,6 +727,7 @@ export async function commercialSummary(
     const sellers = (
       await tx.query<Profile>(
         `SELECT p.id,p.name,p.email,p.commercial_area,
+         (SELECT photo.updated_at FROM profile_photos photo WHERE photo.profile_id=p.id) AS avatar_updated_at,
          ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas
          FROM profiles p WHERE p.role='VENDEDOR' AND p.active AND p.status='ATIVO' ORDER BY p.name`,
       )
@@ -583,14 +751,36 @@ export async function commercialSummary(
     const segmentTargets = (
       await tx.query<SegmentTargetRow>(
         `SELECT id,seller_id,year,month,segment,revenue_target,
-                adhesions_target,contracts_target,version
+                adhesions_target,contracts_target,version,archived_at
          FROM sales_target_segments
-         WHERE make_date(year,month,1) < $2::date
+         WHERE archived_at IS NULL
+           AND make_date(year,month,1) < $2::date
            AND (make_date(year,month,1) + interval '1 month')::date > $1::date`,
         [period.from, period.to],
       )
     ).rows.filter((target) =>
       sellers.some((seller) => seller.id === target.seller_id),
+    );
+    const archivedTargetPeriods = new Set(
+      (
+        await tx.query<{
+          seller_id: string;
+          year: number;
+          month: number;
+        }>(
+          `SELECT DISTINCT seller_id,year,month FROM (
+             SELECT DISTINCT ON (seller_id,year,month,segment)
+                    seller_id,year,month,segment,action
+             FROM sales_target_segment_history
+             WHERE make_date(year,month,1) < $2::date
+               AND (make_date(year,month,1) + interval '1 month')::date > $1::date
+               AND action IS NOT NULL
+             ORDER BY seller_id,year,month,segment,created_at DESC,id DESC
+           ) latest
+           WHERE action='ARQUIVAMENTO'`,
+          [period.from, period.to],
+        )
+      ).rows.map((row) => `${row.seller_id}:${row.year}:${row.month}`),
     );
     const legacyTargets = (
       await tx.query<{
@@ -643,6 +833,7 @@ export async function commercialSummary(
               }
             : null;
         }
+        if (archivedTargetPeriods.has(key)) return null;
         const legacy = legacyTargets.find(
           (row) =>
             row.seller_id === sellerId &&
@@ -698,6 +889,7 @@ export async function commercialSummary(
           seller_id: seller.id,
           seller_name: seller.name,
           seller_email: seller.email,
+          seller_avatar_updated_at: seller.avatar_updated_at || null,
           commercial_area: seller.commercial_area!,
           commercial_areas: profileAreas(seller),
           year: Number(period.from.slice(0, 4)),

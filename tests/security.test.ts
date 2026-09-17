@@ -47,12 +47,19 @@ import {
   type Appointment,
 } from '../lib/domain';
 import {
+  archiveTargets,
   changeOpportunityStage,
   commercialSummary,
   listTargets,
   saveTarget,
   targetHistory,
 } from '../lib/server/commercial';
+import {
+  inspectProfileImage,
+  profilePhotoResponse,
+  removeProfilePhoto,
+  saveProfilePhoto,
+} from '../lib/server/profile-photo';
 Object.assign(process.env, {
   NODE_ENV: 'test',
   PGLITE_PATH: ':memory:',
@@ -1344,6 +1351,220 @@ void test('seller reads only personal target rows and cannot read third-party hi
   );
   assert(personalHistory.every((row) => row.source !== undefined));
 });
+void test('profile photo validates real image bytes and remains isolated by user', async () => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  assert.deepEqual(inspectProfileImage(png), {
+    contentType: 'image/png',
+    width: 1,
+    height: 1,
+  });
+  await assert.rejects(
+    saveProfilePhoto(
+      seller,
+      new File([Buffer.from('%PDF-1.7')], 'arquivo.png', {
+        type: 'image/png',
+      }),
+    ),
+    { status: 400 },
+  );
+  await assert.rejects(
+    saveProfilePhoto(
+      seller,
+      new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'grande.png', {
+        type: 'image/png',
+      }),
+    ),
+    { status: 400 },
+  );
+  const saved = await saveProfilePhoto(
+    seller,
+    new File([png], 'avatar.png', { type: 'image/png' }),
+  );
+  assert(saved.updated_at);
+  const ownResponse = await profilePhotoResponse(seller, seller.id);
+  assert.equal(ownResponse.status, 200);
+  assert.equal(ownResponse.headers.get('content-type'), 'image/png');
+  assert.equal(
+    Buffer.from(await ownResponse.arrayBuffer()).equals(png),
+    true,
+  );
+  await assert.rejects(profilePhotoResponse(other, seller.id), {
+    status: 403,
+  });
+  const db = await database();
+  const currentAdmin = (
+    await db.query<Profile>(
+      "SELECT * FROM profiles WHERE role='ADMIN' AND active AND status='ATIVO' LIMIT 1",
+    )
+  ).rows[0];
+  assert.equal(
+    (await profilePhotoResponse(currentAdmin, seller.id)).status,
+    200,
+  );
+  await assert.rejects(
+    asUser(seller, (tx) =>
+      tx.query(
+        `INSERT INTO profile_photos(
+           profile_id,content,content_type,file_size,width,height
+         ) VALUES($1,$2,'image/png',$3,1,1)`,
+        [other.id, png, png.length],
+      ),
+    ),
+  );
+  assert.equal((await removeProfilePhoto(seller)).removed, true);
+  await assert.rejects(profilePhotoResponse(seller, seller.id), {
+    status: 404,
+  });
+});
+
+void test('ADMIN archives monthly targets without deleting rows and reuses them on reactivation', async () => {
+  const before = await listTargets(commercialAdmin, '2027', '1');
+  const target = before.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  const originalIds = [
+    target.targets!.formatura.id,
+    target.targets!.corporate_social.id,
+  ]
+    .filter((id): id is string => id !== null)
+    .sort((a, b) => a.localeCompare(b));
+  const versions = {
+    formatura: target.targets!.formatura.version!,
+    corporate_social: target.targets!.corporate_social.version!,
+  };
+  await assert.rejects(
+    archiveTargets(commercialAdmin, commercialSeller.id, {
+      year: 2027,
+      month: 1,
+      versions: { ...versions, formatura: versions.formatura + 1 },
+    }),
+    { status: 409 },
+  );
+  const archived = await archiveTargets(
+    commercialAdmin,
+    commercialSeller.id,
+    { year: 2027, month: 1, versions },
+  );
+  assert.equal(archived.archived, 2);
+
+  const db = await database();
+  const storedAfterArchive = await db.query<{
+    id: string;
+    archived_at: string | null;
+  }>(
+    `SELECT id,archived_at FROM sales_target_segments
+     WHERE seller_id=$1 AND year=2027 AND month=1 ORDER BY id`,
+    [commercialSeller.id],
+  );
+  assert.equal(storedAfterArchive.rows.length, 2);
+  assert(storedAfterArchive.rows.every((row) => row.archived_at !== null));
+
+  const hidden = await listTargets(commercialAdmin, '2027', '1');
+  const hiddenTarget = hidden.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(hiddenTarget.targets!.formatura.id, null);
+  assert.equal(hiddenTarget.targets!.corporate_social.id, null);
+  assert.equal(hiddenTarget.has_target, false);
+
+  const sellerDirectRead = await asUser(commercialSeller, (tx) =>
+    tx.query(
+      `SELECT id FROM sales_target_segments
+       WHERE seller_id=$1 AND year=2027 AND month=1`,
+      [commercialSeller.id],
+    ),
+  );
+  assert.equal(sellerDirectRead.rows.length, 0);
+
+  const archivedHistory = await targetHistory(
+    commercialAdmin,
+    commercialSeller.id,
+  );
+  assert.equal(
+    archivedHistory.filter(
+      (row) =>
+        row.year === 2027 &&
+        row.month === 1 &&
+        row.action === 'ARQUIVAMENTO',
+    ).length,
+    2,
+  );
+
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year: 2027,
+    month: 1,
+    formatura: {
+      adhesions_target: 15,
+      contracts_target: 6,
+      revenue_target: 1500,
+      version: null,
+    },
+    corporate_social: { revenue_target: 2500, version: null },
+  });
+  const storedAfterReactivation = await db.query<{
+    id: string;
+    archived_at: string | null;
+  }>(
+    `SELECT id,archived_at FROM sales_target_segments
+     WHERE seller_id=$1 AND year=2027 AND month=1 ORDER BY id`,
+    [commercialSeller.id],
+  );
+  assert.deepEqual(
+    storedAfterReactivation.rows
+      .map((row) => row.id)
+      .sort((a, b) => a.localeCompare(b)),
+    originalIds,
+  );
+  assert(storedAfterReactivation.rows.every((row) => row.archived_at === null));
+  const reactivated = await listTargets(commercialAdmin, '2027', '1');
+  const reactivatedTarget = reactivated.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(reactivatedTarget.amount, 4000);
+  const reactivatedHistory = await targetHistory(
+    commercialAdmin,
+    commercialSeller.id,
+  );
+  assert.equal(
+    reactivatedHistory.filter(
+      (row) =>
+        row.year === 2027 &&
+        row.month === 1 &&
+        row.action === 'REATIVACAO',
+    ).length,
+    2,
+  );
+});
+
+void test('seller cannot archive or reactivate segmented targets', async () => {
+  const current = await listTargets(commercialSeller, '2027', '1');
+  const target = current.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  await assert.rejects(
+    archiveTargets(commercialSeller, commercialSeller.id, {
+      year: 2027,
+      month: 1,
+      versions: {
+        formatura: target.targets!.formatura.version!,
+        corporate_social: target.targets!.corporate_social.version!,
+      },
+    }),
+    { status: 403 },
+  );
+  const bypass = await asUser(commercialSeller, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments
+       SET archived_at=now(),archived_by=$1
+       WHERE seller_id=$1 AND year=2027 AND month=1 RETURNING id`,
+      [commercialSeller.id],
+    ),
+  );
+  assert.equal(bypass.rows.length, 0);
+});
 
 void test('target validation rejects negative and fractional counts and accepts BRL cents', async () => {
   const valid = {
@@ -1434,6 +1655,45 @@ void test('legacy monthly target and history remain available without creating a
       [commercialSeller.id, commercialAdmin.id],
     ),
   );
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year: 2028,
+    month: 3,
+    formatura: {
+      adhesions_target: 2,
+      contracts_target: 1,
+      revenue_target: 1000,
+      version: null,
+    },
+    corporate_social: { revenue_target: 500, version: null },
+  });
+  const segmented = await listTargets(commercialAdmin, '2028', '3');
+  const segmentedRow = segmented.rows.find(
+    (item) => item.seller_id === commercialSeller.id,
+  )!;
+  await archiveTargets(commercialAdmin, commercialSeller.id, {
+    year: 2028,
+    month: 3,
+    versions: {
+      formatura: segmentedRow.targets!.formatura.version!,
+      corporate_social: segmentedRow.targets!.corporate_social.version!,
+    },
+  });
+  const afterArchive = await listTargets(commercialAdmin, '2028', '3');
+  const archivedRow = afterArchive.rows.find(
+    (item) => item.seller_id === commercialSeller.id,
+  )!;
+  assert.equal(archivedRow.has_target, false);
+  assert.equal(archivedRow.targets!.legacy_revenue_target, null);
+  assert.equal(
+    (
+      await db.query(
+        `SELECT id FROM sales_targets
+         WHERE seller_id=$1 AND year=2028 AND month=3 AND amount=9876.54`,
+        [commercialSeller.id],
+      )
+    ).rows.length,
+    1,
+  );
 });
 
 void test('realized target metrics separate Formatura from Corporativo and Social without duplicates', async () => {
@@ -1471,6 +1731,18 @@ void test('realized target metrics separate Formatura from Corporativo and Socia
   assert.equal(row.targets!.corporate_social.revenue.realized, 1400);
   assert.equal(row.targets!.total_revenue_realized, 1500);
   assert.equal(row.realized, 1500);
+  assert.equal(targets.segment_summaries.FORMATURA.total_sold, 100);
+  assert.equal(
+    targets.segment_summaries.CORPORATIVO_SOCIAL.total_sold,
+    1400,
+  );
+  assert.equal(targets.segment_summaries.GERAL.total_sold, 1500);
+  assert.equal(targets.segment_summaries.FORMATURA.won_contracts, 1);
+  assert.equal(
+    targets.segment_summaries.CORPORATIVO_SOCIAL.won_contracts,
+    4,
+  );
+  assert.equal(targets.segment_summaries.GERAL.won_contracts, 5);
   const report = await commercialSummary(
     commercialSeller,
     new URLSearchParams({ mode: 'month', year: '2027', month: '2' }),

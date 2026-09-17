@@ -1,11 +1,12 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FileCheck2,
   History,
   LoaderCircle,
   Save,
   Target,
+  Trash2,
   TrendingUp,
   UserPlus,
   Users,
@@ -18,17 +19,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api, Empty, Picker } from './shared';
+import { ProfileAvatar } from './profile-photo';
 import {
   AREA_LABEL,
   dateKey,
   dayLabel,
   formatCurrency,
-  initials,
   timeLabel,
   type CommercialSummary,
   type SalesTarget,
   type TargetHistory,
   type TargetMetricProgress,
+  type TargetPerformanceScope,
+  type TargetPerformanceSummary,
 } from '@/lib/domain';
 
 type TargetResponse = {
@@ -37,6 +40,7 @@ type TargetResponse = {
   closed: boolean;
   rows: SalesTarget[];
   summary: CommercialSummary;
+  segment_summaries: Record<TargetPerformanceScope, TargetPerformanceSummary>;
 };
 type FormValues = {
   adhesions: string;
@@ -50,6 +54,20 @@ const emptyValues: FormValues = {
   formaturaRevenue: '',
   corporateSocialRevenue: '',
 };
+const monthOptions = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
 
 function valuesFor(row: SalesTarget | undefined): FormValues {
   const targets = row?.targets;
@@ -88,9 +106,13 @@ export function TeamPerformance({
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [confirmArchive, setConfirmArchive] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [historySeller, setHistorySeller] = useState<SalesTarget | null>(null);
+  const [performanceScope, setPerformanceScope] =
+    useState<TargetPerformanceScope>('GERAL');
 
   useEffect(() => {
     let current = true;
@@ -98,6 +120,7 @@ export function TeamPerformance({
     queueMicrotask(() => {
       if (current) {
         setLoading(true);
+        setData(null);
         setError('');
       }
     });
@@ -108,7 +131,7 @@ export function TeamPerformance({
         setSelectedSeller((selected) =>
           response.rows.some((row) => row.seller_id === selected)
             ? selected
-            : (response.rows[0]?.seller_id ?? ''),
+            : '',
         );
       })
       .catch((cause) => current && setError(cause.message))
@@ -119,6 +142,10 @@ export function TeamPerformance({
   }, [period, revision]);
 
   const selected = data?.rows.find((row) => row.seller_id === selectedSeller);
+  const hasActiveTargets = Boolean(
+    selected?.targets?.formatura.id ||
+      selected?.targets?.corporate_social.id,
+  );
   const draftKey = `${period}:${selectedSeller}`;
   const values = draft?.key === draftKey ? draft.values : valuesFor(selected);
   const updateValues = (change: Partial<FormValues>) =>
@@ -126,14 +153,43 @@ export function TeamPerformance({
       key: draftKey,
       values: { ...values, ...change },
     });
-  const highlights = useMemo(
-    () =>
-      [...(data?.rows || [])]
-        .filter((row) => row.attainment !== null)
-        .sort((a, b) => (b.attainment || 0) - (a.attainment || 0))
-        .slice(0, 3),
-    [data],
-  );
+  const performanceFor = (row: SalesTarget) => {
+    if (performanceScope === 'GERAL')
+      return {
+        target: row.amount,
+        defined: row.has_target,
+        realized: row.realized,
+        attainment: row.attainment,
+      };
+    const segment =
+      performanceScope === 'FORMATURA'
+        ? row.targets!.formatura
+        : row.targets!.corporate_social;
+    const target = segment.revenue.target;
+    const realized = segment.revenue.realized || 0;
+    return {
+      target: target || 0,
+      defined: target !== null,
+      realized,
+      attainment:
+        target !== null && target > 0 ? (realized / target) * 100 : null,
+    };
+  };
+  const highlights = [...(data?.rows || [])]
+    .map((row) => ({ row, performance: performanceFor(row) }))
+    .filter(({ performance }) => performance.attainment !== null)
+    .sort(
+      (a, b) =>
+        (b.performance.attainment || 0) - (a.performance.attainment || 0),
+    )
+    .slice(0, 3);
+  const segmentSummary = data?.segment_summaries[performanceScope];
+  const performanceLabel =
+    performanceScope === 'GERAL'
+      ? 'Geral'
+      : performanceScope === 'FORMATURA'
+        ? 'Formatura'
+        : 'Corporativo / Social';
 
   function numericValue(value: string, integer: boolean) {
     if (!value.trim()) return null;
@@ -200,6 +256,42 @@ export function TeamPerformance({
     }
   }
 
+  async function archive() {
+    if (!selected?.targets || !data || !hasActiveTargets) return;
+    const formaturaVersion = selected.targets.formatura.version;
+    const corporateSocialVersion = selected.targets.corporate_social.version;
+    if (formaturaVersion === null || corporateSocialVersion === null) {
+      onMessage('Atualize a página antes de excluir estas metas.');
+      return;
+    }
+    setArchiving(true);
+    try {
+      await api(`/api/targets/${selected.seller_id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({
+          year: data.year,
+          month: data.month,
+          versions: {
+            formatura: formaturaVersion,
+            corporate_social: corporateSocialVersion,
+          },
+        }),
+      });
+      onMessage(`Metas de ${selected.seller_name} excluídas com sucesso.`);
+      setConfirmArchive(false);
+      setDraft(null);
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      onMessage(
+        cause instanceof Error
+          ? cause.message
+          : 'Não foi possível excluir as metas.',
+      );
+    } finally {
+      setArchiving(false);
+    }
+  }
+
   if (loading && !data)
     return (
       <div className="loading-state">
@@ -210,33 +302,59 @@ export function TeamPerformance({
 
   return (
     <>
-      <div className="commercial-toolbar target-config-toolbar">
+      <section className="panel target-selection-panel">
+        <div className="target-selection-heading">
+          <span>Configuração mensal</span>
+          <p>Selecione a vendedora e o período para consultar ou editar metas.</p>
+        </div>
+        <div className="commercial-toolbar target-config-toolbar">
         <div className="filter-control">
           <span>Vendedor</span>
           <Picker
             label="Selecionar vendedor"
             value={selectedSeller}
             onChange={setSelectedSeller}
+            placeholder="Selecione uma vendedora"
             options={(data?.rows || []).map((row) => ({
               value: row.seller_id,
               label: row.seller_name,
             }))}
           />
         </div>
-        <label>
-          Mês de referência
-          <input
-            type="month"
-            min="2020-01"
-            max="2200-12"
-            value={period}
-            onChange={(event) => setPeriod(event.target.value)}
+        <div className="filter-control">
+          <span>Mês</span>
+          <Picker
+            label="Selecionar mês"
+            value={String(Number(period.slice(5, 7)))}
+            onChange={(month) =>
+              setPeriod(`${period.slice(0, 4)}-${month.padStart(2, '0')}`)
+            }
+            options={monthOptions.map((label, index) => ({
+              value: String(index + 1),
+              label,
+            }))}
           />
-        </label>
+        </div>
+        <div className="filter-control">
+          <span>Ano</span>
+          <Picker
+            label="Selecionar ano"
+            value={period.slice(0, 4)}
+            onChange={(year) => setPeriod(`${year}-${period.slice(5, 7)}`)}
+            options={Array.from(
+              { length: new Date().getFullYear() + 11 - 2020 },
+              (_, index) => {
+                const year = String(2020 + index);
+                return { value: year, label: year };
+              },
+            )}
+          />
+        </div>
         {data?.closed && (
           <span className="period-badge">Período encerrado</span>
         )}
-      </div>
+        </div>
+      </section>
       {error && (
         <p className="alert error" role="alert">
           {error}{' '}
@@ -247,6 +365,27 @@ export function TeamPerformance({
       )}
       {data && (
         <>
+          <div className="team-performance-filter">
+            <span>Desempenho da equipe</span>
+            <nav aria-label="Grupo comercial do desempenho">
+              {[
+                { value: 'GERAL' as const, label: 'Geral' },
+                { value: 'FORMATURA' as const, label: 'Formatura' },
+                {
+                  value: 'CORPORATIVO_SOCIAL' as const,
+                  label: 'Corporativo / Social',
+                },
+              ].map((option) => (
+                <button
+                  key={option.value}
+                  aria-pressed={performanceScope === option.value}
+                  onClick={() => setPerformanceScope(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </nav>
+          </div>
           <section
             className="commercial-kpis team-kpis"
             aria-label="Indicadores da equipe"
@@ -260,20 +399,20 @@ export function TeamPerformance({
               icon={Target}
               label="Meta total de faturamento"
               value={
-                data.summary.target_defined
-                  ? formatCurrency(data.summary.team_target)
+                segmentSummary?.target_defined
+                  ? formatCurrency(segmentSummary.team_target)
                   : 'Não definida'
               }
             />
             <CommercialMetric
               icon={TrendingUp}
               label="Faturamento realizado"
-              value={formatCurrency(data.summary.total_sold)}
+              value={formatCurrency(segmentSummary?.total_sold || 0)}
             />
             <CommercialMetric
               icon={TrendingUp}
               label="Taxa de conversão"
-              value={`${Math.round(data.summary.conversion_rate)}%`}
+              value={`${Math.round(segmentSummary?.conversion_rate || 0)}%`}
               help="Ganhos ÷ (ganhos + perdas)"
             />
           </section>
@@ -295,17 +434,26 @@ export function TeamPerformance({
                 </button>
               )}
             </div>
-            {!selected ? (
+            {!data.rows.length ? (
               <Empty
                 title="Nenhum vendedor ativo."
                 description="Convide e ative vendedores para definir metas comerciais."
               />
+            ) : !selected ? (
+              <Empty
+                title="Selecione uma vendedora."
+                description="Escolha a vendedora, o mês e o ano para consultar ou definir as metas."
+              />
             ) : (
               <>
                 <div className="target-seller-summary">
-                  <span className="avatar">
-                    {initials(selected.seller_name)}
-                  </span>
+                  <ProfileAvatar
+                    person={{
+                      id: selected.seller_id,
+                      name: selected.seller_name,
+                      avatar_updated_at: selected.seller_avatar_updated_at,
+                    }}
+                  />
                   <span>
                     <strong>{selected.seller_name}</strong>
                     <small>
@@ -405,18 +553,33 @@ export function TeamPerformance({
                       )}
                     </strong>
                   </span>
-                  <button
-                    className="primary"
-                    disabled={saving}
-                    onClick={() => void save()}
-                  >
-                    {saving ? (
-                      <LoaderCircle className="spin" size={17} />
-                    ) : (
-                      <Save size={17} />
+                  <div className="target-save-actions">
+                    {hasActiveTargets && (
+                      <button
+                        className="target-delete-button"
+                        disabled={saving || archiving}
+                        onClick={() => setConfirmArchive(true)}
+                      >
+                        <Trash2 size={17} /> EXCLUIR METAS DO MÊS
+                      </button>
                     )}
-                    {saving ? 'Salvando...' : 'Salvar metas'}
-                  </button>
+                    <button
+                      className="primary"
+                      disabled={saving || archiving}
+                      onClick={() => void save()}
+                    >
+                      {saving ? (
+                        <LoaderCircle className="spin" size={17} />
+                      ) : (
+                        <Save size={17} />
+                      )}
+                      {saving
+                        ? 'Salvando...'
+                        : hasActiveTargets
+                          ? 'SALVAR ALTERAÇÕES'
+                          : 'SALVAR METAS'}
+                    </button>
+                  </div>
                 </div>
               </>
             )}
@@ -426,28 +589,33 @@ export function TeamPerformance({
               <div className="panel-heading">
                 <div>
                   <h2>Faturamento da equipe no mês</h2>
-                  <p>Comparativo entre meta consolidada e vendas ganhas.</p>
+                  <p>
+                    {performanceLabel} · comparativo entre meta e vendas ganhas.
+                  </p>
                 </div>
               </div>
               {data.rows.length ? (
-                data.rows.map((row) => (
-                  <div className="performance-row" key={row.seller_id}>
-                    <strong>{row.seller_name}</strong>
-                    <div>
-                      <span
-                        style={{
-                          width: `${row.amount ? Math.min(100, row.attainment || 0) : 0}%`,
-                        }}
-                      />
+                data.rows.map((row) => {
+                  const performance = performanceFor(row);
+                  return (
+                    <div className="performance-row" key={row.seller_id}>
+                      <strong>{row.seller_name}</strong>
+                      <div>
+                        <span
+                          style={{
+                            width: `${performance.target ? Math.min(100, performance.attainment || 0) : 0}%`,
+                          }}
+                        />
+                      </div>
+                      <small>
+                        {formatCurrency(performance.realized)}
+                        {performance.defined
+                          ? ` de ${formatCurrency(performance.target)}`
+                          : ' · meta não definida'}
+                      </small>
                     </div>
-                    <small>
-                      {formatCurrency(row.realized)}
-                      {row.has_target
-                        ? ` de ${formatCurrency(row.amount)}`
-                        : ' · meta não definida'}
-                    </small>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <p className="muted">
                   O desempenho aparecerá quando a equipe for formada.
@@ -462,12 +630,20 @@ export function TeamPerformance({
                 </div>
               </div>
               {highlights.length ? (
-                highlights.map((row, index) => (
+                highlights.map(({ row, performance }, index) => (
                   <div className="highlight-row" key={row.seller_id}>
-                    <span className="avatar">{initials(row.seller_name)}</span>
+                    <ProfileAvatar
+                      person={{
+                        id: row.seller_id,
+                        name: row.seller_name,
+                        avatar_updated_at: row.seller_avatar_updated_at,
+                      }}
+                    />
                     <div>
                       <strong>{row.seller_name}</strong>
-                      <small>{Math.round(row.attainment || 0)}% da meta</small>
+                      <small>
+                        {Math.round(performance.attainment || 0)}% da meta
+                      </small>
                     </div>
                     <b>{index + 1}º</b>
                   </div>
@@ -486,6 +662,39 @@ export function TeamPerformance({
           seller={historySeller}
           onClose={() => setHistorySeller(null)}
         />
+      )}
+      {confirmArchive && selected && data && (
+        <Dialog open onOpenChange={(open) => !open && setConfirmArchive(false)}>
+          <DialogContent className="master-dialog confirmation-dialog">
+            <DialogTitle>Excluir metas do mês?</DialogTitle>
+            <DialogDescription>
+              Deseja excluir as metas de {selected.seller_name} de{' '}
+              {monthOptions[data.month - 1]}/{data.year}? Os valores deixarão de
+              aparecer nas metas ativas, mas o histórico será preservado.
+            </DialogDescription>
+            <div className="editor-actions">
+              <button
+                className="secondary"
+                disabled={archiving}
+                onClick={() => setConfirmArchive(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                className="target-delete-confirm"
+                disabled={archiving}
+                onClick={() => void archive()}
+              >
+                {archiving ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <Trash2 size={17} />
+                )}
+                {archiving ? 'Excluindo...' : 'Excluir metas'}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
     </>
   );
@@ -652,6 +861,16 @@ function TargetHistoryDialog({
                       ? 'Corporativo / Social'
                       : 'Meta histórica'}
                 </strong>
+                {row.action && (
+                  <span className="target-history-action">
+                    {{
+                      CRIACAO: 'Meta criada',
+                      ALTERACAO: 'Meta alterada',
+                      ARQUIVAMENTO: 'Meta excluída',
+                      REATIVACAO: 'Meta reativada',
+                    }[row.action]}
+                  </span>
+                )}
                 <HistoryChanges row={row} />
                 <small>
                   {row.actor_name} · {dayLabel(row.created_at)} às{' '}
@@ -679,21 +898,26 @@ function HistoryChanges({ row }: { row: TargetHistory }) {
     revenue_target: 'Faturamento',
     adhesions_target: 'Adesões',
     contracts_target: 'Contratos',
+    archived_at: 'Situação',
   };
   return (
     <span className="target-history-changes">
       {Object.entries(row.changes).map(([key, change]) => {
         const currency = key === 'amount' || key === 'revenue_target';
         const display = (value: unknown) =>
-          value == null
-            ? 'não definida'
-            : currency
-              ? formatCurrency(Number(value))
-              : typeof value === 'string' ||
-                  typeof value === 'number' ||
-                  typeof value === 'boolean'
-                ? String(value)
-                : JSON.stringify(value);
+          key === 'archived_at'
+            ? value == null
+              ? 'ativa'
+              : 'excluída'
+            : value == null
+              ? 'não definida'
+              : currency
+                ? formatCurrency(Number(value))
+                : typeof value === 'string' ||
+                    typeof value === 'number' ||
+                    typeof value === 'boolean'
+                  ? String(value)
+                  : JSON.stringify(value);
         return (
           <span key={key}>
             {labels[key] || key}: {display(change.before)} →{' '}

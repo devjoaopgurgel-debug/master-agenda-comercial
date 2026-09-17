@@ -78,6 +78,7 @@ export type Profile = {
   last_login_at?: string | null;
   archived_at?: string | null;
   archived_by?: string | null;
+  avatar_updated_at?: string | null;
 };
 export const landingFor = (user: Pick<Profile, 'role'>) =>
   user.role === 'ADMIN' ? '/painel' : '/inicio';
@@ -255,6 +256,7 @@ export type SalesTarget = {
   seller_id: string;
   seller_name: string;
   seller_email: string;
+  seller_avatar_updated_at: string | null;
   commercial_area: Area;
   commercial_areas: Area[];
   year: number;
@@ -269,6 +271,15 @@ export type SalesTarget = {
 };
 export const TARGET_SEGMENTS = ['FORMATURA', 'CORPORATIVO_SOCIAL'] as const;
 export type TargetSegment = (typeof TARGET_SEGMENTS)[number];
+export type TargetPerformanceScope = 'GERAL' | TargetSegment;
+export type TargetPerformanceSummary = {
+  team_target: number;
+  target_defined: boolean;
+  total_sold: number;
+  won_contracts: number;
+  lost_contracts: number;
+  conversion_rate: number;
+};
 export type TargetMetricProgress = {
   target: number | null;
   realized: number | null;
@@ -301,6 +312,7 @@ export type TargetHistory = {
   month: number;
   segment: TargetSegment | null;
   source: 'SEGMENTED' | 'LEGACY';
+  action: 'CRIACAO' | 'ALTERACAO' | 'ARQUIVAMENTO' | 'REATIVACAO' | null;
 };
 export type CommercialSummary = {
   scope: 'TEAM' | 'PERSONAL';

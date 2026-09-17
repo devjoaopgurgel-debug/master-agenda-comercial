@@ -547,11 +547,33 @@ textarea::placeholder {
   color: #858891;
   font-size: 10px;
 }
-.sidebar-user button {
+.sidebar-user > button:last-child {
   margin-left: auto;
   background: none;
   color: #8c8f97;
   border: 0;
+}
+.avatar-profile-button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+.avatar-profile-button:focus-visible {
+  outline: 2px solid #78859a;
+  outline-offset: 3px;
+}
+.profile-avatar {
+  overflow: hidden;
+}
+.profile-avatar img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
 }
 .workspace {
   flex: 1;
@@ -3201,9 +3223,29 @@ textarea::placeholder {
 .target-toolbar {
   justify-content: flex-end;
 }
+.target-selection-panel {
+  margin-bottom: 16px;
+  padding: 18px;
+}
+.target-selection-heading {
+  margin-bottom: 14px;
+}
+.target-selection-heading > span,
+.team-performance-filter > span {
+  color: #242a34;
+  font-size: 13px;
+  font-weight: 800;
+}
+.target-selection-heading p {
+  margin-top: 4px;
+  color: #747e8e;
+  font-size: 12px;
+}
 .target-config-toolbar {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(190px, 0.55fr) auto;
+  grid-template-columns:
+    minmax(220px, 1fr) minmax(150px, 0.5fr) minmax(120px, 0.38fr)
+    auto;
   align-items: end;
   gap: 12px;
 }
@@ -3416,9 +3458,103 @@ textarea::placeholder {
   color: #5e6879;
   font-size: 12px;
 }
+.team-performance-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 4px 0 14px;
+}
+.team-performance-filter nav {
+  display: inline-flex;
+  gap: 4px;
+  border: 1px solid #e0e4e9;
+  border-radius: 10px;
+  background: #f3f5f7;
+  padding: 4px;
+}
+.team-performance-filter button {
+  min-height: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 7px 13px;
+  color: #626d7d;
+  font-size: 11px;
+  font-weight: 750;
+}
+.team-performance-filter button[aria-pressed='true'] {
+  background: #171c24;
+  color: #fff;
+  box-shadow: 0 2px 7px rgb(23 28 36 / 14%);
+}
+.personal-profile-heading {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.personal-profile-heading > span:last-child {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.personal-profile-heading h2 {
+  margin: 0;
+}
+.target-save-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.target-delete-button,
+.target-delete-confirm {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.target-delete-button {
+  border: 1px solid #e1c4c7;
+  background: #fff;
+  color: #9c2f38;
+}
+.target-delete-button:hover {
+  border-color: #c84b56;
+  background: #fff7f7;
+}
+.target-delete-confirm {
+  border: 1px solid #a9303b;
+  background: #a9303b;
+  color: #fff;
+}
+.target-delete-confirm:hover {
+  background: #8f2630;
+}
+.target-delete-button:disabled,
+.target-delete-confirm:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
 .target-history-changes {
   display: grid;
   gap: 3px;
+}
+.target-history-action {
+  width: fit-content;
+  display: inline-flex;
+  margin: 4px 0 2px;
+  border-radius: 999px;
+  background: #eef1f5;
+  padding: 3px 8px;
+  color: #4f596b;
+  font-size: 10px;
+  font-weight: 800;
 }
 .personal-targets-panel {
   margin: 16px 0;
@@ -3845,6 +3981,18 @@ textarea::placeholder {
     grid-template-columns: 1fr;
     align-items: stretch;
   }
+  .team-performance-filter {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .team-performance-filter nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .team-performance-filter button {
+    min-width: 0;
+    padding-inline: 8px;
+  }
   .segmented-target-grid,
   .personal-target-grid {
     grid-template-columns: 1fr;
@@ -3856,6 +4004,15 @@ textarea::placeholder {
   .target-save-row .primary {
     width: 100%;
     justify-content: center;
+  }
+  .target-save-actions {
+    width: 100%;
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .target-delete-button,
+  .target-delete-confirm {
+    width: 100%;
   }
   .performance-row {
     grid-template-columns: 1fr;
@@ -4882,6 +5039,73 @@ button {
 }
 .profile-details dd {
   overflow-wrap: anywhere;
+}
+.profile-photo-dialog {
+  width: min(520px, calc(100vw - 32px));
+}
+.profile-photo-preview {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 8px 0;
+  border: 1px solid #e3e6eb;
+  border-radius: 12px;
+  background: #f8f9fa;
+  padding: 16px;
+}
+.profile-photo-preview > img,
+.profile-avatar-large {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  object-fit: cover;
+  font-size: 22px;
+}
+.profile-photo-preview > span:last-child {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.profile-photo-preview strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-photo-preview small {
+  color: #707988;
+}
+.profile-photo-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.profile-photo-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.profile-photo-picker input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.profile-photo-confirm {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #ead6d8;
+  border-radius: 12px;
+  background: #fffafa;
+  padding: 18px;
+}
+.profile-photo-confirm p {
+  color: #687284;
+  font-size: 13px;
 }
 .invite-actions {
   display: flex;

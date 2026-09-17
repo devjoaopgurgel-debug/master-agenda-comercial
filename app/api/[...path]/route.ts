@@ -33,12 +33,19 @@ import {
   activateInvitation,
 } from '@/lib/server/invitations';
 import {
+  archiveTargets,
   changeOpportunityStage,
   commercialSummary,
   listTargets,
   saveTarget,
   targetHistory,
 } from '@/lib/server/commercial';
+import {
+  MAX_PROFILE_PHOTO_BYTES,
+  profilePhotoResponse,
+  removeProfilePhoto,
+  saveProfilePhoto,
+} from '@/lib/server/profile-photo';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ path: string[] }> };
@@ -64,6 +71,12 @@ async function handler(request: Request, context: Context) {
         throw new HttpError(413, 'Solicitação muito grande.');
       return JSON.parse(text);
     }
+    async function photo() {
+      const contentLength = Number(request.headers.get('content-length') || 0);
+      if (contentLength > MAX_PROFILE_PHOTO_BYTES + 100_000)
+        throw new HttpError(413, 'A foto deve ter no máximo 2 MB.');
+      return (await request.formData()).get('photo');
+    }
     let result: unknown;
     if (key === 'auth/login' && method === 'POST')
       result = await login(await body());
@@ -80,6 +93,16 @@ async function handler(request: Request, context: Context) {
     else {
       const user = await requireUser();
       if (key === 'auth/me' && method === 'GET') result = user;
+      else if (
+        path[0] === 'profile-photo' &&
+        path.length === 2 &&
+        method === 'GET'
+      )
+        return await profilePhotoResponse(user, path[1]);
+      else if (key === 'profile-photo' && method === 'PUT')
+        result = await saveProfilePhoto(user, await photo());
+      else if (key === 'profile-photo' && method === 'DELETE')
+        result = await removeProfilePhoto(user);
       else if (key === 'appointments' && method === 'GET')
         result = await listAppointments(user, url.searchParams);
       else if (key === 'appointments' && method === 'POST')
@@ -126,6 +149,12 @@ async function handler(request: Request, context: Context) {
         );
       else if (path[0] === 'targets' && path.length === 2 && method === 'PUT')
         result = await saveTarget(user, path[1], await body());
+      else if (
+        path[0] === 'targets' &&
+        path.length === 2 &&
+        method === 'DELETE'
+      )
+        result = await archiveTargets(user, path[1], await body());
       else if (
         path[0] === 'targets' &&
         path[2] === 'history' &&

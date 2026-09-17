@@ -49,6 +49,7 @@ import { TeamPerformance } from './team-performance';
 import { SalesReport, SalesView } from './sales';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
+import { ProfileAvatar, ProfilePhotoDialog } from './profile-photo';
 import {
   AREA_LABEL,
   addDays,
@@ -58,7 +59,6 @@ import {
   STATUSES,
   STATUS_LABEL,
   dateKey,
-  initials,
   dayLabel,
   profileAreas,
   type Profile,
@@ -123,6 +123,11 @@ export function Workspace({
   const [deletedRows, setDeletedRows] = useState<
     (Appointment & { deleted_by_name: string })[]
   >([]);
+  const [avatarUpdatedAt, setAvatarUpdatedAt] = useState(
+    user.avatar_updated_at || null,
+  );
+  const [photoOpen, setPhotoOpen] = useState(false);
+  const profileUser = { ...user, avatar_updated_at: avatarUpdatedAt };
   useEffect(() => {
     const timeout = setTimeout(() => setQuery(search), 250);
     return () => clearTimeout(timeout);
@@ -362,7 +367,13 @@ export function Workspace({
         </SidebarContent>
         <SidebarFooter className="side-footer">
           <div className="sidebar-user">
-            <span className="avatar">{initials(user.name)}</span>
+            <button
+              className="avatar-profile-button"
+              aria-label="Alterar foto de perfil"
+              onClick={() => setPhotoOpen(true)}
+            >
+              <ProfileAvatar person={profileUser} />
+            </button>
             <div>
               <strong>{user.name}</strong>
               <span>
@@ -416,7 +427,13 @@ export function Workspace({
               <Bell size={19} />
               {unread > 0 && <i />}
             </button>
-            <span className="avatar small-avatar">{initials(user.name)}</span>
+            <button
+              className="avatar-profile-button"
+              aria-label="Alterar foto de perfil"
+              onClick={() => setPhotoOpen(true)}
+            >
+              <ProfileAvatar person={profileUser} className="small-avatar" />
+            </button>
           </div>
         </header>
         {!online && (
@@ -673,7 +690,12 @@ export function Workspace({
                   }}
                 />
               )}
-              {section === 'configuracoes' && <PersonalProfile user={user} />}
+              {section === 'configuracoes' && (
+                <PersonalProfile
+                  user={profileUser}
+                  onManagePhoto={() => setPhotoOpen(true)}
+                />
+              )}
             </>
           )}
           <footer className="workspace-footer">
@@ -843,6 +865,13 @@ export function Workspace({
           </button>
         </output>
       )}
+      <ProfilePhotoDialog
+        user={profileUser}
+        open={photoOpen}
+        onOpenChange={setPhotoOpen}
+        onUpdated={setAvatarUpdatedAt}
+        onMessage={setToast}
+      />
     </SidebarProvider>
   );
 }

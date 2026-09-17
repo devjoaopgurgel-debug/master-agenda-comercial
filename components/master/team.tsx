@@ -16,11 +16,11 @@ import {
   profileAreas,
   type Area,
   type Profile,
-  initials,
   dayLabel,
 } from '@/lib/domain';
 import { Picker, api } from './shared';
 import { Confirm } from './confirm';
+import { ProfileAvatar } from './profile-photo';
 
 export function ProfileDetails({ person: p }: { person: Profile }) {
   const areas = profileAreas(p);
@@ -67,10 +67,24 @@ export function ProfileDetails({ person: p }: { person: Profile }) {
   );
 }
 
-export function PersonalProfile({ user }: { user: Profile }) {
+export function PersonalProfile({
+  user,
+  onManagePhoto,
+}: {
+  user: Profile;
+  onManagePhoto: () => void;
+}) {
   return (
     <section className="panel member-card">
-      <h2>{user.name}</h2>
+      <div className="personal-profile-heading">
+        <ProfileAvatar person={user} className="member-avatar" />
+        <span>
+          <h2>{user.name}</h2>
+          <button className="secondary" onClick={onManagePhoto}>
+            {user.avatar_updated_at ? 'Trocar foto' : 'Adicionar foto'}
+          </button>
+        </span>
+      </div>
       <ProfileDetails person={user} />
       <p className="field-help">
         Para atualizar seus dados ou acesso, procure a administração.
@@ -108,9 +122,7 @@ export function Team({
             key={person.id}
           >
             <div className="member-card-top">
-              <span className="avatar member-avatar">
-                {initials(person.name)}
-              </span>
+              <ProfileAvatar person={person} className="member-avatar" />
               <span className="member-state">
                 {ACCOUNT_LABEL[person.status]}
               </span>

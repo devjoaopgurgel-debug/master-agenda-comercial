@@ -16,6 +16,7 @@ import {
 } from './invitations';
 
 export const PROFILE_COLUMNS = `p.id,p.name,p.phone,p.email,p.role,p.commercial_area,p.status,p.active,p.created_at,p.last_login_at,p.archived_at,p.archived_by,
+  (SELECT photo.updated_at FROM profile_photos photo WHERE photo.profile_id=p.id) AS avatar_updated_at,
   ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas`;
 
 export async function listTeam(user: Profile) {
