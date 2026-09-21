@@ -4,6 +4,7 @@ import {
   FileCheck2,
   History,
   LoaderCircle,
+  Pencil,
   Save,
   Target,
   Trash2,
@@ -113,6 +114,7 @@ export function TeamPerformance({
   const [historySeller, setHistorySeller] = useState<SalesTarget | null>(null);
   const [performanceScope, setPerformanceScope] =
     useState<TargetPerformanceScope>('GERAL');
+  const [editingTargets, setEditingTargets] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -313,7 +315,10 @@ export function TeamPerformance({
           <Picker
             label="Selecionar vendedor"
             value={selectedSeller}
-            onChange={setSelectedSeller}
+            onChange={(sellerId) => {
+              setSelectedSeller(sellerId);
+              setEditingTargets(false);
+            }}
             placeholder="Selecione uma vendedora"
             options={(data?.rows || []).map((row) => ({
               value: row.seller_id,
@@ -366,7 +371,7 @@ export function TeamPerformance({
       {data && (
         <>
           <div className="team-performance-filter">
-            <span>Desempenho da equipe</span>
+            <span>Visão de desempenho</span>
             <nav aria-label="Grupo comercial do desempenho">
               {[
                 { value: 'GERAL' as const, label: 'Geral' },
@@ -386,7 +391,7 @@ export function TeamPerformance({
               ))}
             </nav>
           </div>
-          <section
+          {!selected && <section
             className="commercial-kpis team-kpis"
             aria-label="Indicadores da equipe"
           >
@@ -415,7 +420,14 @@ export function TeamPerformance({
               value={`${Math.round(segmentSummary?.conversion_rate || 0)}%`}
               help="Ganhos ÷ (ganhos + perdas)"
             />
-          </section>
+          </section>}
+          {selected && (
+            <SellerPerformanceDashboard
+              seller={selected}
+              scope={performanceScope}
+              period={`${monthOptions[data.month - 1]} de ${data.year}`}
+            />
+          )}
           <section className="panel target-panel segmented-target-panel">
             <div className="panel-heading">
               <div>
@@ -426,12 +438,22 @@ export function TeamPerformance({
                 </p>
               </div>
               {selected && (
-                <button
-                  className="secondary"
-                  onClick={() => setHistorySeller(selected)}
-                >
-                  <History size={16} /> Histórico
-                </button>
+                <div className="target-panel-actions">
+                  <button
+                    className="secondary"
+                    onClick={() => setHistorySeller(selected)}
+                  >
+                    <History size={16} /> Histórico
+                  </button>
+                  <button
+                    className="secondary"
+                    aria-pressed={editingTargets}
+                    onClick={() => setEditingTargets((open) => !open)}
+                  >
+                    <Pencil size={16} />
+                    {editingTargets ? 'Fechar edição' : 'Editar metas'}
+                  </button>
+                </div>
               )}
             </div>
             {!data.rows.length ? (
@@ -443,6 +465,12 @@ export function TeamPerformance({
               <Empty
                 title="Selecione uma vendedora."
                 description="Escolha a vendedora, o mês e o ano para consultar ou definir as metas."
+              />
+            ) : !editingTargets ? (
+              <TargetEditPrompt
+                sellerName={selected.seller_name}
+                hasActiveTargets={hasActiveTargets}
+                onEdit={() => setEditingTargets(true)}
               />
             ) : (
               <>
@@ -584,7 +612,7 @@ export function TeamPerformance({
               </>
             )}
           </section>
-          <div className="team-performance-grid">
+          {!selected && <div className="team-performance-grid">
             <section className="panel">
               <div className="panel-heading">
                 <div>
@@ -654,7 +682,7 @@ export function TeamPerformance({
                 </p>
               )}
             </section>
-          </div>
+          </div>}
         </>
       )}
       {historySeller && (
@@ -697,6 +725,211 @@ export function TeamPerformance({
         </Dialog>
       )}
     </>
+  );
+}
+
+function SellerPerformanceDashboard({
+  seller,
+  scope,
+  period,
+}: {
+  seller: SalesTarget;
+  scope: TargetPerformanceScope;
+  period: string;
+}) {
+  const targets = seller.targets;
+  const scopeLabel =
+    scope === 'GERAL'
+      ? 'Visão consolidada'
+      : scope === 'FORMATURA'
+        ? 'Formatura'
+        : 'Corporativo / Social';
+  if (!targets)
+    return (
+      <section className="panel seller-performance-panel seller-performance-empty">
+        <div className="seller-performance-heading">
+          <ProfileAvatar
+            person={{
+              id: seller.seller_id,
+              name: seller.seller_name,
+              avatar_updated_at: seller.seller_avatar_updated_at,
+            }}
+          />
+          <div>
+            <span>{scopeLabel}</span>
+            <h2>{seller.seller_name}</h2>
+            <p>{period}</p>
+          </div>
+        </div>
+        <Empty
+          title="Metas ainda não definidas."
+          description="Use Editar metas para cadastrar os objetivos mensais desta vendedora."
+        />
+      </section>
+    );
+  return (
+    <section className="panel seller-performance-panel">
+      <div className="seller-performance-heading">
+        <ProfileAvatar
+          person={{
+            id: seller.seller_id,
+            name: seller.seller_name,
+            avatar_updated_at: seller.seller_avatar_updated_at,
+          }}
+        />
+        <div>
+          <span>{scopeLabel}</span>
+          <h2>Desempenho de {seller.seller_name}</h2>
+          <p>{period} · resultados de oportunidades em Ganho</p>
+        </div>
+      </div>
+      <div className="seller-performance-segments">
+        {(scope === 'GERAL' || scope === 'FORMATURA') && (
+          <PerformanceSegment
+            title="Formatura"
+            description="Faturamento, contratos e adesões do período."
+            revenue={targets.formatura.revenue}
+            contracts={targets.formatura.contracts}
+            adhesions={targets.formatura.adhesions}
+          />
+        )}
+        {(scope === 'GERAL' || scope === 'CORPORATIVO_SOCIAL') && (
+          <PerformanceSegment
+            title="Corporativo / Social"
+            description="Corporativo, Casamento, Batizado e Aniversário."
+            revenue={targets.corporate_social.revenue}
+          />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function PerformanceSegment({
+  title,
+  description,
+  revenue,
+  contracts,
+  adhesions,
+}: {
+  title: string;
+  description: string;
+  revenue: TargetMetricProgress;
+  contracts?: TargetMetricProgress | null;
+  adhesions?: TargetMetricProgress | null;
+}) {
+  return (
+    <section className="seller-performance-segment">
+      <header>
+        <span>Meta mensal</span>
+        <h3>{title}</h3>
+        <p>{description}</p>
+      </header>
+      <div className="performance-evolution-heading">
+        <span>Evolução no período</span>
+        <small>Progresso em relação às metas mensais.</small>
+      </div>
+      <div className="seller-performance-metrics">
+        <PerformanceMetricCard
+          icon={WalletCards}
+          label="Faturamento"
+          progress={revenue}
+          currency
+        />
+        {contracts && (
+          <PerformanceMetricCard
+            icon={FileCheck2}
+            label="Contratos"
+            progress={contracts}
+          />
+        )}
+        {adhesions && (
+          <div className="performance-target-only">
+            <i>
+              <UserPlus size={18} />
+            </i>
+            <span>
+              <small>Meta de adesões</small>
+              <strong>
+                {adhesions.target === null
+                  ? 'Não definida'
+                  : `${adhesions.target} adesões`}
+              </strong>
+            </span>
+            <p>
+              O realizado será exibido quando houver uma fonte comercial
+              oficial.
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function PerformanceMetricCard({
+  icon: Icon,
+  label,
+  progress,
+  currency = false,
+}: {
+  icon: typeof Target;
+  label: string;
+  progress: TargetMetricProgress | null;
+  currency?: boolean;
+}) {
+  const target = progress?.target ?? null;
+  const realized = progress?.realized ?? 0;
+  const attainment = progress?.attainment ?? null;
+  const remaining = target === null ? null : Math.max(0, target - realized);
+  const format = (value: number) => (currency ? formatCurrency(value) : String(value));
+  return (
+    <article className="performance-metric-card">
+      <div className="performance-metric-topline">
+        <i>
+          <Icon size={18} />
+        </i>
+        <span>{label}</span>
+        <b>{attainment === null ? '—' : `${attainment.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`}</b>
+      </div>
+      <strong>{format(realized)}</strong>
+      <small>
+        {target === null ? 'Meta não definida' : `de ${format(target)} de meta`}
+      </small>
+      <div className="performance-metric-track" aria-hidden="true">
+        <span style={{ width: `${Math.min(100, attainment || 0)}%` }} />
+      </div>
+      <p>
+        {remaining === null
+          ? 'Defina a meta para acompanhar o progresso.'
+          : remaining === 0
+            ? 'Meta atingida.'
+            : `Faltam ${format(remaining)}.`}
+      </p>
+    </article>
+  );
+}
+
+function TargetEditPrompt({
+  sellerName,
+  hasActiveTargets,
+  onEdit,
+}: {
+  sellerName: string;
+  hasActiveTargets: boolean;
+  onEdit: () => void;
+}) {
+  return (
+    <div className="target-edit-prompt">
+      <p>
+        {hasActiveTargets
+          ? `As metas de ${sellerName} estão disponíveis no painel acima.`
+          : `Ainda não há metas ativas para ${sellerName} neste período.`}
+      </p>
+      <button className="secondary" onClick={onEdit}>
+        <Pencil size={16} /> {hasActiveTargets ? 'Editar metas' : 'Cadastrar metas'}
+      </button>
+    </div>
   );
 }
 
