@@ -50,8 +50,12 @@ import {
   archiveTargets,
   changeOpportunityStage,
   commercialSummary,
+  getPerformanceAlertSettings,
   listTargets,
+  listPerformanceAlerts,
+  releasePerformanceAlert,
   saveTarget,
+  savePerformanceAlertSettings,
   targetHistory,
 } from '../lib/server/commercial';
 import {
@@ -1602,6 +1606,80 @@ void test('target validation rejects negative and fractional counts and accepts 
   ).rows.find((item) => item.seller_id === commercialSeller.id)!;
   assert.equal(row.targets!.formatura.revenue.target, 1234.56);
   assert.equal(row.targets!.corporate_social.revenue.target, 789.1);
+});
+
+void test('only ADMIN configures persistent performance-alert settings and sellers remain isolated', async () => {
+  const initial = await getPerformanceAlertSettings(commercialAdmin);
+  assert.equal(initial.enabled, false);
+  assert.equal(initial.starts_on_day, 5);
+  assert.deepEqual(
+    initial.monitors.map((monitor) => `${monitor.segment}:${monitor.metric}`).sort(),
+    [
+      'CORPORATIVO_SOCIAL:FATURAMENTO',
+      'FORMATURA:CONTRATOS',
+      'FORMATURA:FATURAMENTO',
+    ],
+  );
+  await assert.rejects(getPerformanceAlertSettings(commercialSeller), {
+    status: 403,
+  });
+  await assert.rejects(
+    savePerformanceAlertSettings(commercialSeller, {
+      ...initial,
+      monitors: initial.monitors,
+    }),
+    { status: 403 },
+  );
+  await assert.rejects(
+    savePerformanceAlertSettings(commercialAdmin, {
+      ...initial,
+      attention_min: 91,
+      on_track_min: 90,
+      monitors: initial.monitors,
+    }),
+  );
+  const saved = await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: true,
+    starts_on_day: 7,
+    on_track_min: 92.5,
+    attention_min: 71,
+    monitors: initial.monitors.map((monitor) => ({
+      ...monitor,
+      enabled: monitor.metric !== 'CONTRATOS',
+    })),
+  });
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.starts_on_day, 7);
+  assert.equal(saved.on_track_min, 92.5);
+  assert.equal(
+    saved.monitors.find((monitor) => monitor.metric === 'CONTRATOS')?.enabled,
+    false,
+  );
+
+  const db = await database();
+  const seeded = (
+    await db.query<{ id: string }>(
+      `INSERT INTO performance_metric_alerts(
+         seller_id,year,month,segment,metric,origin_status,origin_attainment
+       ) VALUES($1,2027,4,'FORMATURA','FATURAMENTO','CRITICO',42)
+       RETURNING id`,
+      [commercialSeller.id],
+    )
+  ).rows[0];
+  const personal = await listPerformanceAlerts(commercialSeller);
+  assert.deepEqual(personal.map((alert) => alert.id), [seeded.id]);
+  await assert.rejects(listPerformanceAlerts(commercialSeller, commercialOther.id), {
+    status: 403,
+  });
+  await assert.rejects(releasePerformanceAlert(commercialSeller, seeded.id), {
+    status: 403,
+  });
+  const released = await releasePerformanceAlert(commercialAdmin, seeded.id);
+  assert.equal(released.active, false);
+  assert.equal(released.resolution, 'LIBERADO_MANUALMENTE');
+  assert.equal(released.released_by, commercialAdmin.id);
+  const sellerAfterRelease = await listPerformanceAlerts(commercialSeller);
+  assert.equal(sellerAfterRelease[0]?.active, false);
 });
 
 void test('legacy monthly target and history remain available without creating a General segment', async () => {

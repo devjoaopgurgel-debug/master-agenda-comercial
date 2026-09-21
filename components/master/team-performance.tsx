@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import {
+  BellRing,
   FileCheck2,
   History,
   LoaderCircle,
@@ -28,6 +29,8 @@ import {
   formatCurrency,
   timeLabel,
   type CommercialSummary,
+  type PerformanceAlertMonitor,
+  type PerformanceAlertSettings,
   type SalesTarget,
   type TargetHistory,
   type TargetMetricProgress,
@@ -612,6 +615,7 @@ export function TeamPerformance({
               </>
             )}
           </section>
+          <AlertConfiguration onMessage={onMessage} />
           {!selected && <div className="team-performance-grid">
             <section className="panel">
               <div className="panel-heading">
@@ -725,6 +729,162 @@ export function TeamPerformance({
         </Dialog>
       )}
     </>
+  );
+}
+
+function AlertConfiguration({ onMessage }: { onMessage: (message: string) => void }) {
+  const [settings, setSettings] = useState<PerformanceAlertSettings | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let current = true;
+    api<PerformanceAlertSettings>('/api/performance-alerts/settings')
+      .then((value) => current && setSettings(value))
+      .catch((cause) => current && setError(cause.message || 'Não foi possível carregar a configuração de alertas.'))
+      .finally(() => current && setLoading(false));
+    return () => {
+      current = false;
+    };
+  }, []);
+
+  const update = (change: Partial<PerformanceAlertSettings>) =>
+    setSettings((current) => (current ? { ...current, ...change } : current));
+  const updateMonitor = (
+    segment: PerformanceAlertMonitor['segment'],
+    metric: PerformanceAlertMonitor['metric'],
+    enabled: boolean,
+  ) =>
+    setSettings((current) =>
+      current
+        ? {
+            ...current,
+            monitors: current.monitors.map((monitor) =>
+              monitor.segment === segment && monitor.metric === metric
+                ? { ...monitor, enabled }
+                : monitor,
+            ),
+          }
+        : current,
+    );
+
+  async function save() {
+    if (!settings) return;
+    if (settings.attention_min > settings.on_track_min) {
+      onMessage('Atenção não pode ser maior que No ritmo.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const saved = await api<PerformanceAlertSettings>(
+        '/api/performance-alerts/settings',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            enabled: settings.enabled,
+            starts_on_day: Number(settings.starts_on_day),
+            on_track_min: Number(settings.on_track_min),
+            attention_min: Number(settings.attention_min),
+            monitors: settings.monitors,
+          }),
+        },
+      );
+      setSettings(saved);
+      onMessage('Configuração de alertas salva. Nenhuma notificação será disparada nesta etapa.');
+    } catch (cause) {
+      onMessage(cause instanceof Error ? cause.message : 'Não foi possível salvar a configuração de alertas.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const monitorEnabled = (
+    segment: PerformanceAlertMonitor['segment'],
+    metric: PerformanceAlertMonitor['metric'],
+  ) => settings?.monitors.find((item) => item.segment === segment && item.metric === metric)?.enabled || false;
+
+  return (
+    <section className="panel alert-configuration-panel">
+      <div className="panel-heading">
+        <div>
+          <h2><BellRing size={18} /> Configuração de alertas</h2>
+          <p>Defina quando o acompanhamento poderá sinalizar métricas abaixo do ritmo esperado.</p>
+        </div>
+      </div>
+      {loading ? (
+        <div className="alert-config-loading"><LoaderCircle className="spin" size={18} /> Carregando configuração...</div>
+      ) : error ? (
+        <p className="alert error" role="alert">{error}</p>
+      ) : settings ? (
+        <div className="alert-config-content">
+          <label className="alert-master-switch">
+            <input
+              type="checkbox"
+              aria-label="Sistema de alertas ativo"
+              checked={settings.enabled}
+              onChange={(event) => update({ enabled: event.target.checked })}
+            />
+            <span>
+              <strong>Sistema de alertas ativo</strong>
+              <small>Quando desativado, a estrutura permanece preservada e nenhum alerta novo deverá ser iniciado.</small>
+            </span>
+          </label>
+          <div className="alert-config-fields">
+            <TargetInput
+              label="Começar alertas após o dia"
+              value={String(settings.starts_on_day)}
+              integer
+              onChange={(value) => update({ starts_on_day: Number(value) })}
+            />
+            <TargetInput
+              label="No ritmo (mínimo %)"
+              value={String(settings.on_track_min)}
+              onChange={(value) => update({ on_track_min: Number(value) })}
+            />
+            <TargetInput
+              label="Atenção (mínimo %)"
+              value={String(settings.attention_min)}
+              onChange={(value) => update({ attention_min: Number(value) })}
+            />
+          </div>
+          <p className="alert-config-help">Abaixo de Atenção, a métrica será considerada Crítica. Estes limites ficam armazenados no sistema e podem ser revisados pela administração.</p>
+          <div className="alert-monitor-grid">
+            <AlertMonitor
+              label="Faturamento de Formatura"
+              checked={monitorEnabled('FORMATURA', 'FATURAMENTO')}
+              onChange={(enabled) => updateMonitor('FORMATURA', 'FATURAMENTO', enabled)}
+            />
+            <AlertMonitor
+              label="Contratos de Formatura"
+              checked={monitorEnabled('FORMATURA', 'CONTRATOS')}
+              onChange={(enabled) => updateMonitor('FORMATURA', 'CONTRATOS', enabled)}
+            />
+            <AlertMonitor
+              label="Faturamento Corporativo / Social"
+              checked={monitorEnabled('CORPORATIVO_SOCIAL', 'FATURAMENTO')}
+              onChange={(enabled) => updateMonitor('CORPORATIVO_SOCIAL', 'FATURAMENTO', enabled)}
+            />
+          </div>
+          <div className="alert-config-actions">
+            <small>Adesões não entram no monitoramento enquanto não houver uma fonte de realizado definida.</small>
+            <button className="secondary" disabled={saving} onClick={() => void save()}>
+              {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
+              {saving ? 'Salvando...' : 'Salvar configuração'}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function AlertMonitor({ label, checked, onChange }: { label: string; checked: boolean; onChange: (enabled: boolean) => void }) {
+  return (
+    <label className="alert-monitor-option">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span>{label}</span>
+    </label>
   );
 }
 

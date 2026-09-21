@@ -272,6 +272,41 @@ export type SalesTarget = {
 export const TARGET_SEGMENTS = ['FORMATURA', 'CORPORATIVO_SOCIAL'] as const;
 export type TargetSegment = (typeof TARGET_SEGMENTS)[number];
 export type TargetPerformanceScope = 'GERAL' | TargetSegment;
+export const PERFORMANCE_ALERT_METRICS = [
+  'FATURAMENTO',
+  'CONTRATOS',
+] as const;
+export type PerformanceAlertMetric = (typeof PERFORMANCE_ALERT_METRICS)[number];
+export type PerformanceAlertMonitor = {
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  enabled: boolean;
+};
+export type PerformanceAlertSettings = {
+  enabled: boolean;
+  starts_on_day: number;
+  on_track_min: number;
+  attention_min: number;
+  monitors: PerformanceAlertMonitor[];
+  updated_at: string;
+  updated_by: string | null;
+};
+export type PerformanceMetricAlert = {
+  id: string;
+  seller_id: string;
+  target_id: string | null;
+  year: number;
+  month: number;
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  origin_status: 'ATENCAO' | 'CRITICO';
+  origin_attainment: number;
+  entered_at: string;
+  active: boolean;
+  released_at: string | null;
+  released_by: string | null;
+  resolution: 'ATINGIU_META' | 'LIBERADO_MANUALMENTE' | null;
+};
 export type TargetPerformanceSummary = {
   team_target: number;
   target_defined: boolean;

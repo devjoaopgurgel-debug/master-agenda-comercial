@@ -3274,6 +3274,86 @@ textarea::placeholder {
 .target-panel {
   margin-bottom: 14px;
 }
+.alert-configuration-panel {
+  margin-bottom: 14px;
+}
+.alert-configuration-panel .panel-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.alert-config-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #667183;
+  font-size: 12px;
+}
+.alert-config-content {
+  display: grid;
+  gap: 15px;
+}
+.alert-master-switch,
+.alert-monitor-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.alert-master-switch {
+  padding: 13px;
+  border: 1px solid #e1e5ea;
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+.alert-master-switch input,
+.alert-monitor-option input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: #202733;
+}
+.alert-master-switch > span {
+  display: grid;
+  gap: 3px;
+}
+.alert-master-switch strong {
+  color: #202733;
+  font-size: 13px;
+}
+.alert-master-switch small,
+.alert-config-help,
+.alert-config-actions small {
+  color: #6b7688;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.alert-config-fields,
+.alert-monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.alert-config-help {
+  margin: -5px 0 0;
+}
+.alert-monitor-option {
+  min-height: 48px;
+  padding: 11px;
+  border: 1px solid #e1e5ea;
+  border-radius: 9px;
+  color: #414b5a;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.alert-config-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 2px;
+}
 .target-panel-actions {
   display: flex;
   flex-wrap: wrap;
@@ -4352,6 +4432,18 @@ textarea::placeholder {
   .segmented-target-grid,
   .personal-target-grid {
     grid-template-columns: 1fr;
+  }
+  .alert-config-fields,
+  .alert-monitor-grid {
+    grid-template-columns: 1fr;
+  }
+  .alert-config-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .alert-config-actions .secondary {
+    width: 100%;
+    justify-content: center;
   }
   .target-save-row {
     align-items: stretch;

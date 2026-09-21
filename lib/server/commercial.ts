@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { asUser } from './db';
+import { asUser, type Db } from './db';
 import { requireAdmin } from './auth';
 import { HttpError } from './security';
 import {
@@ -11,6 +11,9 @@ import {
   type CommercialSummary,
   type MonthlyTargetProgress,
   type Profile,
+  type PerformanceAlertMetric,
+  type PerformanceAlertSettings,
+  type PerformanceMetricAlert,
   type SalesTarget,
   type TargetSegment,
   type TargetHistory,
@@ -72,6 +75,59 @@ const archiveTargetSchema = z
   })
   .strict();
 
+const alertMonitorSchema = z
+  .object({
+    segment: z.enum(['FORMATURA', 'CORPORATIVO_SOCIAL']),
+    metric: z.enum(['FATURAMENTO', 'CONTRATOS']),
+    enabled: z.boolean(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const isAllowed =
+      (value.segment === 'FORMATURA' &&
+        ['FATURAMENTO', 'CONTRATOS'].includes(value.metric)) ||
+      (value.segment === 'CORPORATIVO_SOCIAL' &&
+        value.metric === 'FATURAMENTO');
+    if (!isAllowed)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Esta métrica não pode ser monitorada neste segmento.',
+        path: ['metric'],
+      });
+  });
+
+const alertSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    starts_on_day: z.number().int().min(1).max(31),
+    on_track_min: z.number().min(0).max(100),
+    attention_min: z.number().min(0).max(100),
+    monitors: z.array(alertMonitorSchema).length(3),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.attention_min > value.on_track_min)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Atenção não pode ser maior que No ritmo.',
+        path: ['attention_min'],
+      });
+    const expected = new Set([
+      'FORMATURA:FATURAMENTO',
+      'FORMATURA:CONTRATOS',
+      'CORPORATIVO_SOCIAL:FATURAMENTO',
+    ]);
+    const received = new Set(
+      value.monitors.map((monitor) => `${monitor.segment}:${monitor.metric}`),
+    );
+    if (received.size !== expected.size || [...expected].some((key) => !received.has(key)))
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Informe exatamente as métricas monitoráveis.',
+        path: ['monitors'],
+      });
+  });
+
 type SegmentTargetRow = {
   id: string;
   seller_id: string;
@@ -92,6 +148,8 @@ type SegmentRealizedRow = {
   won_contracts: number;
   lost_contracts?: number;
 };
+
+type AlertSettingsRow = Omit<PerformanceAlertSettings, 'monitors'>;
 
 function addMonths(key: string, count: number) {
   const [year, month] = key.split('-').map(Number);
@@ -663,6 +721,104 @@ export async function archiveTargets(
       month: data.month,
       archived: archived.rows.length,
     };
+  });
+}
+
+async function readAlertSettings(tx: Db): Promise<PerformanceAlertSettings> {
+  const settings = (
+    await tx.query<AlertSettingsRow>(
+      `SELECT enabled,starts_on_day,on_track_min::float8 AS on_track_min,
+              attention_min::float8 AS attention_min,updated_at,updated_by
+       FROM performance_alert_settings WHERE singleton=true`,
+    )
+  ).rows[0];
+  if (!settings)
+    throw new HttpError(500, 'A configuração de alertas não foi encontrada.');
+  const monitors = (
+    await tx.query<{ segment: TargetSegment; metric: PerformanceAlertMetric; enabled: boolean }>(
+      `SELECT segment,metric,enabled FROM performance_alert_monitors
+       ORDER BY segment,metric`,
+    )
+  ).rows;
+  return { ...settings, monitors };
+}
+
+export async function getPerformanceAlertSettings(user: Profile) {
+  requireAdmin(user);
+  return asUser(user, readAlertSettings);
+}
+
+export async function savePerformanceAlertSettings(
+  user: Profile,
+  input: unknown,
+) {
+  requireAdmin(user);
+  const data = alertSettingsSchema.parse(input);
+  return asUser(user, async (tx) => {
+    await tx.query(
+      `UPDATE performance_alert_settings
+       SET enabled=$1,starts_on_day=$2,on_track_min=$3,attention_min=$4,
+           updated_by=$5,updated_at=now()
+       WHERE singleton=true`,
+      [
+        data.enabled,
+        data.starts_on_day,
+        data.on_track_min,
+        data.attention_min,
+        user.id,
+      ],
+    );
+    for (const monitor of data.monitors)
+      await tx.query(
+        `UPDATE performance_alert_monitors
+         SET enabled=$1,updated_by=$2,updated_at=now()
+         WHERE segment=$3 AND metric=$4`,
+        [monitor.enabled, user.id, monitor.segment, monitor.metric],
+      );
+    return readAlertSettings(tx);
+  });
+}
+
+export async function listPerformanceAlerts(
+  user: Profile,
+  sellerId?: string | null,
+) {
+  if (sellerId) z.uuid().parse(sellerId);
+  if (user.role !== 'ADMIN' && sellerId && sellerId !== user.id)
+    throw new HttpError(403, 'Você só pode consultar os próprios alertas.');
+  return asUser(user, async (tx) =>
+    (
+      await tx.query<PerformanceMetricAlert>(
+        `SELECT id,seller_id,target_id,year,month,segment,metric,origin_status,
+                origin_attainment::float8 AS origin_attainment,entered_at,active,
+                released_at,released_by,resolution
+         FROM performance_metric_alerts
+         WHERE ($1::uuid IS NULL OR seller_id=$1)
+         ORDER BY active DESC,entered_at DESC`,
+        [user.role === 'ADMIN' ? (sellerId || null) : user.id],
+      )
+    ).rows,
+  );
+}
+
+export async function releasePerformanceAlert(user: Profile, alertId: string) {
+  requireAdmin(user);
+  z.uuid().parse(alertId);
+  return asUser(user, async (tx) => {
+    const row = (
+      await tx.query<PerformanceMetricAlert>(
+        `UPDATE performance_metric_alerts
+         SET active=false,released_at=now(),released_by=$1,
+             resolution='LIBERADO_MANUALMENTE'
+         WHERE id=$2 AND active
+         RETURNING id,seller_id,target_id,year,month,segment,metric,origin_status,
+                   origin_attainment::float8 AS origin_attainment,entered_at,active,
+                   released_at,released_by,resolution`,
+        [user.id, alertId],
+      )
+    ).rows[0];
+    if (!row) throw new HttpError(404, 'Alerta ativo não encontrado.');
+    return row;
   });
 }
 

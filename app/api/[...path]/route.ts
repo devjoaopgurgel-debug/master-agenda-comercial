@@ -36,8 +36,12 @@ import {
   archiveTargets,
   changeOpportunityStage,
   commercialSummary,
+  getPerformanceAlertSettings,
   listTargets,
+  listPerformanceAlerts,
+  releasePerformanceAlert,
   saveTarget,
+  savePerformanceAlertSettings,
   targetHistory,
 } from '@/lib/server/commercial';
 import {
@@ -162,6 +166,18 @@ async function handler(request: Request, context: Context) {
         method === 'GET'
       )
         result = await targetHistory(user, path[1]);
+      else if (key === 'performance-alerts/settings' && method === 'GET')
+        result = await getPerformanceAlertSettings(user);
+      else if (key === 'performance-alerts/settings' && method === 'PUT')
+        result = await savePerformanceAlertSettings(user, await body());
+      else if (key === 'performance-alerts' && method === 'GET')
+        result = await listPerformanceAlerts(user, url.searchParams.get('seller'));
+      else if (
+        path[0] === 'performance-alerts' &&
+        path.length === 2 &&
+        method === 'DELETE'
+      )
+        result = await releasePerformanceAlert(user, path[1]);
       else if (key === 'commercial/report' && method === 'GET')
         result = await commercialSummary(user, url.searchParams);
       else if (key === 'commercial/csv' && method === 'GET') {
