@@ -3462,6 +3462,122 @@ textarea::placeholder {
 .seller-performance-empty .empty-state {
   border-top: 1px solid #e8ebef;
 }
+.seller-personal-performance {
+  margin: 16px 0;
+  padding: 0;
+  overflow: hidden;
+}
+.seller-personal-heading {
+  padding: 20px;
+  border-bottom: 1px solid #e8ebef;
+  background: linear-gradient(105deg, #fff, #f6f8fa);
+}
+.seller-personal-heading > span {
+  color: #687384;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.seller-personal-heading h2 {
+  margin: 4px 0;
+  color: #171c25;
+  font-size: 22px;
+  letter-spacing: -0.025em;
+}
+.seller-personal-heading p {
+  color: #657084;
+  font-size: 12px;
+}
+.seller-personal-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: #e8ebef;
+}
+.seller-performance-metric-card,
+.seller-adhesion-target {
+  min-width: 0;
+  padding: 17px;
+  background: #fff;
+}
+.seller-performance-metric-topline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #536073;
+  font-size: 11px;
+  font-weight: 750;
+}
+.seller-performance-metric-topline i,
+.seller-adhesion-target > i {
+  width: 32px;
+  height: 32px;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: #edf0f4;
+  color: #26303d;
+}
+.seller-performance-metric-topline b {
+  margin-left: auto;
+  color: #1a8b5d;
+  font-size: 12px;
+}
+.seller-performance-metric-card > strong {
+  display: block;
+  color: #1b222e;
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+.seller-performance-metric-card > small {
+  display: block;
+  min-height: 19px;
+  margin-top: 3px;
+  color: #6b7688;
+  font-size: 11px;
+}
+.seller-performance-metric-track {
+  height: 8px;
+  margin: 13px 0 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e9edf1;
+}
+.seller-performance-metric-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #202733;
+}
+.seller-performance-metric-card > p {
+  color: #687385;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+.seller-adhesion-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.seller-adhesion-target > span {
+  display: grid;
+  gap: 3px;
+}
+.seller-adhesion-target small {
+  color: #6a7587;
+  font-size: 11px;
+}
+.seller-adhesion-target strong {
+  color: #1e2530;
+  font-size: 15px;
+}
+.seller-sales-report-grid {
+  grid-template-columns: 1fr;
+}
 .target-seller-summary {
   display: flex;
   align-items: center;
@@ -4242,7 +4358,8 @@ textarea::placeholder {
     flex-direction: column;
   }
   .seller-performance-segments,
-  .seller-performance-metrics {
+  .seller-performance-metrics,
+  .seller-personal-metrics {
     grid-template-columns: 1fr;
   }
   .target-edit-prompt {
