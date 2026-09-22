@@ -32,6 +32,9 @@ import {
   type CommercialSummary,
   type MonthlyTargetProgress,
   type Profile,
+  type PerformanceMetricAlert,
+  type PerformanceMetricEvaluation,
+  type SalesTarget,
   type TargetPerformanceScope,
   type TargetMetricProgress,
 } from '@/lib/domain';
@@ -246,6 +249,20 @@ function SellerMonthlyPerformance({
   targets: MonthlyTargetProgress;
   scope: TargetPerformanceScope;
 }) {
+  const [performance, setPerformance] = useState<PerformanceMetricEvaluation[]>(
+    [],
+  );
+  useEffect(() => {
+    let current = true;
+    api<{ rows: SalesTarget[] }>(
+      `/api/targets?year=${targets.year}&month=${targets.month}`,
+    )
+      .then((response) => current && setPerformance(response.rows[0]?.performance || []))
+      .catch(() => current && setPerformance([]));
+    return () => {
+      current = false;
+    };
+  }, [targets.year, targets.month]);
   const label = new Intl.DateTimeFormat('pt-BR', {
     month: 'long',
     year: 'numeric',
@@ -256,6 +273,14 @@ function SellerMonthlyPerformance({
     ),
   );
   const isFormatura = scope === 'FORMATURA';
+  const alertFor = (
+    segment: 'FORMATURA' | 'CORPORATIVO_SOCIAL',
+    metric: 'FATURAMENTO' | 'CONTRATOS',
+  ) =>
+    performance.find(
+      (evaluation) =>
+        evaluation.segment === segment && evaluation.metric === metric,
+    )?.active_alert || null;
   return (
     <section className="panel seller-personal-performance">
       <div className="seller-personal-heading">
@@ -273,12 +298,17 @@ function SellerMonthlyPerformance({
               : targets.corporate_social.revenue
           }
           currency
+          alert={alertFor(
+            isFormatura ? 'FORMATURA' : 'CORPORATIVO_SOCIAL',
+            'FATURAMENTO',
+          )}
         />
         {isFormatura && (
           <SellerPerformanceMetric
             icon={FileCheck2}
             label="Contratos"
             progress={targets.formatura.contracts}
+            alert={alertFor('FORMATURA', 'CONTRATOS')}
           />
         )}
         {isFormatura && (
@@ -307,11 +337,13 @@ function SellerPerformanceMetric({
   label,
   progress,
   currency = false,
+  alert,
 }: {
   icon: typeof Target;
   label: string;
   progress: TargetMetricProgress | null;
   currency?: boolean;
+  alert?: PerformanceMetricAlert | null;
 }) {
   const target = progress?.target ?? null;
   const realized = progress?.realized ?? 0;
@@ -319,12 +351,15 @@ function SellerPerformanceMetric({
   const remaining = target === null ? null : Math.max(0, target - realized);
   const format = (value: number) => (currency ? formatCurrency(value) : String(value));
   return (
-    <article className="seller-performance-metric-card">
+    <article
+      className={`seller-performance-metric-card${alert ? ' seller-performance-alert' : ''}`}
+    >
       <div className="seller-performance-metric-topline">
         <i>
           <Icon size={19} />
         </i>
         <span>{label}</span>
+        {alert && <em>Alerta ativo</em>}
         {attainment !== null && (
           <b>
             {attainment.toLocaleString('pt-BR', {

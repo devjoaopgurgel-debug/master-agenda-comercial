@@ -7,6 +7,7 @@ import {
   LoaderCircle,
   Pencil,
   Save,
+  ShieldAlert,
   Target,
   Trash2,
   TrendingUp,
@@ -31,6 +32,7 @@ import {
   type CommercialSummary,
   type PerformanceAlertMonitor,
   type PerformanceAlertSettings,
+  type PerformanceMetricAlert,
   type SalesTarget,
   type TargetHistory,
   type TargetMetricProgress,
@@ -118,6 +120,9 @@ export function TeamPerformance({
   const [performanceScope, setPerformanceScope] =
     useState<TargetPerformanceScope>('GERAL');
   const [editingTargets, setEditingTargets] = useState(false);
+  const [alertToRelease, setAlertToRelease] =
+    useState<PerformanceMetricAlert | null>(null);
+  const [releasingAlert, setReleasingAlert] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -297,6 +302,27 @@ export function TeamPerformance({
     }
   }
 
+  async function releaseAlert() {
+    if (!alertToRelease) return;
+    setReleasingAlert(true);
+    try {
+      await api(`/api/performance-alerts/${alertToRelease.id}`, {
+        method: 'DELETE',
+      });
+      onMessage('Alerta removido para esta métrica.');
+      setAlertToRelease(null);
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      onMessage(
+        cause instanceof Error
+          ? cause.message
+          : 'Não foi possível remover o alerta.',
+      );
+    } finally {
+      setReleasingAlert(false);
+    }
+  }
+
   if (loading && !data)
     return (
       <div className="loading-state">
@@ -429,6 +455,7 @@ export function TeamPerformance({
               seller={selected}
               scope={performanceScope}
               period={`${monthOptions[data.month - 1]} de ${data.year}`}
+              onRemoveAlert={setAlertToRelease}
             />
           )}
           <section className="panel target-panel segmented-target-panel">
@@ -728,6 +755,41 @@ export function TeamPerformance({
           </DialogContent>
         </Dialog>
       )}
+      {alertToRelease && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && setAlertToRelease(null)}
+        >
+          <DialogContent className="master-dialog confirmation-dialog">
+            <DialogTitle>Remover alerta?</DialogTitle>
+            <DialogDescription>
+              O alerta será liberado somente para esta métrica e este período.
+              A meta e o histórico comercial não serão alterados.
+            </DialogDescription>
+            <div className="editor-actions">
+              <button
+                className="secondary"
+                disabled={releasingAlert}
+                onClick={() => setAlertToRelease(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                className="target-delete-confirm"
+                disabled={releasingAlert}
+                onClick={() => void releaseAlert()}
+              >
+                {releasingAlert ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <ShieldAlert size={17} />
+                )}
+                {releasingAlert ? 'Removendo...' : 'Remover alerta'}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -892,10 +954,12 @@ function SellerPerformanceDashboard({
   seller,
   scope,
   period,
+  onRemoveAlert,
 }: {
   seller: SalesTarget;
   scope: TargetPerformanceScope;
   period: string;
+  onRemoveAlert: (alert: PerformanceMetricAlert) => void;
 }) {
   const targets = seller.targets;
   const scopeLabel =
@@ -951,6 +1015,8 @@ function SellerPerformanceDashboard({
             revenue={targets.formatura.revenue}
             contracts={targets.formatura.contracts}
             adhesions={targets.formatura.adhesions}
+            alerts={seller.performance}
+            onRemoveAlert={onRemoveAlert}
           />
         )}
         {(scope === 'GERAL' || scope === 'CORPORATIVO_SOCIAL') && (
@@ -958,6 +1024,8 @@ function SellerPerformanceDashboard({
             title="Corporativo / Social"
             description="Corporativo, Casamento, Batizado e Aniversário."
             revenue={targets.corporate_social.revenue}
+            alerts={seller.performance}
+            onRemoveAlert={onRemoveAlert}
           />
         )}
       </div>
@@ -971,13 +1039,23 @@ function PerformanceSegment({
   revenue,
   contracts,
   adhesions,
+  alerts,
+  onRemoveAlert,
 }: {
   title: string;
   description: string;
   revenue: TargetMetricProgress;
   contracts?: TargetMetricProgress | null;
   adhesions?: TargetMetricProgress | null;
+  alerts: SalesTarget['performance'];
+  onRemoveAlert: (alert: PerformanceMetricAlert) => void;
 }) {
+  const alertFor = (metric: PerformanceMetricAlert['metric']) =>
+    alerts.find(
+      (evaluation) =>
+        evaluation.segment === (title === 'Formatura' ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') &&
+        evaluation.metric === metric,
+    )?.active_alert || null;
   return (
     <section className="seller-performance-segment">
       <header>
@@ -995,12 +1073,16 @@ function PerformanceSegment({
           label="Faturamento"
           progress={revenue}
           currency
+          alert={alertFor('FATURAMENTO')}
+          onRemoveAlert={onRemoveAlert}
         />
         {contracts && (
           <PerformanceMetricCard
             icon={FileCheck2}
             label="Contratos"
             progress={contracts}
+            alert={alertFor('CONTRATOS')}
+            onRemoveAlert={onRemoveAlert}
           />
         )}
         {adhesions && (
@@ -1032,11 +1114,15 @@ function PerformanceMetricCard({
   label,
   progress,
   currency = false,
+  alert,
+  onRemoveAlert,
 }: {
   icon: typeof Target;
   label: string;
   progress: TargetMetricProgress | null;
   currency?: boolean;
+  alert?: PerformanceMetricAlert | null;
+  onRemoveAlert: (alert: PerformanceMetricAlert) => void;
 }) {
   const target = progress?.target ?? null;
   const realized = progress?.realized ?? 0;
@@ -1044,12 +1130,15 @@ function PerformanceMetricCard({
   const remaining = target === null ? null : Math.max(0, target - realized);
   const format = (value: number) => (currency ? formatCurrency(value) : String(value));
   return (
-    <article className="performance-metric-card">
+    <article
+      className={`performance-metric-card${alert ? ' performance-metric-alert' : ''}`}
+    >
       <div className="performance-metric-topline">
         <i>
           <Icon size={18} />
         </i>
         <span>{label}</span>
+        {alert && <em>Alerta ativo</em>}
         <b>{attainment === null ? '—' : `${attainment.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`}</b>
       </div>
       <strong>{format(realized)}</strong>
@@ -1066,6 +1155,14 @@ function PerformanceMetricCard({
             ? 'Meta atingida.'
             : `Faltam ${format(remaining)}.`}
       </p>
+      {alert && (
+        <button
+          className="performance-alert-release"
+          onClick={() => onRemoveAlert(alert)}
+        >
+          Remover alerta
+        </button>
+      )}
     </article>
   );
 }

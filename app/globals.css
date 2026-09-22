@@ -3517,6 +3517,51 @@ textarea::placeholder {
   font-size: 10px;
   line-height: 1.45;
 }
+.performance-metric-alert,
+.seller-performance-alert {
+  border-color: #efb7bc;
+  background: #fff8f8;
+}
+.performance-metric-alert .performance-metric-topline i,
+.seller-performance-alert .seller-performance-metric-topline i {
+  background: #fde5e7;
+  color: #b4232d;
+}
+.performance-metric-alert .performance-metric-track > span,
+.seller-performance-alert .seller-performance-metric-track > span {
+  background: #cf2635;
+}
+.performance-metric-topline em,
+.seller-performance-metric-topline em {
+  margin-left: auto;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: #fce5e7;
+  color: #b4232d;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.performance-metric-alert .performance-metric-topline b,
+.seller-performance-alert .seller-performance-metric-topline b {
+  color: #b4232d;
+}
+.performance-alert-release {
+  min-height: 30px;
+  margin-top: 10px;
+  padding: 5px 8px;
+  border: 1px solid #e7aeb4;
+  border-radius: 7px;
+  background: #fff;
+  color: #a51c28;
+  font-size: 11px;
+  font-weight: 750;
+}
+.performance-alert-release:hover {
+  background: #fdeff0;
+}
 .performance-target-only {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -3637,6 +3682,20 @@ textarea::placeholder {
   font-size: 11px;
   font-weight: 650;
   line-height: 1.45;
+}
+.seller-performance-metric-card.seller-performance-alert {
+  border: 1px solid #efb7bc;
+  background: #fff8f8;
+}
+.seller-performance-metric-card.seller-performance-alert .seller-performance-metric-topline i {
+  background: #fde5e7;
+  color: #b4232d;
+}
+.seller-performance-metric-card.seller-performance-alert .seller-performance-metric-track > span {
+  background: #cf2635;
+}
+.seller-performance-metric-card.seller-performance-alert .seller-performance-metric-topline b {
+  color: #b4232d;
 }
 .seller-adhesion-target {
   display: flex;
