@@ -148,7 +148,7 @@ export type Notification = {
   body: string;
   read_at: string | null;
   created_at: string;
-  appointment_id: string;
+  appointment_id: string | null;
 };
 export const appointmentSchema = z
   .object({
@@ -268,10 +268,64 @@ export type SalesTarget = {
   won_contracts: number;
   attainment: number | null;
   targets: MonthlyTargetProgress | null;
+  performance: PerformanceMetricEvaluation[];
 };
 export const TARGET_SEGMENTS = ['FORMATURA', 'CORPORATIVO_SOCIAL'] as const;
 export type TargetSegment = (typeof TARGET_SEGMENTS)[number];
 export type TargetPerformanceScope = 'GERAL' | TargetSegment;
+export const PERFORMANCE_ALERT_METRICS = [
+  'FATURAMENTO',
+  'CONTRATOS',
+] as const;
+export type PerformanceAlertMetric = (typeof PERFORMANCE_ALERT_METRICS)[number];
+export type PerformanceAlertMonitor = {
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  enabled: boolean;
+};
+export type PerformanceAlertSettings = {
+  enabled: boolean;
+  starts_on_day: number;
+  on_track_min: number;
+  attention_min: number;
+  monitors: PerformanceAlertMonitor[];
+  updated_at: string;
+  updated_by: string | null;
+};
+export type PerformanceMetricAlert = {
+  id: string;
+  seller_id: string;
+  target_id: string | null;
+  year: number;
+  month: number;
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  origin_status: 'ATENCAO' | 'CRITICO';
+  origin_attainment: number;
+  entered_at: string;
+  active: boolean;
+  released_at: string | null;
+  released_by: string | null;
+  resolution: 'ATINGIU_META' | 'LIBERADO_MANUALMENTE' | null;
+};
+export type PerformanceStatus =
+  | 'NAO_AVALIADO'
+  | 'META_NAO_DEFINIDA'
+  | 'NO_RITMO'
+  | 'ATENCAO'
+  | 'CRITICO'
+  | 'META_ALCANCADA';
+export type PerformanceMetricEvaluation = {
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  status: PerformanceStatus;
+  target: number | null;
+  realized: number | null;
+  attainment: number | null;
+  expected_attainment: number | null;
+  rhythm_percent: number | null;
+  active_alert: PerformanceMetricAlert | null;
+};
 export type TargetPerformanceSummary = {
   team_target: number;
   target_defined: boolean;

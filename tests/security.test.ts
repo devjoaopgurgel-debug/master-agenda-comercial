@@ -50,8 +50,13 @@ import {
   archiveTargets,
   changeOpportunityStage,
   commercialSummary,
+  evaluatePerformanceAlerts,
+  getPerformanceAlertSettings,
   listTargets,
+  listPerformanceAlerts,
+  releasePerformanceAlert,
   saveTarget,
+  savePerformanceAlertSettings,
   targetHistory,
 } from '../lib/server/commercial';
 import {
@@ -1602,6 +1607,598 @@ void test('target validation rejects negative and fractional counts and accepts 
   ).rows.find((item) => item.seller_id === commercialSeller.id)!;
   assert.equal(row.targets!.formatura.revenue.target, 1234.56);
   assert.equal(row.targets!.corporate_social.revenue.target, 789.1);
+});
+
+void test('only ADMIN configures persistent performance-alert settings and sellers remain isolated', async () => {
+  const initial = await getPerformanceAlertSettings(commercialAdmin);
+  assert.equal(initial.enabled, false);
+  assert.equal(initial.starts_on_day, 5);
+  assert.deepEqual(
+    initial.monitors.map((monitor) => `${monitor.segment}:${monitor.metric}`).sort(),
+    [
+      'CORPORATIVO_SOCIAL:FATURAMENTO',
+      'FORMATURA:CONTRATOS',
+      'FORMATURA:FATURAMENTO',
+    ],
+  );
+  await assert.rejects(getPerformanceAlertSettings(commercialSeller), {
+    status: 403,
+  });
+  await assert.rejects(
+    savePerformanceAlertSettings(commercialSeller, {
+      ...initial,
+      monitors: initial.monitors,
+    }),
+    { status: 403 },
+  );
+  await assert.rejects(
+    savePerformanceAlertSettings(commercialAdmin, {
+      ...initial,
+      attention_min: 91,
+      on_track_min: 90,
+      monitors: initial.monitors,
+    }),
+  );
+  const saved = await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: true,
+    starts_on_day: 7,
+    on_track_min: 92.5,
+    attention_min: 71,
+    monitors: initial.monitors.map((monitor) => ({
+      ...monitor,
+      enabled: monitor.metric !== 'CONTRATOS',
+    })),
+  });
+  assert.equal(saved.enabled, true);
+  assert.equal(saved.starts_on_day, 7);
+  assert.equal(saved.on_track_min, 92.5);
+  assert.equal(
+    saved.monitors.find((monitor) => monitor.metric === 'CONTRATOS')?.enabled,
+    false,
+  );
+
+  const db = await database();
+  const alertTarget = (
+    await db.query<{ id: string }>(
+      `SELECT id FROM sales_target_segments
+       WHERE seller_id=$1 AND year=2027 AND month=1
+         AND segment='FORMATURA' AND archived_at IS NULL`,
+      [commercialSeller.id],
+    )
+  ).rows[0];
+  assert(alertTarget);
+  const seeded = (
+    await db.query<{ id: string }>(
+      `INSERT INTO performance_metric_alerts(
+         seller_id,target_id,year,month,segment,metric,origin_status,origin_attainment
+       ) VALUES($1,$2,2027,1,'FORMATURA','FATURAMENTO','CRITICO',42)
+       RETURNING id`,
+      [commercialSeller.id, alertTarget.id],
+    )
+  ).rows[0];
+  const personal = await listPerformanceAlerts(commercialSeller);
+  assert.deepEqual(personal.map((alert) => alert.id), [seeded.id]);
+  await assert.rejects(listPerformanceAlerts(commercialSeller, commercialOther.id), {
+    status: 403,
+  });
+  await assert.rejects(releasePerformanceAlert(commercialSeller, seeded.id), {
+    status: 403,
+  });
+  await assert.rejects(
+    asUser(commercialSeller, (tx) =>
+      tx.query(
+        `UPDATE performance_metric_alerts
+         SET active=false,released_at=now(),released_by=$1,
+             resolution='LIBERADO_MANUALMENTE'
+         WHERE id=$2 RETURNING id`,
+        [commercialSeller.id, seeded.id],
+      ),
+    ),
+  );
+  const released = await releasePerformanceAlert(commercialAdmin, seeded.id);
+  assert.equal(released.active, false);
+  assert.equal(released.resolution, 'LIBERADO_MANUALMENTE');
+  assert.equal(released.released_by, commercialAdmin.id);
+  const sellerAfterRelease = await listPerformanceAlerts(commercialSeller);
+  assert.equal(sellerAfterRelease[0]?.active, false);
+  await assert.rejects(
+    asUser(commercialAdmin, (tx) =>
+      tx.query(
+        `UPDATE performance_metric_alerts
+         SET origin_attainment=99 WHERE id=$1`,
+        [seeded.id],
+      ),
+    ),
+  );
+});
+
+void test('performance-alert database bindings block forged targets and cross-seller helper reads', async () => {
+  await saveTarget(commercialAdmin, commercialOther.id, {
+    year: 2027,
+    month: 5,
+    formatura: {
+      adhesions_target: 1,
+      contracts_target: 1,
+      revenue_target: 1,
+      version: null,
+    },
+    corporate_social: { revenue_target: 1, version: null },
+  });
+  const db = await database();
+  const otherTarget = (
+    await db.query<{ id: string }>(
+      `SELECT id FROM sales_target_segments
+       WHERE seller_id=$1 AND year=2027 AND month=5
+         AND segment='FORMATURA' AND archived_at IS NULL`,
+      [commercialOther.id],
+    )
+  ).rows[0];
+  assert(otherTarget);
+  await assert.rejects(
+    db.query(
+      `INSERT INTO performance_metric_alerts(
+         seller_id,target_id,year,month,segment,metric,origin_status,origin_attainment
+       ) VALUES($1,$2,2027,5,'FORMATURA','FATURAMENTO','CRITICO',10)`,
+      [commercialSeller.id, otherTarget.id],
+    ),
+  );
+  const forgedRead = await asUser(commercialSeller, (tx) =>
+    tx.query<{ reached: boolean }>(
+      `SELECT master_internal.performance_alert_metric_reached_target(
+         $1,2027,5,'FORMATURA','FATURAMENTO'
+       ) AS reached`,
+      [commercialOther.id],
+    ),
+  );
+  assert.equal(forgedRead.rows[0]?.reached, false);
+});
+
+void test('current-month performance alerts are persistent, scoped and safely released', async () => {
+  const today = dateKey();
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const currentDay = Number(today.slice(8, 10));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const expectedAttainment = (currentDay / daysInMonth) * 100;
+  const corporateAttentionTarget = 5000 / ((expectedAttainment * 0.65) / 100);
+  const db = await database();
+  await db.query('DELETE FROM performance_metric_alerts');
+  await db.query("DELETE FROM notifications WHERE unique_key LIKE 'performance:%'");
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments
+       SET revenue_target=CASE
+             WHEN segment='FORMATURA' THEN 2500::numeric
+             ELSE $4::numeric
+           END,
+           contracts_target=CASE WHEN segment='FORMATURA' THEN 10 ELSE NULL END
+       WHERE seller_id=$1 AND year=$2 AND month=$3`,
+      [commercialSeller.id, year, month, corporateAttentionTarget],
+    ),
+  );
+  const settings = await getPerformanceAlertSettings(commercialAdmin);
+  await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: false,
+    starts_on_day: 5,
+    on_track_min: 80,
+    attention_min: 50,
+    monitors: settings.monitors.map((monitor) => ({ ...monitor, enabled: true })),
+  });
+  const beforeStart = await listTargets(commercialAdmin, String(year), String(month));
+  await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: true,
+    starts_on_day: 5,
+    on_track_min: 80,
+    attention_min: 50,
+    monitors: settings.monitors.map((monitor) => ({ ...monitor, enabled: true })),
+  });
+  await evaluatePerformanceAlerts(
+    commercialAdmin,
+    beforeStart.rows,
+    year,
+    month,
+    new Date(`${year}-${String(month).padStart(2, '0')}-04T12:00:00-03:00`),
+  );
+  const beforeSeller = beforeStart.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  assert(beforeSeller.performance.every((item) => item.active_alert === null));
+  assert.equal(
+    (await db.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"))
+      .rows.length,
+    0,
+  );
+
+  await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: true,
+    starts_on_day: 1,
+    on_track_min: 80,
+    attention_min: 50,
+    monitors: settings.monitors.map((monitor) => ({ ...monitor, enabled: true })),
+  });
+  const evaluated = await listTargets(commercialAdmin, String(year), String(month));
+  const current = evaluated.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!;
+  const formRevenue = current.performance.find(
+    (item) => item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+  )!;
+  const formContracts = current.performance.find(
+    (item) => item.segment === 'FORMATURA' && item.metric === 'CONTRATOS',
+  )!;
+  const corporateRevenue = current.performance.find(
+    (item) =>
+      item.segment === 'CORPORATIVO_SOCIAL' && item.metric === 'FATURAMENTO',
+  )!;
+  assert.equal(formRevenue.status, 'CRITICO');
+  assert.equal(formContracts.status, 'CRITICO');
+  assert.equal(corporateRevenue.status, 'ATENCAO');
+  assert(formRevenue.active_alert && formContracts.active_alert && corporateRevenue.active_alert);
+
+  const initialNotifications = await asUser(commercialSeller, (tx) =>
+    tx.query<{ id: string; read_at: string | null; unique_key: string }>(
+      `SELECT id,read_at,unique_key FROM notifications
+       WHERE unique_key LIKE 'performance:%' ORDER BY created_at`,
+    ),
+  );
+  assert.equal(initialNotifications.rows.length, 3);
+  assert(
+    initialNotifications.rows.some(
+      (row) =>
+        row.unique_key ===
+        `performance:${formRevenue.active_alert!.id}:CRITICO`,
+    ),
+  );
+  assert(
+    initialNotifications.rows.some(
+      (row) =>
+        row.unique_key ===
+        `performance:${formContracts.active_alert!.id}:CRITICO`,
+    ),
+  );
+  const attentionNotification = initialNotifications.rows.find(
+    (row) =>
+      row.unique_key ===
+      `performance:${corporateRevenue.active_alert!.id}:ATENCAO`,
+  )!;
+  assert(attentionNotification);
+
+  await listTargets(commercialSeller, String(year), String(month));
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    3,
+  );
+  await asUser(commercialSeller, (tx) =>
+    tx.query('UPDATE notifications SET read_at=now() WHERE id=$1', [
+      attentionNotification.id,
+    ]),
+  );
+  const afterNotificationRead = await listTargets(
+    commercialSeller,
+    String(year),
+    String(month),
+  );
+  assert.equal(
+    afterNotificationRead.rows[0].performance.find(
+      (item) =>
+        item.segment === 'CORPORATIVO_SOCIAL' &&
+        item.metric === 'FATURAMENTO',
+    )?.active_alert?.id,
+    corporateRevenue.active_alert.id,
+  );
+  assert.equal(
+    (
+      await asUser(commercialOther, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    0,
+  );
+  assert.equal(
+    (
+      await asUser(commercialOther, (tx) =>
+        tx.query(
+          'UPDATE notifications SET read_at=now() WHERE id=$1 RETURNING id',
+          [attentionNotification.id],
+        ),
+      )
+    ).rows.length,
+    0,
+  );
+
+  const improved = structuredClone(evaluated.rows);
+  const improvedForm = improved.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!.targets!.formatura.revenue;
+  improvedForm.realized = 2000;
+  improvedForm.attainment = 80;
+  const retained = await evaluatePerformanceAlerts(
+    commercialAdmin,
+    improved,
+    year,
+    month,
+    new Date(`${today}T12:00:00-03:00`),
+  );
+  assert.equal(
+    retained.get(commercialSeller.id)?.find(
+      (item) => item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+    )?.active_alert?.id,
+    formRevenue.active_alert.id,
+  );
+
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments SET revenue_target=1000000
+       WHERE seller_id=$1 AND year=$2 AND month=$3 AND segment='CORPORATIVO_SOCIAL'`,
+      [commercialSeller.id, year, month],
+    ),
+  );
+  const critical = await listTargets(
+    commercialSeller,
+    String(year),
+    String(month),
+  );
+  const criticalCorporate = critical.rows[0].performance.find(
+    (item) =>
+      item.segment === 'CORPORATIVO_SOCIAL' && item.metric === 'FATURAMENTO',
+  )!;
+  assert.equal(criticalCorporate.status, 'CRITICO');
+  assert.equal(
+    criticalCorporate.active_alert?.id,
+    corporateRevenue.active_alert.id,
+  );
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    4,
+  );
+  await listTargets(commercialSeller, String(year), String(month));
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    4,
+  );
+
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments SET revenue_target=4000
+       WHERE seller_id=$1 AND year=$2 AND month=$3 AND segment='CORPORATIVO_SOCIAL'`,
+      [commercialSeller.id, year, month],
+    ),
+  );
+
+  await listTargets(commercialSeller, String(year), String(month));
+  const corporateHistory = await listPerformanceAlerts(commercialAdmin, commercialSeller.id);
+  assert.equal(
+    corporateHistory.find((item) => item.id === corporateRevenue.active_alert!.id)
+      ?.resolution,
+    'ATINGIU_META',
+  );
+  const reachedNotifications = await asUser(commercialSeller, (tx) =>
+    tx.query<{ unique_key: string }>(
+      "SELECT unique_key FROM notifications WHERE unique_key LIKE 'performance:%'",
+    ),
+  );
+  assert.equal(reachedNotifications.rows.length, 5);
+  assert(
+    reachedNotifications.rows.some(
+      (row) =>
+        row.unique_key ===
+        `performance:${corporateRevenue.active_alert!.id}:META_ALCANCADA`,
+    ),
+  );
+  await listTargets(commercialSeller, String(year), String(month));
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    5,
+  );
+
+  await releasePerformanceAlert(commercialAdmin, formRevenue.active_alert.id);
+  const afterManualRelease = await listTargets(
+    commercialAdmin,
+    String(year),
+    String(month),
+  );
+  assert.equal(
+    afterManualRelease.rows
+      .find((row) => row.seller_id === commercialSeller.id)!
+      .performance.find(
+        (item) => item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+      )?.active_alert,
+    null,
+  );
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    5,
+  );
+
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments
+       SET revenue_target=6000,
+           contracts_target=CASE WHEN segment='FORMATURA' THEN 0 ELSE NULL END
+       WHERE seller_id=$1 AND year=$2 AND month=$3`,
+      [commercialSeller.id, year, month],
+    ),
+  );
+  const withoutTarget = await listTargets(
+    commercialAdmin,
+    String(year),
+    String(month),
+  );
+  const finalPerformance = withoutTarget.rows.find(
+    (row) => row.seller_id === commercialSeller.id,
+  )!.performance;
+  assert.equal(
+    finalPerformance.find(
+      (item) => item.segment === 'FORMATURA' && item.metric === 'CONTRATOS',
+    )?.status,
+    'META_NAO_DEFINIDA',
+  );
+  const corporateAfterRecovery = finalPerformance.find(
+    (item) =>
+      item.segment === 'CORPORATIVO_SOCIAL' && item.metric === 'FATURAMENTO',
+  )!;
+  assert.equal(corporateAfterRecovery.status, 'NO_RITMO');
+  assert.equal(corporateAfterRecovery.active_alert, null);
+  await listTargets(commercialAdmin, String(year - 1), String(month));
+  assert.equal(
+    (await listPerformanceAlerts(commercialAdmin)).some(
+      (alert) => alert.year === year - 1,
+    ),
+    false,
+  );
+  await asUser(commercialAdmin, (tx) =>
+    tx.query(
+      `UPDATE sales_target_segments
+       SET revenue_target=CASE WHEN segment='FORMATURA' THEN 2000 ELSE 2000 END,
+           contracts_target=CASE WHEN segment='FORMATURA' THEN 10 ELSE NULL END
+       WHERE seller_id=$1 AND year=$2 AND month=$3`,
+      [commercialSeller.id, year, month],
+    ),
+  );
+});
+
+void test('performance engine honors disabled, calendar and exact rhythm boundaries', async () => {
+  const year = 2027;
+  const month = 6;
+  await saveTarget(commercialAdmin, commercialSeller.id, {
+    year,
+    month,
+    formatura: {
+      adhesions_target: 10,
+      contracts_target: 10,
+      revenue_target: 100,
+      version: null,
+    },
+    corporate_social: { revenue_target: 100, version: null },
+  });
+  const settings = await getPerformanceAlertSettings(commercialAdmin);
+  await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: false,
+    starts_on_day: 5,
+    on_track_min: 90,
+    attention_min: 70,
+    monitors: settings.monitors.map((monitor) => ({ ...monitor, enabled: true })),
+  });
+  const seed = (
+    await listTargets(commercialAdmin, String(year), String(month))
+  ).rows.find((row) => row.seller_id === commercialSeller.id)!;
+  const db = await database();
+  const rowAtRhythm = (rhythm: number) => {
+    const row = structuredClone(seed);
+    const expected = 50;
+    const attainment = (expected * rhythm) / 100;
+    row.targets!.formatura.revenue.target = 100;
+    row.targets!.formatura.revenue.realized = attainment;
+    row.targets!.formatura.revenue.attainment = attainment;
+    row.targets!.formatura.contracts!.target = 0;
+    row.targets!.formatura.contracts!.realized = 0;
+    row.targets!.formatura.contracts!.attainment = null;
+    row.targets!.corporate_social.revenue.target = 0;
+    row.targets!.corporate_social.revenue.realized = 0;
+    row.targets!.corporate_social.revenue.attainment = null;
+    row.performance = [];
+    return row;
+  };
+  const statusAt = async (
+    rhythm: number,
+    asOf: string,
+    periodYear = year,
+    periodMonth = month,
+  ) => {
+    await db.query('DELETE FROM performance_metric_alerts');
+    const evaluated = await evaluatePerformanceAlerts(
+      commercialAdmin,
+      [rowAtRhythm(rhythm)],
+      periodYear,
+      periodMonth,
+      new Date(asOf),
+    );
+    return evaluated.get(commercialSeller.id)!.find(
+      (item) =>
+        item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+    )!;
+  };
+
+  assert.equal(
+    (await statusAt(10, '2027-06-15T12:00:00-03:00')).status,
+    'NAO_AVALIADO',
+  );
+  await savePerformanceAlertSettings(commercialAdmin, {
+    enabled: true,
+    starts_on_day: 5,
+    on_track_min: 90,
+    attention_min: 70,
+    monitors: settings.monitors.map((monitor) => ({ ...monitor, enabled: true })),
+  });
+  assert.equal(
+    (await statusAt(10, '2027-06-04T12:00:00-03:00')).status,
+    'NAO_AVALIADO',
+  );
+  assert.equal(
+    (await statusAt(90, '2027-06-15T12:00:00-03:00')).status,
+    'NO_RITMO',
+  );
+  assert.equal(
+    (await statusAt(70, '2027-06-15T12:00:00-03:00')).status,
+    'ATENCAO',
+  );
+  assert.equal(
+    (await statusAt(69.9, '2027-06-15T12:00:00-03:00')).status,
+    'CRITICO',
+  );
+  assert.equal(
+    (await statusAt(10, '2027-06-15T12:00:00-03:00', 2027, 5)).status,
+    'NAO_AVALIADO',
+  );
+  assert.equal(
+    (await statusAt(10, '2027-06-15T12:00:00-03:00', 2027, 7)).status,
+    'NAO_AVALIADO',
+  );
+  const zeroTarget = rowAtRhythm(10);
+  zeroTarget.targets!.formatura.revenue.target = 0;
+  zeroTarget.targets!.formatura.revenue.attainment = null;
+  const zero = await evaluatePerformanceAlerts(
+    commercialAdmin,
+    [zeroTarget],
+    year,
+    month,
+    new Date('2027-06-15T12:00:00-03:00'),
+  );
+  assert.equal(
+    zero.get(commercialSeller.id)!.find(
+      (item) =>
+        item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+    )!.status,
+    'META_NAO_DEFINIDA',
+  );
+  assert.equal(
+    (await statusAt(200, '2027-06-15T12:00:00-03:00')).status,
+    'META_ALCANCADA',
+  );
+  assert.equal(
+    (await statusAt(240, '2027-06-15T12:00:00-03:00')).status,
+    'META_ALCANCADA',
+  );
 });
 
 void test('legacy monthly target and history remain available without creating a General segment', async () => {

@@ -1,16 +1,22 @@
 import { z } from 'zod';
-import { asUser } from './db';
+import { asUser, type Db } from './db';
 import { requireAdmin } from './auth';
 import { HttpError } from './security';
 import {
   CATEGORIES,
   opportunityStageSchema,
   dateKey,
+  formatCurrency,
   profileAreas,
   type Appointment,
   type CommercialSummary,
   type MonthlyTargetProgress,
   type Profile,
+  type PerformanceAlertMetric,
+  type PerformanceAlertSettings,
+  type PerformanceMetricEvaluation,
+  type PerformanceMetricAlert,
+  type PerformanceStatus,
   type SalesTarget,
   type TargetSegment,
   type TargetHistory,
@@ -72,6 +78,59 @@ const archiveTargetSchema = z
   })
   .strict();
 
+const alertMonitorSchema = z
+  .object({
+    segment: z.enum(['FORMATURA', 'CORPORATIVO_SOCIAL']),
+    metric: z.enum(['FATURAMENTO', 'CONTRATOS']),
+    enabled: z.boolean(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const isAllowed =
+      (value.segment === 'FORMATURA' &&
+        ['FATURAMENTO', 'CONTRATOS'].includes(value.metric)) ||
+      (value.segment === 'CORPORATIVO_SOCIAL' &&
+        value.metric === 'FATURAMENTO');
+    if (!isAllowed)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Esta métrica não pode ser monitorada neste segmento.',
+        path: ['metric'],
+      });
+  });
+
+const alertSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    starts_on_day: z.number().int().min(1).max(31),
+    on_track_min: z.number().min(0).max(100),
+    attention_min: z.number().min(0).max(100),
+    monitors: z.array(alertMonitorSchema).length(3),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.attention_min > value.on_track_min)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Atenção não pode ser maior que No ritmo.',
+        path: ['attention_min'],
+      });
+    const expected = new Set([
+      'FORMATURA:FATURAMENTO',
+      'FORMATURA:CONTRATOS',
+      'CORPORATIVO_SOCIAL:FATURAMENTO',
+    ]);
+    const received = new Set(
+      value.monitors.map((monitor) => `${monitor.segment}:${monitor.metric}`),
+    );
+    if (received.size !== expected.size || [...expected].some((key) => !received.has(key)))
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Informe exatamente as métricas monitoráveis.',
+        path: ['monitors'],
+      });
+  });
+
 type SegmentTargetRow = {
   id: string;
   seller_id: string;
@@ -92,6 +151,8 @@ type SegmentRealizedRow = {
   won_contracts: number;
   lost_contracts?: number;
 };
+
+type AlertSettingsRow = Omit<PerformanceAlertSettings, 'monitors'>;
 
 function addMonths(key: string, count: number) {
   const [year, month] = key.split('-').map(Number);
@@ -437,6 +498,7 @@ export async function listTargets(
               100
             : null,
         targets: progress,
+        performance: [],
       };
     });
     const summarize = (
@@ -489,6 +551,15 @@ export async function listTargets(
         CORPORATIVO_SOCIAL: summarize('CORPORATIVO_SOCIAL'),
       },
     };
+  });
+  const performance = await evaluatePerformanceAlerts(
+    user,
+    targetData.rows,
+    year,
+    month,
+  );
+  targetData.rows.forEach((row) => {
+    row.performance = performance.get(row.seller_id) || [];
   });
   const summary = await commercialSummary(
     user,
@@ -663,6 +734,402 @@ export async function archiveTargets(
       month: data.month,
       archived: archived.rows.length,
     };
+  });
+}
+
+async function readAlertSettings(tx: Db): Promise<PerformanceAlertSettings> {
+  const settings = (
+    await tx.query<AlertSettingsRow>(
+      `SELECT enabled,starts_on_day,on_track_min::float8 AS on_track_min,
+              attention_min::float8 AS attention_min,updated_at,updated_by
+       FROM performance_alert_settings WHERE singleton=true`,
+    )
+  ).rows[0];
+  if (!settings)
+    throw new HttpError(500, 'A configuração de alertas não foi encontrada.');
+  const monitors = (
+    await tx.query<{ segment: TargetSegment; metric: PerformanceAlertMetric; enabled: boolean }>(
+      `SELECT segment,metric,enabled FROM performance_alert_monitors
+       ORDER BY segment,metric`,
+    )
+  ).rows;
+  return { ...settings, monitors };
+}
+
+type AlertCandidate = {
+  seller_id: string;
+  target_id: string | null;
+  segment: TargetSegment;
+  metric: PerformanceAlertMetric;
+  target: number | null;
+  realized: number | null;
+  attainment: number | null;
+};
+
+function alertCandidates(row: SalesTarget): AlertCandidate[] {
+  const formatura = row.targets?.formatura;
+  const corporateSocial = row.targets?.corporate_social;
+  return [
+    {
+      seller_id: row.seller_id,
+      target_id: formatura?.id || null,
+      segment: 'FORMATURA',
+      metric: 'FATURAMENTO',
+      target: formatura?.revenue.target ?? null,
+      realized: formatura?.revenue.realized ?? null,
+      attainment: formatura?.revenue.attainment ?? null,
+    },
+    {
+      seller_id: row.seller_id,
+      target_id: formatura?.id || null,
+      segment: 'FORMATURA',
+      metric: 'CONTRATOS',
+      target: formatura?.contracts?.target ?? null,
+      realized: formatura?.contracts?.realized ?? null,
+      attainment: formatura?.contracts?.attainment ?? null,
+    },
+    {
+      seller_id: row.seller_id,
+      target_id: corporateSocial?.id || null,
+      segment: 'CORPORATIVO_SOCIAL',
+      metric: 'FATURAMENTO',
+      target: corporateSocial?.revenue.target ?? null,
+      realized: corporateSocial?.revenue.realized ?? null,
+      attainment: corporateSocial?.revenue.attainment ?? null,
+    },
+  ];
+}
+
+function alertKey(candidate: Pick<AlertCandidate, 'seller_id' | 'segment' | 'metric'>) {
+  return `${candidate.seller_id}:${candidate.segment}:${candidate.metric}`;
+}
+
+function classifyPerformance(
+  candidate: AlertCandidate,
+  settings: PerformanceAlertSettings,
+  currentPeriod: boolean,
+  currentDay: number,
+  expectedAttainment: number | null,
+): AlertCandidate & Omit<PerformanceMetricEvaluation, 'active_alert'> {
+  const monitored = settings.monitors.some(
+    (monitor) =>
+      monitor.enabled &&
+      monitor.segment === candidate.segment &&
+      monitor.metric === candidate.metric,
+  );
+  if (candidate.target === null || candidate.target <= 0)
+    return {
+      ...candidate,
+      status: 'META_NAO_DEFINIDA',
+      expected_attainment: null,
+      rhythm_percent: null,
+    };
+  if (candidate.attainment !== null && candidate.attainment >= 100)
+    return {
+      ...candidate,
+      status: 'META_ALCANCADA',
+      expected_attainment: expectedAttainment,
+      rhythm_percent: null,
+    };
+  if (
+    !currentPeriod ||
+    !settings.enabled ||
+    !monitored ||
+    currentDay < settings.starts_on_day ||
+    expectedAttainment === null ||
+    expectedAttainment <= 0 ||
+    candidate.attainment === null
+  )
+    return {
+      ...candidate,
+      status: 'NAO_AVALIADO',
+      expected_attainment: currentPeriod ? expectedAttainment : null,
+      rhythm_percent: null,
+    };
+  const rhythmPercent = (candidate.attainment / expectedAttainment) * 100;
+  const status: PerformanceStatus =
+    rhythmPercent >= settings.on_track_min
+      ? 'NO_RITMO'
+      : rhythmPercent >= settings.attention_min
+        ? 'ATENCAO'
+        : 'CRITICO';
+  return {
+    ...candidate,
+    status,
+    expected_attainment: expectedAttainment,
+    rhythm_percent: rhythmPercent,
+  };
+}
+
+type PerformanceNotificationEvent =
+  | 'ATENCAO'
+  | 'CRITICO'
+  | 'META_ALCANCADA';
+
+function performanceNotificationContent(
+  evaluation: AlertCandidate,
+  event: PerformanceNotificationEvent,
+) {
+  const segment =
+    evaluation.segment === 'FORMATURA' ? 'Formatura' : 'Corporativo / Social';
+  const metric =
+    evaluation.metric === 'FATURAMENTO' ? 'faturamento' : 'contratos';
+  const realized = evaluation.realized ?? 0;
+  const target = evaluation.target ?? 0;
+  const missing = Math.max(target - realized, 0);
+  const percentage = new Intl.NumberFormat('pt-BR', {
+    maximumFractionDigits: 1,
+  }).format(evaluation.attainment ?? 0);
+  const detail =
+    evaluation.metric === 'FATURAMENTO'
+      ? `Realizado ${formatCurrency(realized)} de ${formatCurrency(target)} (${percentage}%). Faltam ${formatCurrency(missing)}.`
+      : `Realizados ${realized} de ${target} contratos (${percentage}%). Faltam ${missing} contratos.`;
+  if (event === 'META_ALCANCADA')
+    return {
+      title: 'Meta alcançada!',
+      body: `Você atingiu sua meta de ${metric} de ${segment} neste mês. ${detail}`,
+    };
+  if (event === 'CRITICO')
+    return {
+      title: 'Sua meta precisa de atenção',
+      body: `Seu desempenho em ${metric} de ${segment} está em nível crítico em relação ao ritmo esperado deste mês. ${detail}`,
+    };
+  return {
+    title: `Atenção à sua meta de ${metric}`,
+    body: `Seu ${metric} de ${segment} está abaixo do ritmo necessário para atingir a meta deste mês. ${detail}`,
+  };
+}
+
+async function createPerformanceNotification(
+  tx: Db,
+  alertId: string,
+  evaluation: AlertCandidate,
+  event: PerformanceNotificationEvent,
+) {
+  const content = performanceNotificationContent(evaluation, event);
+  await tx.query(
+    `SELECT master_internal.create_performance_alert_notification($1,$2,$3,$4)`,
+    [alertId, event, content.title, content.body],
+  );
+}
+
+export async function evaluatePerformanceAlerts(
+  user: Profile,
+  rows: SalesTarget[],
+  year: number,
+  month: number,
+  asOf = new Date(),
+) {
+  const currentKey = dateKey(asOf).slice(0, 7);
+  const periodKey = `${year}-${String(month).padStart(2, '0')}`;
+  const currentPeriod = periodKey === currentKey;
+  const currentDay = Number(dateKey(asOf).slice(8, 10));
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const expectedAttainment = currentPeriod
+    ? (currentDay / daysInMonth) * 100
+    : null;
+  return asUser(user, async (tx) => {
+    const settings = await readAlertSettings(tx);
+    const candidates = rows.flatMap(alertCandidates);
+    const existing = (
+      await tx.query<PerformanceMetricAlert>(
+        `SELECT id,seller_id,target_id,year,month,segment,metric,origin_status,
+                origin_attainment::float8 AS origin_attainment,entered_at,active,
+                released_at,released_by,resolution
+         FROM performance_metric_alerts WHERE year=$1 AND month=$2`,
+        [year, month],
+      )
+    ).rows;
+    const alertsByKey = new Map<string, PerformanceMetricAlert[]>();
+    for (const alert of existing) {
+      const key = alertKey(alert);
+      alertsByKey.set(key, [...(alertsByKey.get(key) || []), alert]);
+    }
+    const evaluations = candidates.map((candidate) =>
+      classifyPerformance(
+        candidate,
+        settings,
+        currentPeriod,
+        currentDay,
+        expectedAttainment,
+      ),
+    );
+    for (const evaluation of evaluations) {
+      const key = alertKey(evaluation);
+      const history = alertsByKey.get(key) || [];
+      const active = history.find((alert) => alert.active);
+      if (currentPeriod && active && evaluation.status === 'META_ALCANCADA') {
+        const closed = await tx.query<{ id: string }>(
+          `UPDATE performance_metric_alerts
+           SET active=false,released_at=now(),released_by=NULL,
+               resolution='ATINGIU_META'
+           WHERE id=$1 AND active
+           RETURNING id`,
+          [active.id],
+        );
+        if (closed.rows[0])
+          await createPerformanceNotification(
+            tx,
+            active.id,
+            evaluation,
+            'META_ALCANCADA',
+          );
+      } else if (
+        !active &&
+        currentPeriod &&
+        (evaluation.status === 'ATENCAO' || evaluation.status === 'CRITICO') &&
+        !history.some(
+          (alert) => alert.resolution === 'LIBERADO_MANUALMENTE',
+        )
+      ) {
+        const created = (
+          await tx.query<{ id: string }>(
+            `INSERT INTO performance_metric_alerts(
+               seller_id,target_id,year,month,segment,metric,origin_status,origin_attainment
+             ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT DO NOTHING
+             RETURNING id`,
+            [
+              evaluation.seller_id,
+              evaluation.target_id,
+              year,
+              month,
+              evaluation.segment,
+              evaluation.metric,
+              evaluation.status,
+              evaluation.attainment || 0,
+            ],
+          )
+        ).rows[0];
+        if (created)
+          await createPerformanceNotification(
+            tx,
+            created.id,
+            evaluation,
+            evaluation.status,
+          );
+      } else if (active && evaluation.status === 'CRITICO') {
+        await createPerformanceNotification(
+          tx,
+          active.id,
+          evaluation,
+          'CRITICO',
+        );
+      } else if (
+        active &&
+        active.origin_status === 'ATENCAO' &&
+        evaluation.status === 'ATENCAO'
+      ) {
+        await createPerformanceNotification(
+          tx,
+          active.id,
+          evaluation,
+          'ATENCAO',
+        );
+      }
+    }
+    const activeAlerts = (
+      await tx.query<PerformanceMetricAlert>(
+        `SELECT id,seller_id,target_id,year,month,segment,metric,origin_status,
+                origin_attainment::float8 AS origin_attainment,entered_at,active,
+                released_at,released_by,resolution
+         FROM performance_metric_alerts
+         WHERE year=$1 AND month=$2 AND active`,
+        [year, month],
+      )
+    ).rows;
+    const activeByKey = new Map(activeAlerts.map((alert) => [alertKey(alert), alert]));
+    const bySeller = new Map<string, PerformanceMetricEvaluation[]>();
+    for (const evaluation of evaluations) {
+      const value: PerformanceMetricEvaluation = {
+        ...evaluation,
+        active_alert: activeByKey.get(alertKey(evaluation)) || null,
+      };
+      bySeller.set(evaluation.seller_id, [
+        ...(bySeller.get(evaluation.seller_id) || []),
+        value,
+      ]);
+    }
+    return bySeller;
+  });
+}
+
+export async function getPerformanceAlertSettings(user: Profile) {
+  requireAdmin(user);
+  return asUser(user, readAlertSettings);
+}
+
+export async function savePerformanceAlertSettings(
+  user: Profile,
+  input: unknown,
+) {
+  requireAdmin(user);
+  const data = alertSettingsSchema.parse(input);
+  return asUser(user, async (tx) => {
+    await tx.query(
+      `UPDATE performance_alert_settings
+       SET enabled=$1,starts_on_day=$2,on_track_min=$3,attention_min=$4,
+           updated_by=$5,updated_at=now()
+       WHERE singleton=true`,
+      [
+        data.enabled,
+        data.starts_on_day,
+        data.on_track_min,
+        data.attention_min,
+        user.id,
+      ],
+    );
+    for (const monitor of data.monitors)
+      await tx.query(
+        `UPDATE performance_alert_monitors
+         SET enabled=$1,updated_by=$2,updated_at=now()
+         WHERE segment=$3 AND metric=$4`,
+        [monitor.enabled, user.id, monitor.segment, monitor.metric],
+      );
+    return readAlertSettings(tx);
+  });
+}
+
+export async function listPerformanceAlerts(
+  user: Profile,
+  sellerId?: string | null,
+) {
+  if (sellerId) z.uuid().parse(sellerId);
+  if (user.role !== 'ADMIN' && sellerId && sellerId !== user.id)
+    throw new HttpError(403, 'Você só pode consultar os próprios alertas.');
+  return asUser(user, async (tx) =>
+    (
+      await tx.query<PerformanceMetricAlert>(
+        `SELECT id,seller_id,target_id,year,month,segment,metric,origin_status,
+                origin_attainment::float8 AS origin_attainment,entered_at,active,
+                released_at,released_by,resolution
+         FROM performance_metric_alerts
+         WHERE ($1::uuid IS NULL OR seller_id=$1)
+         ORDER BY active DESC,entered_at DESC`,
+        [user.role === 'ADMIN' ? (sellerId || null) : user.id],
+      )
+    ).rows,
+  );
+}
+
+export async function releasePerformanceAlert(user: Profile, alertId: string) {
+  requireAdmin(user);
+  z.uuid().parse(alertId);
+  return asUser(user, async (tx) => {
+    const row = (
+      await tx.query<PerformanceMetricAlert>(
+        `UPDATE performance_metric_alerts
+         SET active=false,released_at=now(),released_by=$1,
+             resolution='LIBERADO_MANUALMENTE'
+         WHERE id=$2 AND active
+         RETURNING id,seller_id,target_id,year,month,segment,metric,origin_status,
+                   origin_attainment::float8 AS origin_attainment,entered_at,active,
+                   released_at,released_by,resolution`,
+        [user.id, alertId],
+      )
+    ).rows[0];
+    if (!row) throw new HttpError(404, 'Alerta ativo não encontrado.');
+    return row;
   });
 }
 
@@ -920,6 +1387,7 @@ export async function commercialSummary(
               ? (realized / amount) * 100
               : null,
           targets: null,
+          performance: [],
         };
       })
       .sort(
