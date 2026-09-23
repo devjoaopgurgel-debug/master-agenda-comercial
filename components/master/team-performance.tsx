@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { api, Empty, Picker } from './shared';
 import { ProfileAvatar } from './profile-photo';
+import { PerformanceMetricCard } from './performance-metric-card';
 import {
   AREA_LABEL,
   dateKey,
@@ -388,19 +389,9 @@ export function TeamPerformance({
           <span className="period-badge">Período encerrado</span>
         )}
         </div>
-      </section>
-      {error && (
-        <p className="alert error" role="alert">
-          {error}{' '}
-          <button onClick={() => setRevision((value) => value + 1)}>
-            Tentar novamente
-          </button>
-        </p>
-      )}
-      {data && (
-        <>
+        {data && (
           <div className="team-performance-filter">
-            <span>Visão de desempenho</span>
+            <span>Segmento comercial</span>
             <nav aria-label="Grupo comercial do desempenho">
               {[
                 { value: 'GERAL' as const, label: 'Geral' },
@@ -420,6 +411,18 @@ export function TeamPerformance({
               ))}
             </nav>
           </div>
+        )}
+      </section>
+      {error && (
+        <p className="alert error" role="alert">
+          {error}{' '}
+          <button onClick={() => setRevision((value) => value + 1)}>
+            Tentar novamente
+          </button>
+        </p>
+      )}
+      {data && (
+        <>
           {!selected && <section
             className="commercial-kpis team-kpis"
             aria-label="Indicadores da equipe"
@@ -463,8 +466,9 @@ export function TeamPerformance({
               <div>
                 <h2>Metas comerciais</h2>
                 <p>
-                  Defina os objetivos mensais de Formatura e Corporativo /
-                  Social.
+                  {selected
+                    ? `${selected.seller_name} · ${monthOptions[data.month - 1]} de ${data.year}`
+                    : 'Defina objetivos mensais de Formatura e Corporativo / Social.'}
                 </p>
               </div>
               {selected && (
@@ -500,7 +504,6 @@ export function TeamPerformance({
               <TargetEditPrompt
                 sellerName={selected.seller_name}
                 hasActiveTargets={hasActiveTargets}
-                onEdit={() => setEditingTargets(true)}
               />
             ) : (
               <>
@@ -867,13 +870,18 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
   ) => settings?.monitors.find((item) => item.segment === segment && item.metric === metric)?.enabled || false;
 
   return (
-    <section className="panel alert-configuration-panel">
-      <div className="panel-heading">
-        <div>
-          <h2><BellRing size={18} /> Configuração de alertas</h2>
-          <p>Defina quando o acompanhamento poderá sinalizar métricas abaixo do ritmo esperado.</p>
-        </div>
-      </div>
+    <details className="panel alert-configuration-panel">
+      <summary className="alert-configuration-summary">
+        <span className="alert-configuration-title">
+          <i><BellRing size={18} /></i>
+          <strong>Configurar alertas</strong>
+        </span>
+        <span className="alert-configuration-description">
+          Defina quando o acompanhamento sinaliza métricas abaixo do ritmo esperado.
+        </span>
+        <span className="alert-configuration-toggle" aria-hidden="true" />
+      </summary>
+      <div className="alert-configuration-body">
       {loading ? (
         <div className="alert-config-loading"><LoaderCircle className="spin" size={18} /> Carregando configuração...</div>
       ) : error ? (
@@ -937,7 +945,8 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
           </div>
         </div>
       ) : null}
-    </section>
+      </div>
+    </details>
   );
 }
 
@@ -968,6 +977,9 @@ function SellerPerformanceDashboard({
       : scope === 'FORMATURA'
         ? 'Formatura'
         : 'Corporativo / Social';
+  const activeAlertCount = seller.performance.filter(
+    (evaluation) => evaluation.active_alert,
+  ).length;
   if (!targets)
     return (
       <section className="panel seller-performance-panel seller-performance-empty">
@@ -1005,6 +1017,11 @@ function SellerPerformanceDashboard({
           <span>{scopeLabel}</span>
           <h2>Desempenho de {seller.seller_name}</h2>
           <p>{period} · resultados de oportunidades em Ganho</p>
+          {activeAlertCount > 0 && (
+            <output className="performance-alert-summary">
+              {activeAlertCount} {activeAlertCount === 1 ? 'métrica em alerta' : 'métricas em alerta'}
+            </output>
+          )}
         </div>
       </div>
       <div className="seller-performance-segments">
@@ -1074,7 +1091,7 @@ function PerformanceSegment({
           progress={revenue}
           currency
           alert={alertFor('FATURAMENTO')}
-          onRemoveAlert={onRemoveAlert}
+          onRelease={onRemoveAlert}
         />
         {contracts && (
           <PerformanceMetricCard
@@ -1082,7 +1099,7 @@ function PerformanceSegment({
             label="Contratos"
             progress={contracts}
             alert={alertFor('CONTRATOS')}
-            onRemoveAlert={onRemoveAlert}
+            onRelease={onRemoveAlert}
           />
         )}
         {adhesions && (
@@ -1098,10 +1115,7 @@ function PerformanceSegment({
                   : `${adhesions.target} adesões`}
               </strong>
             </span>
-            <p>
-              O realizado será exibido quando houver uma fonte comercial
-              oficial.
-            </p>
+          <p>Somente meta definida.</p>
           </div>
         )}
       </div>
@@ -1109,83 +1123,20 @@ function PerformanceSegment({
   );
 }
 
-function PerformanceMetricCard({
-  icon: Icon,
-  label,
-  progress,
-  currency = false,
-  alert,
-  onRemoveAlert,
-}: {
-  icon: typeof Target;
-  label: string;
-  progress: TargetMetricProgress | null;
-  currency?: boolean;
-  alert?: PerformanceMetricAlert | null;
-  onRemoveAlert: (alert: PerformanceMetricAlert) => void;
-}) {
-  const target = progress?.target ?? null;
-  const realized = progress?.realized ?? 0;
-  const attainment = progress?.attainment ?? null;
-  const remaining = target === null ? null : Math.max(0, target - realized);
-  const format = (value: number) => (currency ? formatCurrency(value) : String(value));
-  return (
-    <article
-      className={`performance-metric-card${alert ? ' performance-metric-alert' : ''}`}
-    >
-      <div className="performance-metric-topline">
-        <i>
-          <Icon size={18} />
-        </i>
-        <span>{label}</span>
-        {alert && <em>Alerta ativo</em>}
-        <b>{attainment === null ? '—' : `${attainment.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`}</b>
-      </div>
-      <strong>{format(realized)}</strong>
-      <small>
-        {target === null ? 'Meta não definida' : `de ${format(target)} de meta`}
-      </small>
-      <div className="performance-metric-track" aria-hidden="true">
-        <span style={{ width: `${Math.min(100, attainment || 0)}%` }} />
-      </div>
-      <p>
-        {remaining === null
-          ? 'Defina a meta para acompanhar o progresso.'
-          : remaining === 0
-            ? 'Meta atingida.'
-            : `Faltam ${format(remaining)}.`}
-      </p>
-      {alert && (
-        <button
-          className="performance-alert-release"
-          onClick={() => onRemoveAlert(alert)}
-        >
-          Remover alerta
-        </button>
-      )}
-    </article>
-  );
-}
-
 function TargetEditPrompt({
   sellerName,
   hasActiveTargets,
-  onEdit,
 }: {
   sellerName: string;
   hasActiveTargets: boolean;
-  onEdit: () => void;
 }) {
   return (
     <div className="target-edit-prompt">
       <p>
         {hasActiveTargets
-          ? `As metas de ${sellerName} estão disponíveis no painel acima.`
-          : `Ainda não há metas ativas para ${sellerName} neste período.`}
+          ? `As metas de ${sellerName} estão disponíveis no painel acima. Use “Editar metas” para fazer alterações.`
+          : `Ainda não há metas ativas para ${sellerName} neste período. Use “Editar metas” para cadastrar.`}
       </p>
-      <button className="secondary" onClick={onEdit}>
-        <Pencil size={16} /> {hasActiveTargets ? 'Editar metas' : 'Cadastrar metas'}
-      </button>
     </div>
   );
 }

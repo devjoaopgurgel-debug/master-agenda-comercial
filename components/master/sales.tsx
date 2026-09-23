@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { api, Empty, Picker } from './shared';
+import { PerformanceMetricCard } from './performance-metric-card';
 import {
   AREA_LABEL,
   AREAS,
@@ -32,7 +33,6 @@ import {
   type CommercialSummary,
   type MonthlyTargetProgress,
   type Profile,
-  type PerformanceMetricAlert,
   type PerformanceMetricEvaluation,
   type SalesTarget,
   type TargetPerformanceScope,
@@ -289,7 +289,7 @@ function SellerMonthlyPerformance({
         <p className="capitalize">Meta mensal · {label}</p>
       </div>
       <div className="seller-personal-metrics">
-        <SellerPerformanceMetric
+        <PerformanceMetricCard
           icon={WalletCards}
           label="Faturamento"
           progress={
@@ -304,7 +304,7 @@ function SellerMonthlyPerformance({
           )}
         />
         {isFormatura && (
-          <SellerPerformanceMetric
+          <PerformanceMetricCard
             icon={FileCheck2}
             label="Contratos"
             progress={targets.formatura.contracts}
@@ -324,68 +324,12 @@ function SellerMonthlyPerformance({
                   ? 'Meta não definida'
                   : `${targets.formatura.adhesions.target} adesões`}
               </strong>
+              <small className="adhesion-target-note">Somente meta definida</small>
             </span>
           </div>
         )}
       </div>
     </section>
-  );
-}
-
-function SellerPerformanceMetric({
-  icon: Icon,
-  label,
-  progress,
-  currency = false,
-  alert,
-}: {
-  icon: typeof Target;
-  label: string;
-  progress: TargetMetricProgress | null;
-  currency?: boolean;
-  alert?: PerformanceMetricAlert | null;
-}) {
-  const target = progress?.target ?? null;
-  const realized = progress?.realized ?? 0;
-  const attainment = progress?.attainment ?? null;
-  const remaining = target === null ? null : Math.max(0, target - realized);
-  const format = (value: number) => (currency ? formatCurrency(value) : String(value));
-  return (
-    <article
-      className={`seller-performance-metric-card${alert ? ' seller-performance-alert' : ''}`}
-    >
-      <div className="seller-performance-metric-topline">
-        <i>
-          <Icon size={19} />
-        </i>
-        <span>{label}</span>
-        {alert && <em>Alerta ativo</em>}
-        {attainment !== null && (
-          <b>
-            {attainment.toLocaleString('pt-BR', {
-              maximumFractionDigits: 1,
-            })}
-            %
-          </b>
-        )}
-      </div>
-      <strong>{format(realized)}</strong>
-      <small>
-        {target === null ? 'Meta não definida' : `de ${format(target)} de meta`}
-      </small>
-      <div className="seller-performance-metric-track" aria-hidden="true">
-        <span style={{ width: `${Math.min(100, attainment || 0)}%` }} />
-      </div>
-      <p>
-        {remaining === null
-          ? 'Defina sua meta para acompanhar o progresso.'
-          : remaining === 0
-            ? 'Meta atingida'
-            : currency
-              ? `Faltam ${format(remaining)} para sua meta`
-              : `Faltam ${remaining} contratos`}
-      </p>
-    </article>
   );
 }
 
