@@ -6,6 +6,7 @@ import {
   CATEGORIES,
   opportunityStageSchema,
   dateKey,
+  formatCurrency,
   profileAreas,
   type Appointment,
   type CommercialSummary,
@@ -860,6 +861,58 @@ function classifyPerformance(
   };
 }
 
+type PerformanceNotificationEvent =
+  | 'ATENCAO'
+  | 'CRITICO'
+  | 'META_ALCANCADA';
+
+function performanceNotificationContent(
+  evaluation: AlertCandidate,
+  event: PerformanceNotificationEvent,
+) {
+  const segment =
+    evaluation.segment === 'FORMATURA' ? 'Formatura' : 'Corporativo / Social';
+  const metric =
+    evaluation.metric === 'FATURAMENTO' ? 'faturamento' : 'contratos';
+  const realized = evaluation.realized ?? 0;
+  const target = evaluation.target ?? 0;
+  const missing = Math.max(target - realized, 0);
+  const percentage = new Intl.NumberFormat('pt-BR', {
+    maximumFractionDigits: 1,
+  }).format(evaluation.attainment ?? 0);
+  const detail =
+    evaluation.metric === 'FATURAMENTO'
+      ? `Realizado ${formatCurrency(realized)} de ${formatCurrency(target)} (${percentage}%). Faltam ${formatCurrency(missing)}.`
+      : `Realizados ${realized} de ${target} contratos (${percentage}%). Faltam ${missing} contratos.`;
+  if (event === 'META_ALCANCADA')
+    return {
+      title: 'Meta alcançada!',
+      body: `Você atingiu sua meta de ${metric} de ${segment} neste mês. ${detail}`,
+    };
+  if (event === 'CRITICO')
+    return {
+      title: 'Sua meta precisa de atenção',
+      body: `Seu desempenho em ${metric} de ${segment} está em nível crítico em relação ao ritmo esperado deste mês. ${detail}`,
+    };
+  return {
+    title: `Atenção à sua meta de ${metric}`,
+    body: `Seu ${metric} de ${segment} está abaixo do ritmo necessário para atingir a meta deste mês. ${detail}`,
+  };
+}
+
+async function createPerformanceNotification(
+  tx: Db,
+  alertId: string,
+  evaluation: AlertCandidate,
+  event: PerformanceNotificationEvent,
+) {
+  const content = performanceNotificationContent(evaluation, event);
+  await tx.query(
+    `SELECT master_internal.create_performance_alert_notification($1,$2,$3,$4)`,
+    [alertId, event, content.title, content.body],
+  );
+}
+
 export async function evaluatePerformanceAlerts(
   user: Profile,
   rows: SalesTarget[],
@@ -913,6 +966,12 @@ export async function evaluatePerformanceAlerts(
            WHERE id=$1 AND active`,
           [active.id],
         );
+        await createPerformanceNotification(
+          tx,
+          active.id,
+          evaluation,
+          'META_ALCANCADA',
+        );
       } else if (
         !active &&
         currentPeriod &&
@@ -921,21 +980,49 @@ export async function evaluatePerformanceAlerts(
           (alert) => alert.resolution === 'LIBERADO_MANUALMENTE',
         )
       ) {
-        await tx.query(
-          `INSERT INTO performance_metric_alerts(
-             seller_id,target_id,year,month,segment,metric,origin_status,origin_attainment
-           ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-           ON CONFLICT DO NOTHING`,
-          [
-            evaluation.seller_id,
-            evaluation.target_id,
-            year,
-            month,
-            evaluation.segment,
-            evaluation.metric,
+        const created = (
+          await tx.query<{ id: string }>(
+            `INSERT INTO performance_metric_alerts(
+               seller_id,target_id,year,month,segment,metric,origin_status,origin_attainment
+             ) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT DO NOTHING
+             RETURNING id`,
+            [
+              evaluation.seller_id,
+              evaluation.target_id,
+              year,
+              month,
+              evaluation.segment,
+              evaluation.metric,
+              evaluation.status,
+              evaluation.attainment || 0,
+            ],
+          )
+        ).rows[0];
+        if (created)
+          await createPerformanceNotification(
+            tx,
+            created.id,
+            evaluation,
             evaluation.status,
-            evaluation.attainment || 0,
-          ],
+          );
+      } else if (active && evaluation.status === 'CRITICO') {
+        await createPerformanceNotification(
+          tx,
+          active.id,
+          evaluation,
+          'CRITICO',
+        );
+      } else if (
+        active &&
+        active.origin_status === 'ATENCAO' &&
+        evaluation.status === 'ATENCAO'
+      ) {
+        await createPerformanceNotification(
+          tx,
+          active.id,
+          evaluation,
+          'ATENCAO',
         );
       }
     }

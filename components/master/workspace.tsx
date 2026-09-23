@@ -133,6 +133,19 @@ export function Workspace({
     return () => clearTimeout(timeout);
   }, [search]);
   const reload = useCallback(() => setRevision((r) => r + 1), []);
+  const markNotificationRead = useCallback(async (id?: string) => {
+    await api('/api/notifications/read', {
+      method: 'POST',
+      body: JSON.stringify(id ? { id } : {}),
+    });
+    setNotifications((rows) =>
+      rows.map((row) =>
+        !id || row.id === id
+          ? { ...row, read_at: new Date().toISOString() }
+          : row,
+      ),
+    );
+  }, []);
   useEffect(() => {
     let current = true;
     queueMicrotask(() => {
@@ -753,10 +766,12 @@ export function Workspace({
       <Dialog open={noticeOpen} onOpenChange={setNoticeOpen}>
         <DialogContent className="master-dialog notification-dialog">
           <DialogTitle>Notificações</DialogTitle>
-          <DialogDescription>Lembretes da sua agenda.</DialogDescription>
+          <DialogDescription>
+            Lembretes da sua agenda e alertas de desempenho.
+          </DialogDescription>
           {notifications.length === 0 ? (
             <p className="muted notification-empty">
-              Você está em dia. Seus lembretes aparecerão aqui.
+              Você está em dia. Seus lembretes e alertas aparecerão aqui.
             </p>
           ) : (
             <div className="notification-list">
@@ -766,6 +781,8 @@ export function Workspace({
                   className={!n.read_at ? 'unread' : ''}
                   onClick={async () => {
                     try {
+                      if (!n.read_at) await markNotificationRead(n.id);
+                      if (!n.appointment_id) return;
                       const data = await api<{ appointment: Appointment }>(
                         `/api/appointments/${n.appointment_id}`,
                       );
@@ -786,7 +803,7 @@ export function Workspace({
                     <p>{n.body}</p>
                     <span>{dayLabel(n.created_at)}</span>
                   </div>
-                  <ArrowUpRight size={15} />
+                  {n.appointment_id && <ArrowUpRight size={15} />}
                 </button>
               ))}
             </div>
@@ -796,13 +813,7 @@ export function Workspace({
               className="secondary"
               onClick={async () => {
                 try {
-                  await api('/api/notifications/read', {
-                    method: 'POST',
-                    body: '{}',
-                  });
-                  setNotifications((n) =>
-                    n.map((v) => ({ ...v, read_at: new Date().toISOString() })),
-                  );
+                  await markNotificationRead();
                 } catch (e) {
                   setToast(
                     e instanceof Error

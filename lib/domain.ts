@@ -148,7 +148,7 @@ export type Notification = {
   body: string;
   read_at: string | null;
   created_at: string;
-  appointment_id: string;
+  appointment_id: string | null;
 };
 export const appointmentSchema = z
   .object({

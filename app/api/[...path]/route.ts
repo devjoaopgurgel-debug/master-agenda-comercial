@@ -53,6 +53,9 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 type Context = { params: Promise<{ path: string[] }> };
+const notificationReadSchema = z
+  .object({ id: z.uuid().optional() })
+  .strict();
 async function handler(request: Request, context: Context) {
   try {
     const { path } = await context.params;
@@ -261,9 +264,12 @@ async function handler(request: Request, context: Context) {
             ).rows,
         );
       } else if (key === 'notifications/read' && method === 'POST') {
+        const input = notificationReadSchema.parse(await body());
         await asUser(user, (tx) =>
           tx.query(
-            'UPDATE notifications SET read_at=now() WHERE read_at IS NULL',
+            `UPDATE notifications SET read_at=now()
+             WHERE read_at IS NULL AND ($1::uuid IS NULL OR id=$1)`,
+            [input.id || null],
           ),
         );
         result = { ok: true };
