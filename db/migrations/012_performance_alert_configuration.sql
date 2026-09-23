@@ -38,10 +38,16 @@ VALUES
   ('CORPORATIVO_SOCIAL', 'FATURAMENTO')
 ON CONFLICT (segment, metric) DO NOTHING;
 
+-- O vínculo composto impede que um alerta seja associado a uma meta de outro
+-- vendedor, período ou segmento. A chave primária antiga permanece intacta.
+ALTER TABLE public.sales_target_segments
+  ADD CONSTRAINT sales_target_segments_alert_identity
+  UNIQUE (id, seller_id, year, month, segment);
+
 CREATE TABLE public.performance_metric_alerts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   seller_id uuid NOT NULL REFERENCES public.profiles(id),
-  target_id uuid REFERENCES public.sales_target_segments(id),
+  target_id uuid NOT NULL,
   year integer NOT NULL CHECK (year BETWEEN 2020 AND 2200),
   month integer NOT NULL CHECK (month BETWEEN 1 AND 12),
   segment text NOT NULL CHECK (segment IN ('FORMATURA','CORPORATIVO_SOCIAL')),
@@ -53,6 +59,11 @@ CREATE TABLE public.performance_metric_alerts (
   released_at timestamptz,
   released_by uuid REFERENCES public.profiles(id),
   resolution text CHECK (resolution IN ('ATINGIU_META','LIBERADO_MANUALMENTE')),
+  CONSTRAINT performance_metric_alert_target_fk FOREIGN KEY (
+    target_id, seller_id, year, month, segment
+  ) REFERENCES public.sales_target_segments(
+    id, seller_id, year, month, segment
+  ),
   CONSTRAINT performance_metric_alert_shape CHECK (
     (segment = 'FORMATURA' AND metric IN ('FATURAMENTO','CONTRATOS'))
     OR (segment = 'CORPORATIVO_SOCIAL' AND metric = 'FATURAMENTO')
@@ -70,6 +81,14 @@ CREATE UNIQUE INDEX performance_metric_alerts_one_active_metric
 CREATE INDEX performance_metric_alerts_seller_active
   ON public.performance_metric_alerts(seller_id, year, month, entered_at DESC)
   WHERE active;
+
+CREATE INDEX performance_metric_alerts_seller_period
+  ON public.performance_metric_alerts(
+    seller_id, year DESC, month DESC, entered_at DESC
+  );
+
+CREATE INDEX performance_metric_alerts_target
+  ON public.performance_metric_alerts(target_id);
 
 CREATE INDEX performance_metric_alerts_release_actor
   ON public.performance_metric_alerts(released_by)
@@ -100,7 +119,7 @@ CREATE POLICY performance_metric_alerts_release
 
 GRANT SELECT, INSERT, UPDATE ON public.performance_alert_settings TO master_app;
 GRANT SELECT, INSERT, UPDATE ON public.performance_alert_monitors TO master_app;
-GRANT SELECT, UPDATE ON public.performance_metric_alerts TO master_app;
+GRANT SELECT ON public.performance_metric_alerts TO master_app;
 
 REVOKE ALL ON public.performance_alert_settings FROM PUBLIC;
 REVOKE ALL ON public.performance_alert_monitors FROM PUBLIC;

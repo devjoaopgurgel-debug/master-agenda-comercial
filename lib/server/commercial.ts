@@ -959,19 +959,21 @@ export async function evaluatePerformanceAlerts(
       const history = alertsByKey.get(key) || [];
       const active = history.find((alert) => alert.active);
       if (currentPeriod && active && evaluation.status === 'META_ALCANCADA') {
-        await tx.query(
+        const closed = await tx.query<{ id: string }>(
           `UPDATE performance_metric_alerts
            SET active=false,released_at=now(),released_by=NULL,
                resolution='ATINGIU_META'
-           WHERE id=$1 AND active`,
+           WHERE id=$1 AND active
+           RETURNING id`,
           [active.id],
         );
-        await createPerformanceNotification(
-          tx,
-          active.id,
-          evaluation,
-          'META_ALCANCADA',
-        );
+        if (closed.rows[0])
+          await createPerformanceNotification(
+            tx,
+            active.id,
+            evaluation,
+            'META_ALCANCADA',
+          );
       } else if (
         !active &&
         currentPeriod &&

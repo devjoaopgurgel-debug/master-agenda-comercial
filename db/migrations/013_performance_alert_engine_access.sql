@@ -3,7 +3,11 @@
 -- exclusiva da administração; vendedor só pode encerrar o próprio alerta ao
 -- atingir a meta, validado pelo banco com o realizado comercial existente.
 
-CREATE OR REPLACE FUNCTION public.performance_alert_metric_reached_target(
+CREATE SCHEMA IF NOT EXISTS master_internal;
+REVOKE ALL ON SCHEMA master_internal FROM PUBLIC;
+GRANT USAGE ON SCHEMA master_internal TO master_app;
+
+CREATE OR REPLACE FUNCTION master_internal.performance_alert_metric_reached_target(
   alert_seller_id uuid,
   alert_year integer,
   alert_month integer,
@@ -13,12 +17,17 @@ CREATE OR REPLACE FUNCTION public.performance_alert_metric_reached_target(
 RETURNS boolean
 LANGUAGE sql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $$
-  WITH target AS (
+  WITH actor AS (
+    SELECT public.master_user() AS id, public.master_admin() AS is_admin
+  ), target AS (
     SELECT revenue_target, contracts_target
-    FROM sales_target_segments
-    WHERE seller_id = alert_seller_id
+    FROM public.sales_target_segments
+    CROSS JOIN actor
+    WHERE actor.id IS NOT NULL
+      AND (actor.is_admin OR actor.id = alert_seller_id)
+      AND seller_id = alert_seller_id
       AND year = alert_year
       AND month = alert_month
       AND segment = alert_segment
@@ -27,7 +36,7 @@ AS $$
     SELECT
       coalesce(sum(a.opportunity_value) FILTER (WHERE a.opportunity_stage = 'GANHO'), 0) AS revenue,
       count(*) FILTER (WHERE a.opportunity_stage = 'GANHO')::integer AS contracts
-    FROM appointments a
+    FROM public.appointments a
     WHERE a.owner_id = alert_seller_id
       AND a.deleted_at IS NULL
       AND a.is_opportunity
@@ -42,26 +51,28 @@ AS $$
         )
       )
   )
-  SELECT CASE
-    WHEN alert_metric = 'FATURAMENTO'
-      THEN target.revenue_target > 0 AND realized.revenue >= target.revenue_target
-    WHEN alert_metric = 'CONTRATOS'
-      THEN target.contracts_target > 0 AND realized.contracts >= target.contracts_target
-    ELSE false
-  END
-  FROM target CROSS JOIN realized;
+  SELECT coalesce((
+    SELECT CASE
+      WHEN alert_metric = 'FATURAMENTO'
+        THEN target.revenue_target > 0 AND realized.revenue >= target.revenue_target
+      WHEN alert_metric = 'CONTRATOS'
+        THEN target.contracts_target > 0 AND realized.contracts >= target.contracts_target
+      ELSE false
+    END
+    FROM target CROSS JOIN realized
+  ), false);
 $$;
 
-REVOKE EXECUTE ON FUNCTION public.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.performance_alert_metric_reached_target(uuid, integer, integer, text, text) TO master_app;
+REVOKE EXECUTE ON FUNCTION master_internal.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION master_internal.performance_alert_metric_reached_target(uuid, integer, integer, text, text) TO master_app;
 
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-    EXECUTE 'REVOKE EXECUTE ON FUNCTION public.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM anon';
+    EXECUTE 'REVOKE EXECUTE ON FUNCTION master_internal.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM anon';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-    EXECUTE 'REVOKE EXECUTE ON FUNCTION public.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM authenticated';
+    EXECUTE 'REVOKE EXECUTE ON FUNCTION master_internal.performance_alert_metric_reached_target(uuid, integer, integer, text, text) FROM authenticated';
   END IF;
 END;
 $$;
@@ -95,10 +106,12 @@ CREATE POLICY performance_metric_alerts_update
       AND active = false
       AND released_by IS NULL
       AND resolution = 'ATINGIU_META'
-      AND public.performance_alert_metric_reached_target(
+      AND master_internal.performance_alert_metric_reached_target(
         seller_id, year, month, segment, metric
       )
     )
   );
 
 GRANT INSERT ON public.performance_metric_alerts TO master_app;
+GRANT UPDATE (active, released_at, released_by, resolution)
+  ON public.performance_metric_alerts TO master_app;

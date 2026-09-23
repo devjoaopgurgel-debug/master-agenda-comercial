@@ -14,7 +14,7 @@ CREATE FUNCTION master_internal.create_performance_alert_notification(
 RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   alert_row public.performance_metric_alerts%ROWTYPE;
