@@ -39,6 +39,7 @@ import {
   getPerformanceAlertSettings,
   listTargets,
   listPerformanceAlerts,
+  reactivatePerformanceAlert,
   releasePerformanceAlert,
   saveTarget,
   savePerformanceAlertSettings,
@@ -175,6 +176,13 @@ async function handler(request: Request, context: Context) {
         result = await savePerformanceAlertSettings(user, await body());
       else if (key === 'performance-alerts' && method === 'GET')
         result = await listPerformanceAlerts(user, url.searchParams.get('seller'));
+      else if (
+        path[0] === 'performance-alerts' &&
+        path[2] === 'reactivate' &&
+        path.length === 3 &&
+        method === 'POST'
+      )
+        result = await reactivatePerformanceAlert(user, path[1]);
       else if (
         path[0] === 'performance-alerts' &&
         path.length === 2 &&

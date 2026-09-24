@@ -810,7 +810,8 @@ function classifyPerformance(
   currentPeriod: boolean,
   currentDay: number,
   expectedAttainment: number | null,
-): AlertCandidate & Omit<PerformanceMetricEvaluation, 'active_alert'> {
+): AlertCandidate &
+  Omit<PerformanceMetricEvaluation, 'active_alert' | 'released_alert'> {
   const monitored = settings.monitors.some(
     (monitor) =>
       monitor.enabled &&
@@ -1039,11 +1040,25 @@ export async function evaluatePerformanceAlerts(
       )
     ).rows;
     const activeByKey = new Map(activeAlerts.map((alert) => [alertKey(alert), alert]));
+    const releasedByKey = new Map<string, PerformanceMetricAlert>();
+    for (const alert of existing) {
+      if (alert.active || alert.resolution !== 'LIBERADO_MANUALMENTE') continue;
+      const key = alertKey(alert);
+      const current = releasedByKey.get(key);
+      if (
+        !current ||
+        new Date(alert.released_at || alert.entered_at).getTime() >
+          new Date(current.released_at || current.entered_at).getTime()
+      )
+        releasedByKey.set(key, alert);
+    }
     const bySeller = new Map<string, PerformanceMetricEvaluation[]>();
     for (const evaluation of evaluations) {
+      const key = alertKey(evaluation);
       const value: PerformanceMetricEvaluation = {
         ...evaluation,
-        active_alert: activeByKey.get(alertKey(evaluation)) || null,
+        active_alert: activeByKey.get(key) || null,
+        released_alert: releasedByKey.get(key) || null,
       };
       bySeller.set(evaluation.seller_id, [
         ...(bySeller.get(evaluation.seller_id) || []),
@@ -1129,6 +1144,30 @@ export async function releasePerformanceAlert(user: Profile, alertId: string) {
       )
     ).rows[0];
     if (!row) throw new HttpError(404, 'Alerta ativo não encontrado.');
+    return row;
+  });
+}
+
+export async function reactivatePerformanceAlert(
+  user: Profile,
+  alertId: string,
+) {
+  requireAdmin(user);
+  z.uuid().parse(alertId);
+  return asUser(user, async (tx) => {
+    const row = (
+      await tx.query<PerformanceMetricAlert>(
+        `UPDATE performance_metric_alerts
+         SET active=true,released_at=NULL,released_by=NULL,resolution=NULL
+         WHERE id=$1 AND NOT active AND resolution='LIBERADO_MANUALMENTE'
+         RETURNING id,seller_id,target_id,year,month,segment,metric,origin_status,
+                   origin_attainment::float8 AS origin_attainment,entered_at,active,
+                   released_at,released_by,resolution`,
+        [alertId],
+      )
+    ).rows[0];
+    if (!row)
+      throw new HttpError(404, 'Alerta liberado manualmente não encontrado.');
     return row;
   });
 }

@@ -124,6 +124,9 @@ export function TeamPerformance({
   const [alertToRelease, setAlertToRelease] =
     useState<PerformanceMetricAlert | null>(null);
   const [releasingAlert, setReleasingAlert] = useState(false);
+  const [alertToReactivate, setAlertToReactivate] =
+    useState<PerformanceMetricAlert | null>(null);
+  const [reactivatingAlert, setReactivatingAlert] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -324,6 +327,27 @@ export function TeamPerformance({
     }
   }
 
+  async function reactivateAlert() {
+    if (!alertToReactivate) return;
+    setReactivatingAlert(true);
+    try {
+      await api(`/api/performance-alerts/${alertToReactivate.id}/reactivate`, {
+        method: 'POST',
+      });
+      onMessage('Alerta reativado para esta métrica.');
+      setAlertToReactivate(null);
+      setRevision((value) => value + 1);
+    } catch (cause) {
+      onMessage(
+        cause instanceof Error
+          ? cause.message
+          : 'Não foi possível reativar o alerta.',
+      );
+    } finally {
+      setReactivatingAlert(false);
+    }
+  }
+
   if (loading && !data)
     return (
       <div className="loading-state">
@@ -459,6 +483,7 @@ export function TeamPerformance({
               scope={performanceScope}
               period={`${monthOptions[data.month - 1]} de ${data.year}`}
               onRemoveAlert={setAlertToRelease}
+              onReactivateAlert={setAlertToReactivate}
             />
           )}
           <section className="panel target-panel segmented-target-panel">
@@ -793,6 +818,41 @@ export function TeamPerformance({
           </DialogContent>
         </Dialog>
       )}
+      {alertToReactivate && (
+        <Dialog
+          open
+          onOpenChange={(open) => !open && setAlertToReactivate(null)}
+        >
+          <DialogContent className="master-dialog confirmation-dialog">
+            <DialogTitle>Reativar alerta?</DialogTitle>
+            <DialogDescription>
+              Reativar o monitoramento desta métrica? O mesmo alerta voltará a
+              ficar ativo neste período.
+            </DialogDescription>
+            <div className="editor-actions">
+              <button
+                className="secondary"
+                disabled={reactivatingAlert}
+                onClick={() => setAlertToReactivate(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                className="primary"
+                disabled={reactivatingAlert}
+                onClick={() => void reactivateAlert()}
+              >
+                {reactivatingAlert ? (
+                  <LoaderCircle className="spin" size={17} />
+                ) : (
+                  <BellRing size={17} />
+                )}
+                {reactivatingAlert ? 'Reativando...' : 'Reativar alerta'}
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }
@@ -964,11 +1024,13 @@ function SellerPerformanceDashboard({
   scope,
   period,
   onRemoveAlert,
+  onReactivateAlert,
 }: {
   seller: SalesTarget;
   scope: TargetPerformanceScope;
   period: string;
   onRemoveAlert: (alert: PerformanceMetricAlert) => void;
+  onReactivateAlert: (alert: PerformanceMetricAlert) => void;
 }) {
   const targets = seller.targets;
   const scopeLabel =
@@ -1034,6 +1096,7 @@ function SellerPerformanceDashboard({
             adhesions={targets.formatura.adhesions}
             alerts={seller.performance}
             onRemoveAlert={onRemoveAlert}
+            onReactivateAlert={onReactivateAlert}
           />
         )}
         {(scope === 'GERAL' || scope === 'CORPORATIVO_SOCIAL') && (
@@ -1043,6 +1106,7 @@ function SellerPerformanceDashboard({
             revenue={targets.corporate_social.revenue}
             alerts={seller.performance}
             onRemoveAlert={onRemoveAlert}
+            onReactivateAlert={onReactivateAlert}
           />
         )}
       </div>
@@ -1058,6 +1122,7 @@ function PerformanceSegment({
   adhesions,
   alerts,
   onRemoveAlert,
+  onReactivateAlert,
 }: {
   title: string;
   description: string;
@@ -1066,6 +1131,7 @@ function PerformanceSegment({
   adhesions?: TargetMetricProgress | null;
   alerts: SalesTarget['performance'];
   onRemoveAlert: (alert: PerformanceMetricAlert) => void;
+  onReactivateAlert: (alert: PerformanceMetricAlert) => void;
 }) {
   const alertFor = (metric: PerformanceMetricAlert['metric']) =>
     alerts.find(
@@ -1073,6 +1139,13 @@ function PerformanceSegment({
         evaluation.segment === (title === 'Formatura' ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') &&
         evaluation.metric === metric,
     )?.active_alert || null;
+  const releasedAlertFor = (metric: PerformanceMetricAlert['metric']) =>
+    alerts.find(
+      (evaluation) =>
+        evaluation.segment ===
+          (title === 'Formatura' ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') &&
+        evaluation.metric === metric,
+    )?.released_alert || null;
   return (
     <section className="seller-performance-segment">
       <header>
@@ -1091,7 +1164,9 @@ function PerformanceSegment({
           progress={revenue}
           currency
           alert={alertFor('FATURAMENTO')}
+          releasedAlert={releasedAlertFor('FATURAMENTO')}
           onRelease={onRemoveAlert}
+          onReactivate={onReactivateAlert}
         />
         {contracts && (
           <PerformanceMetricCard
@@ -1099,7 +1174,9 @@ function PerformanceSegment({
             label="Contratos"
             progress={contracts}
             alert={alertFor('CONTRATOS')}
+            releasedAlert={releasedAlertFor('CONTRATOS')}
             onRelease={onRemoveAlert}
+            onReactivate={onReactivateAlert}
           />
         )}
         {adhesions && (

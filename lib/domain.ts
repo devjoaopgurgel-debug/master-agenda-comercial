@@ -325,6 +325,7 @@ export type PerformanceMetricEvaluation = {
   expected_attainment: number | null;
   rhythm_percent: number | null;
   active_alert: PerformanceMetricAlert | null;
+  released_alert: PerformanceMetricAlert | null;
 };
 export type TargetPerformanceSummary = {
   team_target: number;

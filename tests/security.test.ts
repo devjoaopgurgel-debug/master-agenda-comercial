@@ -54,6 +54,7 @@ import {
   getPerformanceAlertSettings,
   listTargets,
   listPerformanceAlerts,
+  reactivatePerformanceAlert,
   releasePerformanceAlert,
   saveTarget,
   savePerformanceAlertSettings,
@@ -1685,6 +1686,10 @@ void test('only ADMIN configures persistent performance-alert settings and selle
     status: 403,
   });
   await assert.rejects(
+    reactivatePerformanceAlert(commercialOther, seeded.id),
+    { status: 403 },
+  );
+  await assert.rejects(
     asUser(commercialSeller, (tx) =>
       tx.query(
         `UPDATE performance_metric_alerts
@@ -1702,6 +1707,34 @@ void test('only ADMIN configures persistent performance-alert settings and selle
   const sellerAfterRelease = await listPerformanceAlerts(commercialSeller);
   assert.equal(sellerAfterRelease[0]?.active, false);
   await assert.rejects(
+    reactivatePerformanceAlert(commercialSeller, seeded.id),
+    { status: 403 },
+  );
+  const reactivated = await reactivatePerformanceAlert(
+    commercialAdmin,
+    seeded.id,
+  );
+  assert.equal(reactivated.id, seeded.id);
+  assert.equal(reactivated.active, true);
+  assert.equal(reactivated.released_at, null);
+  assert.equal(reactivated.released_by, null);
+  assert.equal(reactivated.resolution, null);
+  assert.equal(
+    (
+      await db.query(
+        `SELECT id FROM performance_metric_alerts
+         WHERE seller_id=$1 AND year=2027 AND month=1
+           AND segment='FORMATURA' AND metric='FATURAMENTO'`,
+        [commercialSeller.id],
+      )
+    ).rows.length,
+    1,
+  );
+  await assert.rejects(
+    reactivatePerformanceAlert(commercialAdmin, seeded.id),
+    { status: 404 },
+  );
+  await assert.rejects(
     asUser(commercialAdmin, (tx) =>
       tx.query(
         `UPDATE performance_metric_alerts
@@ -1709,6 +1742,17 @@ void test('only ADMIN configures persistent performance-alert settings and selle
         [seeded.id],
       ),
     ),
+  );
+  await releasePerformanceAlert(commercialAdmin, seeded.id);
+  await db.query(
+    `UPDATE performance_metric_alerts
+     SET released_by=NULL,resolution='ATINGIU_META'
+     WHERE id=$1`,
+    [seeded.id],
+  );
+  await assert.rejects(
+    reactivatePerformanceAlert(commercialAdmin, seeded.id),
+    { status: 404 },
   );
 });
 
@@ -2022,6 +2066,14 @@ void test('current-month performance alerts are persistent, scoped and safely re
     null,
   );
   assert.equal(
+    afterManualRelease.rows
+      .find((row) => row.seller_id === commercialSeller.id)!
+      .performance.find(
+        (item) => item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+      )?.released_alert?.id,
+    formRevenue.active_alert.id,
+  );
+  assert.equal(
     (
       await asUser(commercialSeller, (tx) =>
         tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
@@ -2029,6 +2081,43 @@ void test('current-month performance alerts are persistent, scoped and safely re
     ).rows.length,
     5,
   );
+  const reactivated = await reactivatePerformanceAlert(
+    commercialAdmin,
+    formRevenue.active_alert.id,
+  );
+  assert.equal(reactivated.id, formRevenue.active_alert.id);
+  const afterReactivation = await listTargets(
+    commercialAdmin,
+    String(year),
+    String(month),
+  );
+  const reactivatedEvaluation = afterReactivation.rows
+    .find((row) => row.seller_id === commercialSeller.id)!
+    .performance.find(
+      (item) => item.segment === 'FORMATURA' && item.metric === 'FATURAMENTO',
+    )!;
+  assert.equal(reactivatedEvaluation.active_alert?.id, formRevenue.active_alert.id);
+  assert.equal(reactivatedEvaluation.released_alert, null);
+  assert.equal(
+    (
+      await db.query(
+        `SELECT id FROM performance_metric_alerts
+         WHERE seller_id=$1 AND year=$2 AND month=$3
+           AND segment='FORMATURA' AND metric='FATURAMENTO'`,
+        [commercialSeller.id, year, month],
+      )
+    ).rows.length,
+    1,
+  );
+  assert.equal(
+    (
+      await asUser(commercialSeller, (tx) =>
+        tx.query("SELECT id FROM notifications WHERE unique_key LIKE 'performance:%'"),
+      )
+    ).rows.length,
+    5,
+  );
+  await releasePerformanceAlert(commercialAdmin, formRevenue.active_alert.id);
 
   await asUser(commercialAdmin, (tx) =>
     tx.query(
