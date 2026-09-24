@@ -6010,6 +6010,10 @@ button {
   padding: 0 18px;
   border-radius: 14px;
 }
+.master-dialog.target-history-dialog {
+  width: 760px !important;
+  max-width: calc(100vw - 32px) !important;
+}
 .alert-configuration-summary {
   display: flex;
   min-height: 67px;
@@ -6088,10 +6092,19 @@ button {
   border-radius: 11px;
   background: #fafbfc;
 }
+.alert-configuration-panel .alert-master-switch,
+.alert-configuration-panel .alert-monitor-option {
+  flex-direction: row;
+  align-items: center;
+}
 .alert-master-switch input,
 .alert-monitor-option input {
   width: 18px;
   height: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+  padding: 0;
+  border: 0;
   accent-color: #28313e;
 }
 .alert-master-switch small {
