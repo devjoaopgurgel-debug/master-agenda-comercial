@@ -11,14 +11,18 @@ export function PerformanceMetricCard({
   progress,
   currency = false,
   alert,
+  releasedAlert,
   onRelease,
+  onReactivate,
 }: {
   icon: LucideIcon;
   label: string;
   progress: TargetMetricProgress | null;
   currency?: boolean;
   alert?: PerformanceMetricAlert | null;
+  releasedAlert?: PerformanceMetricAlert | null;
   onRelease?: (alert: PerformanceMetricAlert) => void;
+  onReactivate?: (alert: PerformanceMetricAlert) => void;
 }) {
   const target = progress?.target ?? null;
   const realized = progress?.realized ?? 0;
@@ -72,6 +76,14 @@ export function PerformanceMetricCard({
         >
           Liberar alerta
         </button>
+      )}
+      {!alert && releasedAlert && onReactivate && (
+        <div className="performance-alert-released">
+          <small>Alerta liberado pela administração</small>
+          <button onClick={() => onReactivate(releasedAlert)}>
+            Reativar alerta
+          </button>
+        </div>
       )}
     </article>
   );
