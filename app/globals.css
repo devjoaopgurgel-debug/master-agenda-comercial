@@ -5750,3 +5750,474 @@ button {
     padding-inline: 18px;
   }
 }
+
+/* Commercial performance dashboard refresh */
+.target-selection-panel {
+  padding: 22px;
+  border-color: #e8ebef;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgb(24 32 44 / 4%);
+}
+.target-selection-heading {
+  margin-bottom: 18px;
+}
+.target-selection-heading > span {
+  font-size: 11px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #788292;
+}
+.target-selection-heading p {
+  margin-top: 5px;
+  color: #596475;
+}
+.target-config-toolbar {
+  gap: 16px;
+}
+.target-config-toolbar .filter-control > span {
+  color: #687384;
+  font-size: 11px;
+  font-weight: 750;
+}
+.team-performance-filter {
+  margin: 19px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid #edf0f3;
+}
+.team-performance-filter > span {
+  color: #687384;
+  font-size: 11px;
+  font-weight: 750;
+}
+.team-performance-filter nav {
+  border: 0;
+  background: #f3f5f7;
+  border-radius: 11px;
+  padding: 4px;
+}
+.team-performance-filter button {
+  min-height: 38px;
+  font-size: 12px;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease;
+}
+.team-performance-filter button:focus-visible,
+.alert-configuration-summary:focus-visible,
+.performance-alert-release:focus-visible {
+  outline: 3px solid rgb(65 83 111 / 28%);
+  outline-offset: 2px;
+}
+.seller-performance-panel,
+.seller-personal-performance {
+  overflow: hidden;
+  border: 1px solid #e7eaee;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgb(24 32 44 / 4%);
+}
+.seller-performance-heading,
+.seller-personal-heading {
+  min-height: 100px;
+  padding: 22px 24px;
+  background: #fff;
+  border-bottom: 1px solid #eef0f3;
+}
+.seller-performance-heading h2,
+.seller-personal-heading h2 {
+  font-size: 23px;
+  letter-spacing: -0.035em;
+}
+.seller-performance-heading p,
+.seller-personal-heading p {
+  margin-top: 4px;
+  color: #707a89;
+  font-size: 12px;
+}
+.performance-alert-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  color: #a51c28;
+  font-size: 11px;
+  font-weight: 750;
+}
+.seller-performance-segments {
+  gap: 14px;
+  padding: 16px;
+  background: #f6f7f9;
+}
+.seller-performance-segment {
+  padding: 18px;
+  border: 1px solid #e9ecf0;
+  border-radius: 13px;
+  background: #fff;
+}
+.seller-performance-segment header {
+  margin-bottom: 18px;
+}
+.seller-performance-segment h3 {
+  margin-top: 6px;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.seller-performance-segment header p {
+  margin-top: 4px;
+  color: #748091;
+}
+.performance-evolution-heading {
+  margin-bottom: 11px;
+}
+.performance-evolution-heading > span {
+  color: #667183;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.performance-evolution-heading > small {
+  display: none;
+}
+.seller-performance-metrics,
+.seller-personal-metrics {
+  gap: 11px;
+  background: transparent;
+}
+.performance-metric-card {
+  min-height: 184px;
+  padding: 17px;
+  border-color: #e8ebef;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgb(24 32 44 / 3%);
+}
+.performance-metric-topline {
+  min-height: 31px;
+  margin-bottom: 12px;
+}
+.performance-metric-topline > span {
+  color: #4c5767;
+  font-size: 12px;
+}
+.performance-metric-card > strong {
+  font-size: clamp(20px, 2vw, 25px);
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.performance-metric-card > small {
+  color: #727d8c;
+}
+.performance-metric-track {
+  display: block;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  background: #edf0f3;
+  appearance: none;
+  -webkit-appearance: none;
+  accent-color: #343e4c;
+}
+.performance-metric-track::-webkit-progress-bar {
+  border-radius: 999px;
+  background: #edf0f3;
+}
+.performance-metric-track::-webkit-progress-value {
+  border-radius: 999px;
+  background: #313a48;
+  transition: width 240ms ease;
+}
+.performance-metric-track::-moz-progress-bar {
+  border-radius: 999px;
+  background: #313a48;
+}
+.performance-metric-card > p {
+  min-height: 16px;
+  color: #596576;
+  font-size: 11px;
+}
+.performance-metric-alert {
+  border-color: #edc2c6;
+  background: #fffafa;
+  box-shadow: 0 4px 16px rgb(174 35 47 / 6%);
+}
+.performance-metric-alert .performance-metric-card > p,
+.performance-metric-alert > p {
+  color: #a51c28;
+  font-weight: 700;
+}
+.performance-metric-alert .performance-metric-track::-webkit-progress-value,
+.performance-metric-alert .performance-metric-track::-moz-progress-bar {
+  background: #cf2635;
+}
+.performance-metric-alert .performance-metric-track {
+  accent-color: #cf2635;
+}
+.performance-alert-release {
+  border-color: #e7c4c7;
+  color: #9e2731;
+}
+.performance-target-only {
+  min-height: 112px;
+  align-content: center;
+  padding: 17px;
+  border: 1px solid #e8ebef;
+  border-radius: 12px;
+  background: #fafbfc;
+}
+.performance-target-only p {
+  color: #7c8694;
+  font-size: 10px;
+}
+.target-panel {
+  padding: 19px 22px;
+  border-radius: 14px;
+}
+.target-panel .panel-heading h2 {
+  font-size: 15px;
+}
+.target-panel .panel-heading p {
+  font-size: 11px;
+}
+.target-edit-prompt {
+  justify-content: flex-start;
+  min-height: 58px;
+  padding: 13px 0 0;
+}
+.target-prompt-indicator {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: #f0f2f5;
+  color: #4d5868;
+}
+.target-edit-prompt p {
+  display: grid;
+  gap: 3px;
+  color: #28313e;
+}
+.target-edit-prompt p strong {
+  font-size: 12px;
+}
+.target-edit-prompt p small {
+  color: #707b8b;
+  font-size: 11px;
+}
+.alert-configuration-panel {
+  margin-bottom: 14px;
+  padding: 0 18px;
+  border-radius: 14px;
+}
+.master-dialog.target-history-dialog {
+  width: 760px !important;
+  max-width: calc(100vw - 32px) !important;
+}
+.alert-configuration-summary {
+  display: flex;
+  min-height: 67px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.alert-configuration-summary::-webkit-details-marker {
+  display: none;
+}
+.alert-configuration-description {
+  margin-left: auto;
+  color: #737e8e;
+  font-size: 11px;
+}
+.alert-configuration-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 11px;
+}
+.alert-configuration-title > i {
+  display: grid;
+  width: 35px;
+  height: 35px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: #f1f3f6;
+  color: #303947;
+}
+.alert-configuration-title > span {
+  display: grid;
+  gap: 3px;
+}
+.alert-configuration-title strong {
+  color: #252d39;
+  font-size: 13px;
+}
+.alert-configuration-title small {
+  color: #737e8e;
+  font-size: 11px;
+}
+.alert-configuration-toggle {
+  flex: 0 0 auto;
+  color: #566173;
+  font-size: 11px;
+  font-weight: 750;
+}
+.alert-configuration-panel[open] .alert-configuration-toggle::after {
+  content: 'Fechar';
+}
+.alert-configuration-panel:not([open]) .alert-configuration-toggle::after {
+  content: 'Abrir';
+}
+.alert-configuration-toggle {
+  font-size: 0;
+}
+.alert-configuration-toggle::after {
+  font-size: 11px;
+}
+.alert-configuration-body {
+  padding: 0 0 18px;
+  border-top: 1px solid #eef0f3;
+}
+.alert-config-content {
+  padding-top: 17px;
+  gap: 17px;
+}
+.alert-master-switch {
+  align-items: center;
+  padding: 13px 15px;
+  border-color: #e8ebef;
+  border-radius: 11px;
+  background: #fafbfc;
+}
+.alert-configuration-panel .alert-master-switch,
+.alert-configuration-panel .alert-monitor-option {
+  flex-direction: row;
+  align-items: center;
+}
+.alert-master-switch input,
+.alert-monitor-option input {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  flex: 0 0 18px;
+  padding: 0;
+  border: 0;
+  accent-color: #28313e;
+}
+.alert-master-switch small {
+  max-width: 620px;
+}
+.alert-config-help {
+  padding: 10px 12px;
+  border-left: 2px solid #cbd1d9;
+  background: #f7f8fa;
+  font-size: 11px;
+}
+.alert-monitor-option {
+  align-items: center;
+  min-height: 52px;
+  border-color: #e8ebef;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 11px;
+}
+.seller-personal-performance {
+  margin: 16px 0;
+}
+.seller-personal-heading {
+  min-height: 90px;
+}
+.seller-personal-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 15px;
+  gap: 11px;
+}
+.seller-personal-metrics > .performance-metric-card {
+  min-height: 184px;
+}
+.seller-adhesion-target {
+  min-height: 112px;
+  padding: 17px;
+  border: 1px solid #e8ebef;
+  border-radius: 12px;
+  background: #fafbfc;
+}
+.seller-adhesion-target small {
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.seller-adhesion-target strong {
+  font-size: 17px;
+}
+.seller-adhesion-target .adhesion-target-note {
+  color: #87909d;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+@media (max-width: 767px) {
+  .target-selection-panel {
+    padding: 16px;
+  }
+  .team-performance-filter {
+    align-items: flex-start;
+  }
+  .team-performance-filter nav {
+    width: 100%;
+  }
+  .seller-performance-heading,
+  .seller-personal-heading {
+    padding: 17px;
+  }
+  .seller-performance-segments {
+    grid-template-columns: 1fr;
+    padding: 11px;
+    gap: 10px;
+  }
+  .seller-performance-segment {
+    padding: 14px;
+  }
+  .seller-performance-metrics,
+  .seller-personal-metrics {
+    grid-template-columns: 1fr;
+    padding: 11px;
+    gap: 9px;
+  }
+  .seller-performance-segment .seller-performance-metrics {
+    padding: 0;
+  }
+  .performance-metric-card,
+  .seller-personal-metrics > .performance-metric-card {
+    min-height: 0;
+    padding: 15px;
+  }
+  .performance-metric-card > strong {
+    font-size: 22px;
+  }
+  .alert-configuration-panel {
+    padding-inline: 13px;
+  }
+  .alert-configuration-summary {
+    min-height: 69px;
+  }
+  .alert-configuration-description {
+    display: none;
+  }
+  .alert-configuration-title small {
+    line-height: 1.35;
+  }
+  .target-panel {
+    padding: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .performance-metric-track::-webkit-progress-value,
+  .team-performance-filter button {
+    transition: none;
+  }
+}
