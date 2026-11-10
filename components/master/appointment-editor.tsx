@@ -211,13 +211,14 @@ export function AppointmentEditor({
       return;
     }
     if (
-      isOpportunity &&
-      selectedOwner?.role !== 'VENDEDOR' &&
-      user.role === 'ADMIN'
-    ) {
-      setError('Escolha um vendedor responsável pela oportunidade.');
-      return;
-    }
+  isOpportunity &&
+  user.role === 'ADMIN' &&
+  selectedOwner?.role !== 'VENDEDOR' &&
+  selectedOwner?.role !== 'ADMIN'
+) {
+  setError('Escolha um responsável válido para a oportunidade.');
+  return;
+}
     if (reasonRequired && a?.status !== status) {
       setConfirmation('save');
       return;
@@ -321,6 +322,7 @@ export function AppointmentEditor({
                             (t.active || t.id === owner) &&
                             (!isOpportunity ||
                               t.role === 'VENDEDOR' ||
+                              t.role === 'ADMIN' ||
                               t.id === a?.owner_id),
                         )
                         .map((t) => ({
@@ -469,26 +471,9 @@ export function AppointmentEditor({
                       id="appointment-opportunity"
                       checked={isOpportunity}
                       disabled={commercialOutcomeLocked}
-                      onCheckedChange={(checked) => {
-                        const next = checked === true;
-                        setIsOpportunity(next);
-                        if (
-                          next &&
-                          user.role === 'ADMIN' &&
-                          selectedOwner?.role !== 'VENDEDOR'
-                        ) {
-                          const seller = team.find(
-                            (person) =>
-                              person.role === 'VENDEDOR' &&
-                              person.active &&
-                              profileAreas(person).length,
-                          );
-                          if (seller) {
-                            setOwner(seller.id);
-                            setCategory(AREA_LABEL[profileAreas(seller)[0]]);
-                          }
-                        }
-                      }}
+                     onCheckedChange={(checked) => {
+  setIsOpportunity(checked === true);
+}}
                     />
                     <span>
                       <strong>Oportunidade</strong>

@@ -441,7 +441,7 @@ export async function listTargets(
                 count(*) FILTER (
                   WHERE a.opportunity_stage='PERDA'
                 )::int AS lost_contracts
-         FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role='VENDEDOR'
+         FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role IN ('VENDEDOR','ADMIN')
          WHERE a.deleted_at IS NULL AND a.is_opportunity
            AND a.opportunity_stage IN ('GANHO','PERDA')
            AND opportunity_closed_at >= $1::date
@@ -1211,7 +1211,7 @@ export async function commercialSummary(
     const conditions = [
       'a.is_opportunity',
       'a.deleted_at IS NULL',
-      "p.role='VENDEDOR'",
+      "p.role IN ('VENDEDOR','ADMIN')",
       "a.opportunity_stage IN ('GANHO','PERDA')",
       'a.opportunity_closed_at >= $1::date',
       'a.opportunity_closed_at < $2::date',
