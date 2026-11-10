@@ -321,6 +321,7 @@ export function AppointmentEditor({
                             (t.active || t.id === owner) &&
                             (!isOpportunity ||
                               t.role === 'VENDEDOR' ||
+                              t.role === 'ADMIN' ||
                               t.id === a?.owner_id),
                         )
                         .map((t) => ({
