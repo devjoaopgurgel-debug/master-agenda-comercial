@@ -176,15 +176,11 @@ export async function saveAppointment(
           400,
           'O responsável não possui acesso à área comercial escolhida.',
         );
-    if (
-  data.is_opportunity &&
-  owner.role !== 'VENDEDOR' &&
-  owner.role !== 'ADMIN'
-)
-  throw new HttpError(
-    400,
-    'Escolha um responsável válido pela oportunidade.',
-  );
+         if (data.is_opportunity && owner.role !== 'VENDEDOR')
+        throw new HttpError(
+          400,
+          'Escolha um VENDEDOR responsável pela oportunidade.',
+        );
       const overlap = (
         await tx.query<{ id: string }>(
           `SELECT id FROM appointments WHERE owner_id=$1 AND deleted_at IS NULL AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
