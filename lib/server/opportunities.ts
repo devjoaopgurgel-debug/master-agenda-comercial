@@ -94,11 +94,8 @@ export async function deleteOpportunity(user: Profile, id: string, input: unknow
             version=version+1,updated_at=now()
         WHERE id=$1`, [id]);
     }
-    await tx.query(`INSERT INTO appointment_history
-      (appointment_id,actor_id,actor_name,action,changes)
-      VALUES($1,$2,$3,'Retirou oportunidade do Funil',
-        jsonb_build_object('reason',$4::text,'agenda_preservada',true))`,
-      [id,user.id,user.name,data.reason]);
+    // O gatilho record_appointment_change cria a trilha de auditoria.
+    // master_app não possui INSERT direto em appointment_history por segurança.
     return {ok:true,agenda_preservada:true};
   }, true);
 }
