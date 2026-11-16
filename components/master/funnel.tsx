@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   LoaderCircle,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import {
   Dialog,
@@ -78,6 +79,10 @@ export function Funnel({
     appointment: Appointment;
     stage: 'GANHO' | 'PERDA';
   } | null>(null);
+  const [deleteChoice, setDeleteChoice] = useState<Appointment | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const won = rows.filter((row) => row.opportunity_stage === 'GANHO');
   const lost = rows.filter((row) => row.opportunity_stage === 'PERDA');
   const negotiating = rows.filter((row) =>
@@ -306,6 +311,21 @@ export function Funnel({
                       }))}
                       className="stage-picker"
                     />
+                    {(user.role === 'ADMIN' ||
+                      (appointment.owner_id === user.id && !['GANHO', 'PERDA'].includes(stage))) && (
+                      <button
+                        type="button"
+                        className="text-button danger-text"
+                        aria-label={`Excluir oportunidade de ${appointment.client}`}
+                        onClick={() => {
+                          setDeleteChoice(appointment);
+                          setDeleteReason('');
+                          setDeleteError('');
+                        }}
+                      >
+                        <Trash2 size={15} /> Excluir
+                      </button>
+                    )}
                   </article>
                 ))}
                 {!stageRows.length && (
@@ -318,6 +338,68 @@ export function Funnel({
           );
         })}
       </div>
+      {deleteChoice && (
+        <Dialog open onOpenChange={(open) => !open && !deleting && setDeleteChoice(null)}>
+          <DialogContent className="master-dialog reason-dialog">
+            <DialogTitle>Excluir oportunidade do Funil?</DialogTitle>
+            <DialogDescription>
+              {deleteChoice.client} · {deleteChoice.category}. O registro sairá do Funil,
+              mas o histórico será preservado. Compromissos vinculados continuam na Agenda,
+              apenas sem o vínculo comercial.
+              {deleteChoice.record_kind === 'APPOINTMENT' &&
+                ' Este registro antigo continuará aparecendo na Agenda.'}
+            </DialogDescription>
+            <form onSubmit={async (event) => {
+              event.preventDefault();
+              if (deleteChoice.opportunity_stage === 'GANHO' && deleteReason.trim().length < 3) {
+                setDeleteError('Informe uma justificativa para excluir uma venda ganha.');
+                return;
+              }
+              setDeleting(true);
+              setDeleteError('');
+              try {
+                await api(`/api/opportunities/${deleteChoice.id}`, {
+                  method: 'DELETE',
+                  body: JSON.stringify({
+                    confirmed: true,
+                    version: deleteChoice.version,
+                    reason: deleteReason.trim(),
+                  }),
+                });
+                setDeleteChoice(null);
+                onReload();
+                onMessage('Oportunidade retirada do Funil. Histórico e Agenda preservados.');
+              } catch (error) {
+                setDeleteError(error instanceof Error ? error.message : 'Não foi possível excluir.');
+              } finally {
+                setDeleting(false);
+              }
+            }}>
+              <label>
+                Justificativa {deleteChoice.opportunity_stage === 'GANHO' ? '*' : '(opcional)'}
+                <textarea
+                  value={deleteReason}
+                  onChange={(event) => setDeleteReason(event.target.value)}
+                  required={deleteChoice.opportunity_stage === 'GANHO'}
+                  minLength={deleteChoice.opportunity_stage === 'GANHO' ? 3 : undefined}
+                  maxLength={2000}
+                  rows={3}
+                  placeholder="Motivo da exclusão"
+                />
+              </label>
+              {deleteError && <p className="alert error" role="alert">{deleteError}</p>}
+              <div className="editor-actions">
+                <button className="secondary" type="button" disabled={deleting}
+                  onClick={() => setDeleteChoice(null)}>Cancelar</button>
+                <button className="danger-button" disabled={deleting ||
+                  (deleteChoice.opportunity_stage === 'GANHO' && deleteReason.trim().length < 3)}>
+                  {deleting ? 'Excluindo…' : 'Confirmar exclusão'}
+                </button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
       {pending && (
         <OpportunityStageDialog
           appointment={pending.appointment}
