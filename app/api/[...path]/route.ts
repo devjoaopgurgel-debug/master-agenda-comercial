@@ -24,6 +24,7 @@ import {
 } from '@/lib/server/team';
 import { asUser } from '@/lib/server/db';
 import { getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
+import { commercialDashboard } from '@/lib/server/business-intelligence';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -196,6 +197,8 @@ async function handler(request: Request, context: Context) {
         method === 'DELETE'
       )
         result = await releasePerformanceAlert(user, path[1]);
+      else if (key === 'commercial/dashboard' && method === 'GET')
+        result = await commercialDashboard(user, url.searchParams);
       else if (key === 'commercial/report' && method === 'GET')
         result = await commercialSummary(user, url.searchParams);
       else if (key === 'commercial/csv' && method === 'GET') {

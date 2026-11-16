@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { database, asUser, closeDatabase } from '../lib/server/db';
 import { getOpportunity, saveOpportunity } from '../lib/server/opportunities';
+import { commercialDashboard } from '../lib/server/business-intelligence';
 import {
   saveAppointment,
   listAppointments,
@@ -3008,4 +3009,94 @@ void test('changing linked appointment owner or area requires explicit compatibl
   assert.equal(preserved.owner_id,commercialAdmin.id);
   assert.equal(preserved.category,'Casamento');
   assert.equal(preserved.version,deal.version);
+});
+
+void test('BI dashboard counts independent deals once, includes commercial ADMINs and separates creation, closure and activity dates', async () => {
+  const db=await database();
+  const people:Profile[]=[];
+  for(const role of ['ADMIN','VENDEDOR','VENDEDOR']){
+    people.push((await db.query<Profile>(`INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+      VALUES($1,$2,'test-fixture-not-a-login',$3,'CASAMENTO') RETURNING id,name,role,active,status,commercial_area`,
+      [`BI ${role}`,`${token()}@bi.test`,role])).rows[0]);
+  }
+  const [manager,agent,third]=people;
+  const adminDeal=await saveOpportunity(manager,{client:'Admin comercial BI',category:'Casamento',owner_id:manager.id,opportunity_value:100});
+  const sellerDeal=await saveOpportunity(agent,{client:'Vendedor BI',category:'Casamento',owner_id:agent.id,opportunity_value:200});
+  const openDeal=await saveOpportunity(agent,{client:'Aberta BI',category:'Casamento',owner_id:agent.id,opportunity_value:50});
+  await changeOpportunityStage(manager,adminDeal.id,{stage:'GANHO',value:100,version:adminDeal.version});
+  await changeOpportunityStage(agent,sellerDeal.id,{stage:'GANHO',value:200,version:sellerDeal.version});
+  await db.query(`UPDATE appointments SET created_at='2026-08-20 12:00-03',opportunity_closed_at='2026-09-02 12:00-03' WHERE id=$1`,[adminDeal.id]);
+  await db.query(`UPDATE appointments SET created_at='2026-09-01 12:00-03',opportunity_closed_at='2026-09-03 12:00-03' WHERE id=$1`,[sellerDeal.id]);
+  await db.query(`UPDATE appointments SET created_at='2026-09-02 12:00-03',updated_at='2026-09-02 12:00-03' WHERE id=$1`,[openDeal.id]);
+  for(const day of ['20','21'])await saveAppointment(agent,{...base,owner_id:agent.id,category:'Casamento',opportunity_id:sellerDeal.id,
+    starts_at:`2026-09-${day}T09:00:00-03:00`,ends_at:`2026-09-${day}T10:00:00-03:00`});
+  await saveTarget(manager,agent.id,{year:2026,month:9,
+    formatura:{adhesions_target:10,contracts_target:3,revenue_target:300,version:null},corporate_social:{revenue_target:200,version:null}});
+  const query=new URLSearchParams({from:'2026-09-01',to:'2026-09-30'});
+  // Owner slice gives deterministic assertions independent of previous fixtures.
+  const personal=await commercialDashboard(manager,new URLSearchParams({...Object.fromEntries(query),scope:'personal'}));
+  assert.equal(personal.totals.created,0);
+  assert.equal(personal.totals.won,1);
+  assert.equal(personal.totals.won_value,100);
+  assert.equal(personal.owners[0].id,manager.id);
+  const own=await commercialDashboard(agent,query);
+  assert.equal(own.totals.created,2);
+  assert.equal(own.totals.open,1);
+  assert.equal(own.totals.won,1);
+  assert.equal(own.totals.activities,2);
+  assert.equal(own.totals.won_value,200);
+  assert.equal(own.totals.conversion,100);
+  assert.equal(own.totals.target,500);
+  assert.deepEqual(own.owners,[]);
+  assert(own.stale.every(d=>d.owner===agent.name));
+  assert.equal(own.timeline[0].created,2);
+  assert.equal(own.timeline[0].won,1);
+  assert.equal(own.timeline[0].activities,2);
+  assert(own.target_segments.every(t=>t.seller_id===agent.id));
+  await assert.rejects(commercialDashboard(agent,new URLSearchParams({...Object.fromEntries(query),owner:manager.id})),{status:403});
+  const empty=await commercialDashboard(third,query);
+  assert.equal(empty.totals.created,0);
+  assert.equal(empty.totals.won,0);
+  assert.equal(empty.totals.target,null);
+  assert.equal(empty.totals.conversion,null);
+  const disallowed=await commercialDashboard(agent,new URLSearchParams({...Object.fromEntries(query),category:'Formatura'}));
+  assert.equal(disallowed.totals.won_value,0);
+  const category=await commercialDashboard(agent,new URLSearchParams({...Object.fromEntries(query),category:'Casamento'}));
+  assert.equal(category.totals.target,null);
+  const stage=await commercialDashboard(agent,new URLSearchParams({...Object.fromEntries(query),stage:'GANHO'}));
+  assert.equal(stage.totals.created,1);
+  assert.equal(stage.totals.activities,2);
+  assert.equal(stage.totals.target,null);
+  const opened=await commercialDashboard(agent,new URLSearchParams({...Object.fromEntries(query),status:'OPEN'}));
+  assert.equal(opened.totals.open,1);
+  assert.equal(opened.totals.won,0);
+  await assert.rejects(commercialDashboard(agent,new URLSearchParams({from:'2026-10-01',to:'2026-09-01'})));
+  const team=await commercialDashboard(manager,query);
+  assert(team.owners.some(p=>p.id===manager.id&&p.won===1));
+  assert.equal(team.owners.reduce((sum,p)=>sum+p.value,0),team.totals.won_value);
+});
+
+void test('Meu Dia calendar query includes today and future pending activities while preserving seller isolation', async () => {
+  const db=await database();
+  const actor=(await db.query<Profile>(`INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+    VALUES('Meu Dia QA','my-day@test.local','test-not-a-login','VENDEDOR','CASAMENTO')
+    RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  const today=dateKey();
+  const nextDate=new Date(`${today}T12:00:00-03:00`);nextDate.setUTCDate(nextDate.getUTCDate()+2);
+  const future=dateKey(nextDate);
+  const current=await saveAppointment(actor,{...base,owner_id:actor.id,category:'Casamento',
+    starts_at:`${today}T09:00:00-03:00`,ends_at:`${today}T10:00:00-03:00`});
+  const next=await saveAppointment(actor,{...base,owner_id:actor.id,category:'Casamento',type:'Reunião',
+    starts_at:`${future}T09:00:00-03:00`,ends_at:`${future}T10:00:00-03:00`});
+  const opportunity=await saveOpportunity(actor,{client:'Sem agenda QA',owner_id:actor.id,category:'Casamento'});
+  const personal=await listAppointments(actor,new URLSearchParams());
+  assert.deepEqual(new Set(personal.map(a=>a.id)),new Set([current.id,next.id]));
+  assert(personal.every(a=>a.owner_id===actor.id && a.status==='PENDENTE'));
+  assert(!personal.some(a=>a.id===opportunity.id));
+  const team=await listAppointments(commercialAdmin,new URLSearchParams());
+  assert(team.some(a=>a.id===current.id));
+  assert(team.some(a=>a.id===next.id));
+  assert(!team.some(a=>a.id===opportunity.id));
+  await deleteAppointment(actor,next.id,{confirmed:true});
+  assert(!(await listAppointments(actor,new URLSearchParams())).some(a=>a.id===next.id));
 });

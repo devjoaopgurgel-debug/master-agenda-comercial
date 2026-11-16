@@ -41,6 +41,7 @@ import {
 } from '@/components/ui/dialog';
 import { Brand } from './brand';
 import { Picker, api } from './shared';
+import { CommercialDashboard } from './commercial-dashboard';
 import { Dashboard } from './dashboard';
 import { CalendarView } from './calendar-view';
 import { AppointmentEditor } from './appointment-editor';
@@ -95,8 +96,9 @@ export function Workspace({
       ? [...CATEGORIES]
       : userAreas.map((area) => AREA_LABEL[area]);
   const isHome = section === 'painel' || section === 'inicio';
+  const [homeView, setHomeView] = useState<'day' | 'intelligence'>('day');
   const appointmentContext =
-    isHome || section === 'agenda' || section === 'funil';
+    section === 'agenda' || section === 'funil';
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [category, setCategory] = useState('');
@@ -193,6 +195,7 @@ export function Workspace({
     };
   }, [
     appointmentContext,
+    isHome,
     category,
     owner,
     type,
@@ -659,12 +662,39 @@ export function Workspace({
           ) : (
             <>
               {isHome && (
-                <Dashboard
-                  appointments={appointments}
+                <>
+                  <div className="home-view-toolbar">
+                    <div className="home-view-tabs" role="tablist" aria-label="Visões da página inicial">
+                      <button id="home-day-tab" role="tab" aria-selected={homeView === 'day'}
+                        aria-controls="home-day-panel" onClick={() => setHomeView('day')}>Meu Dia</button>
+                      <button id="home-intelligence-tab" role="tab" aria-selected={homeView === 'intelligence'}
+                        aria-controls="home-intelligence-panel" onClick={() => setHomeView('intelligence')}>Inteligência Comercial</button>
+                    </div>
+                    <div className="home-day-shortcuts">
+                      <Link href="/agenda" className="secondary"><CalendarDays size={16} /> Abrir Agenda</Link>
+                      <button className="primary" onClick={() => create()}><Plus size={16} /> Novo compromisso</button>
+                      <button className="secondary" onClick={() => create(dateKey(), true)}><Plus size={16} /> Nova oportunidade</button>
+                    </div>
+                  </div>
+                  {homeView === 'day' ? (
+                    <section id="home-day-panel" role="tabpanel" aria-labelledby="home-day-tab">
+                      <Dashboard appointments={appointments} user={user}
+                        onOpen={appointment => {setCreateAsOpportunity(false);setEditor(appointment);}}
+                        onCreate={() => create()} />
+                    </section>
+                  ) : (
+                    <section id="home-intelligence-panel" role="tabpanel" aria-labelledby="home-intelligence-tab">
+                <CommercialDashboard
+                  key={revision}
                   user={user}
-                  onOpen={setEditor}
-                  onCreate={() => create()}
+                  team={team}
+                  onOpen={id => {void api<{opportunity:Appointment}>(`/api/opportunities/${id}`)
+                    .then(result => {setCreateAsOpportunity(true);setEditor(result.opportunity);})
+                    .catch(e=>setToast(e.message));}}
                 />
+                    </section>
+                  )}
+                </>
               )}
               {section === 'agenda' && (
                 <CalendarView
@@ -679,7 +709,7 @@ export function Workspace({
                   user={user}
                   category={category}
                   onCategory={setCategory}
-                  onOpen={setEditor}
+                  onOpen={a => {setCreateAsOpportunity(true);setEditor(a);}}
                   onCreate={() => create(dateKey(), true)}
                   onReload={reload}
                   onMessage={setToast}
