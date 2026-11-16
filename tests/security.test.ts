@@ -3137,7 +3137,7 @@ void test('somente ADMIN pode excluir negócio fechado e GANHO exige justificati
   await assert.rejects(deleteOpportunity(seller,deal.id,{confirmed:true,version:won.version,reason:'Erro'}),{status:403});
   await assert.rejects(deleteOpportunity(commercialAdmin,deal.id,{confirmed:true,version:won.version,reason:''}),{status:400});
   await deleteOpportunity(commercialAdmin,deal.id,{confirmed:true,version:won.version,reason:'Venda lançada em duplicidade'});
-  await assert.rejects(getOpportunity(admin,deal.id),{status:404});
+  await assert.rejects(getOpportunity(commercialAdmin,deal.id),{status:404});
 });
 
 void test('excluir do Funil registro legado preserva compromisso original na Agenda', async () => {
