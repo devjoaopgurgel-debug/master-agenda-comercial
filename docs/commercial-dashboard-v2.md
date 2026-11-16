@@ -54,12 +54,22 @@ responsáveis, funil clicável, distribuição, meta × valor ganho e atividades
 Filtros automáticos: hoje, semana, mês, trimestre, ano, personalizado, responsável,
 área, situação e etapa. Estados de loading/erro e ausência real de dados.
 
-84 testes em memória aprovados. Lint, typecheck e build aprovados.
+86 testes em memória aprovados após a revisão de Meu Dia e dos vínculos. Lint, typecheck e build aprovados.
 Navegação local isolada ADMIN e VENDEDOR em 1366×768 e 390×844, sem overflow
 horizontal e sem erros relevantes de console. Verificados filtros de período,
 etapa, visão pessoal, redirecionamento de vendedor fora de /acompanhamento,
 formulário do Funil sem data/hora e opção da Agenda desmarcada por padrão.
 Preview sem registros comerciais; cenários preenchidos cobertos nos testes.
+
+## Revisão: preservação de Meu Dia
+
+A página inicial abre em **Meu Dia**, reutilizando `Dashboard`: agenda de hoje,
+próximos compromissos, pendências e resumos semanais, com atalhos para Agenda e
+novo compromisso. A segunda aba **Inteligência Comercial** mantém todo o BI e a
+alternância equipe/pessoal do ADMIN. O workspace busca `/api/appointments` também
+na página inicial, sem os filtros do BI; oportunidades independentes e atividades
+arquivadas ficam fora da Agenda pelo serviço existente. RLS mantém o escopo do
+VENDEDOR. Alterações salvas recarregam os compromissos e a inteligência comercial.
 
 ## Riscos e aplicação
 

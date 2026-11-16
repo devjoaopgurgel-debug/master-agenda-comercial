@@ -3075,3 +3075,28 @@ void test('BI dashboard counts independent deals once, includes commercial ADMIN
   assert(team.owners.some(p=>p.id===manager.id&&p.won===1));
   assert.equal(team.owners.reduce((sum,p)=>sum+p.value,0),team.totals.won_value);
 });
+
+void test('Meu Dia calendar query includes today and future pending activities while preserving seller isolation', async () => {
+  const db=await database();
+  const actor=(await db.query<Profile>(`INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+    VALUES('Meu Dia QA','my-day@test.local','test-not-a-login','VENDEDOR','CASAMENTO')
+    RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  const today=dateKey();
+  const nextDate=new Date(`${today}T12:00:00-03:00`);nextDate.setUTCDate(nextDate.getUTCDate()+2);
+  const future=dateKey(nextDate);
+  const current=await saveAppointment(actor,{...base,owner_id:actor.id,category:'Casamento',
+    starts_at:`${today}T09:00:00-03:00`,ends_at:`${today}T10:00:00-03:00`});
+  const next=await saveAppointment(actor,{...base,owner_id:actor.id,category:'Casamento',type:'Reunião',
+    starts_at:`${future}T09:00:00-03:00`,ends_at:`${future}T10:00:00-03:00`});
+  const opportunity=await saveOpportunity(actor,{client:'Sem agenda QA',owner_id:actor.id,category:'Casamento'});
+  const personal=await listAppointments(actor,new URLSearchParams());
+  assert.deepEqual(new Set(personal.map(a=>a.id)),new Set([current.id,next.id]));
+  assert(personal.every(a=>a.owner_id===actor.id && a.status==='PENDENTE'));
+  assert(!personal.some(a=>a.id===opportunity.id));
+  const team=await listAppointments(commercialAdmin,new URLSearchParams());
+  assert(team.some(a=>a.id===current.id));
+  assert(team.some(a=>a.id===next.id));
+  assert(!team.some(a=>a.id===opportunity.id));
+  await deleteAppointment(actor,next.id,{confirmed:true});
+  assert(!(await listAppointments(actor,new URLSearchParams())).some(a=>a.id===next.id));
+});
