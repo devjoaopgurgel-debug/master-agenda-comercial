@@ -3133,25 +3133,25 @@ void test('somente ADMIN pode excluir negócio fechado e GANHO exige justificati
   const deal = await saveOpportunity(seller,{
     client:'Ganho bloqueado QA',owner_id:seller.id,category:'Casamento',opportunity_value:1200,
   });
-  const won = await changeOpportunityStage(admin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
+  const won = await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
   await assert.rejects(deleteOpportunity(seller,deal.id,{confirmed:true,version:won.version,reason:'Erro'}),{status:403});
-  await assert.rejects(deleteOpportunity(admin,deal.id,{confirmed:true,version:won.version,reason:''}),{status:400});
-  await deleteOpportunity(admin,deal.id,{confirmed:true,version:won.version,reason:'Venda lançada em duplicidade'});
+  await assert.rejects(deleteOpportunity(commercialAdmin,deal.id,{confirmed:true,version:won.version,reason:''}),{status:400});
+  await deleteOpportunity(commercialAdmin,deal.id,{confirmed:true,version:won.version,reason:'Venda lançada em duplicidade'});
   await assert.rejects(getOpportunity(admin,deal.id),{status:404});
 });
 
 void test('excluir do Funil registro legado preserva compromisso original na Agenda', async () => {
-  const legacy = await saveAppointment(admin,{
+  const legacy = await saveAppointment(commercialAdmin,{
     ...base,owner_id:seller.id,category:'Casamento',is_opportunity:true,opportunity_value:550,
     starts_at:'2032-05-02T09:00:00-03:00',ends_at:'2032-05-02T10:00:00-03:00',
   });
   assert.equal(legacy.record_kind,'APPOINTMENT');
-  const outcome = await deleteOpportunity(admin,legacy.id,{confirmed:true,version:legacy.version});
+  const outcome = await deleteOpportunity(commercialAdmin,legacy.id,{confirmed:true,version:legacy.version});
   assert.equal(outcome.agenda_preservada,true);
-  const kept = (await getAppointment(admin,legacy.id)).appointment;
+  const kept = (await getAppointment(commercialAdmin,legacy.id)).appointment;
   assert.equal(kept.is_opportunity,false);
   assert.equal(kept.record_kind,'APPOINTMENT');
   assert.equal(kept.opportunity_stage,null);
-  assert((await listAppointments(admin,new URLSearchParams())).some(a=>a.id===legacy.id));
-  assert(!(await listAppointments(admin,new URLSearchParams({opportunity:'true'}))).some(a=>a.id===legacy.id));
+  assert((await listAppointments(commercialAdmin,new URLSearchParams())).some(a=>a.id===legacy.id));
+  assert(!(await listAppointments(commercialAdmin,new URLSearchParams({opportunity:'true'}))).some(a=>a.id===legacy.id));
 });
