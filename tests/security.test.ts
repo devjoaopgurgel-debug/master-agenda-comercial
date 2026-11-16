@@ -3123,9 +3123,10 @@ void test('excluir oportunidade independente desvincula atividades sem apagar Ag
     'SELECT deleted_at,deleted_by FROM appointments WHERE id=$1',[deal.id])).rows[0];
   assert(archived.deleted_at);
   assert.equal(archived.deleted_by,seller.id);
-  const audit = (await db.query<{action:string}>(
-    "SELECT action FROM appointment_history WHERE appointment_id=$1 AND action='Retirou oportunidade do Funil'",[deal.id])).rows;
+  const audit = (await db.query<{action:string;changes:Record<string,unknown>}>(
+    "SELECT action,changes FROM appointment_history WHERE appointment_id=$1 AND action='Excluiu o compromisso'",[deal.id])).rows;
   assert.equal(audit.length,1);
+  assert('deleted_at' in audit[0].changes);
 });
 
 void test('somente ADMIN pode excluir negócio fechado e GANHO exige justificativa', async () => {
