@@ -23,7 +23,7 @@ import {
   archiveMember,
 } from '@/lib/server/team';
 import { asUser } from '@/lib/server/db';
-import { getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
+import { deleteOpportunity, getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
 import { commercialDashboard } from '@/lib/server/business-intelligence';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
@@ -157,6 +157,8 @@ async function handler(request: Request, context: Context) {
         result = await getOpportunity(user, path[1]);
       else if (path[0] === 'opportunities' && path.length === 2 && method === 'PUT')
         result = await saveOpportunity(user, await body(), path[1]);
+      else if (path[0] === 'opportunities' && path.length === 2 && method === 'DELETE')
+        result = await deleteOpportunity(user, path[1], await body());
       else if (key === 'targets' && method === 'GET')
         result = await listTargets(
           user,
