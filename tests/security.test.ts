@@ -2,6 +2,7 @@ import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { database, asUser, closeDatabase } from '../lib/server/db';
+import { getOpportunity, saveOpportunity } from '../lib/server/opportunities';
 import {
   saveAppointment,
   listAppointments,
@@ -2715,9 +2716,8 @@ void test('seller commercial report is personal and does not expose ranking or t
   assert(report.sales.every((sale) => sale.owner_id === commercialSeller.id));
 });
 
-void test('ADMIN cannot leave a new commercial opportunity assigned to an administrator', async () => {
-  await assert.rejects(
-    saveAppointment(commercialAdmin, {
+void test('ADMIN can be a commercial opportunity owner without losing administrative access', async () => {
+  const opportunity = await saveAppointment(commercialAdmin, {
       ...base,
       client: 'Oportunidade sem vendedor',
       category: 'Corporativo',
@@ -2725,9 +2725,9 @@ void test('ADMIN cannot leave a new commercial opportunity assigned to an admini
       starts_at: '2026-12-08T09:00:00-03:00',
       ends_at: '2026-12-08T10:00:00-03:00',
       is_opportunity: true,
-    }),
-    { status: 400 },
-  );
+    });
+  assert.equal(opportunity.owner_id, commercialAdmin.id);
+  assert.equal(opportunity.is_opportunity, true);
 });
 
 void test('seller supports multiple relational areas and can work in either assigned area', async () => {
@@ -2844,7 +2844,9 @@ void test('a won sale cannot disappear without ADMIN and a justification', async
     reason: 'Venda anulada em conferência administrativa.',
     confirmed: true,
   });
-  assert(deleted.deleted_at);
+  assert.equal(deleted.deleted_at, null);
+  assert(deleted.agenda_archived_at);
+  assert.equal((await getOpportunity(commercialAdmin, wonOpportunity.id)).opportunity.opportunity_stage, 'GANHO');
 });
 
 void test('archiving a seller requires compatible reassignment, revokes sessions and preserves history', async () => {
@@ -2917,4 +2919,64 @@ void test('archiving a seller requires compatible reassignment, revokes sessions
     (await getAppointment(commercialAdmin, open.id)).appointment.owner_id,
     commercialOther.id,
   );
+});
+
+void test('independent opportunity supports multiple optional activities without duplicating sales', async () => {
+  const deal = await saveOpportunity(commercialAdmin, {
+    client:'Negociação independente QA', category:'Formatura',owner_id:commercialAdmin.id,
+    opportunity_value:1200,
+  });
+  assert.equal(deal.record_kind,'OPPORTUNITY');
+  assert.equal(deal.starts_at,null);
+  const calendar = await listAppointments(commercialAdmin,new URLSearchParams());
+  assert(!calendar.some(a=>a.id===deal.id));
+  const activity = await saveAppointment(commercialAdmin,{
+    ...base,owner_id:commercialAdmin.id,category:'Formatura',opportunity_id:deal.id,
+    starts_at:'2028-03-05T09:00:00-03:00',ends_at:'2028-03-05T10:00:00-03:00',
+  });
+  const second = await saveAppointment(commercialAdmin,{
+    ...base,owner_id:commercialAdmin.id,category:'Formatura',opportunity_id:deal.id,
+    starts_at:'2028-03-06T09:00:00-03:00',ends_at:'2028-03-06T10:00:00-03:00',
+  });
+  assert.equal(activity.is_opportunity,false);
+  assert.equal((await getOpportunity(commercialAdmin,deal.id)).activities.length,2);
+  const won = await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
+  assert.equal((await getAppointment(commercialAdmin,activity.id)).appointment.status,'PENDENTE');
+  await deleteAppointment(commercialAdmin,second.id,{confirmed:true});
+  assert.equal((await getOpportunity(commercialAdmin,deal.id)).opportunity.opportunity_stage,'GANHO');
+  const report = await commercialSummary(commercialAdmin,new URLSearchParams({mode:'year',year:dateKey().slice(0,4),owner:commercialAdmin.id}));
+  assert.equal(report.sales.filter(s=>s.id===won.id).length,1);
+  assert((await getOpportunity(commercialAdmin,deal.id)).history.length>=2);
+});
+
+void test('calendar can create an independent linked opportunity atomically and unlink without deleting it', async () => {
+  const a=await saveAppointment(commercialAdmin,{
+    ...base,owner_id:commercialAdmin.id,category:'Casamento',create_opportunity:true,opportunity_value:500,
+    starts_at:'2028-04-05T09:00:00-03:00',ends_at:'2028-04-05T10:00:00-03:00',
+  });
+  assert(a.opportunity_id);
+  assert.equal(a.is_opportunity,false);
+  const edited=await saveAppointment(commercialAdmin,{
+    ...a,starts_at:new Date(a.starts_at).toISOString(),ends_at:new Date(a.ends_at).toISOString(),opportunity_id:null,
+  },a.id);
+  assert.equal(edited.opportunity_id,null);
+  assert.equal((await getOpportunity(commercialAdmin,a.opportunity_id)).opportunity.opportunity_stage,'PROSPECCAO');
+});
+
+void test('independent opportunity APIs and RLS reject foreign UUIDs and unauthorized commercial areas', async () => {
+  const db=await database();
+  const actor=(await db.query<Profile>(`INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+    VALUES('Isolated deal seller','isolated-deal@test.local','not-a-login','VENDEDOR','CASAMENTO')
+    RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  const deal=await saveOpportunity(commercialAdmin,{client:'Privada QA',owner_id:commercialAdmin.id,category:'Casamento'});
+  await assert.rejects(getOpportunity(actor,deal.id),{status:404});
+  await assert.rejects(saveOpportunity(actor,{client:'Forjado QA',owner_id:commercialAdmin.id,category:'Casamento'}),{status:403});
+  await assert.rejects(saveOpportunity(actor,{client:'Área indevida',owner_id:actor.id,category:'Formatura'}),{status:403});
+  await assert.rejects(saveAppointment(actor,{...base,owner_id:actor.id,opportunity_id:deal.id,
+    starts_at:'2028-06-05T09:00:00-03:00',ends_at:'2028-06-05T10:00:00-03:00'}),{status:403});
+  await assert.rejects(asUser(actor,tx=>tx.query(`INSERT INTO appointments(client,category,type,owner_id,starts_at,ends_at,opportunity_id)
+    VALUES('UUID forjado','Casamento','Visita',$1,'2028-07-01 09:00-03','2028-07-01 10:00-03',$2)`,[actor.id,deal.id])));
+  const own=await saveOpportunity(actor,{client:'Própria QA',owner_id:actor.id,category:'Casamento'});
+  assert.equal((await getOpportunity(actor,own.id)).opportunity.id,own.id);
+  await assert.rejects(saveOpportunity(actor,{client:'Outra QA',owner_id:actor.id,category:'Casamento',version:deal.version},deal.id),{status:404});
 });

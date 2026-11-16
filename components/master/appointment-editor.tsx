@@ -42,6 +42,7 @@ export function AppointmentEditor({
   appointment: a,
   defaultDate,
   defaultOpportunity = false,
+  linkedOpportunity,
   onClose,
   onSaved,
   onDeleted,
@@ -51,25 +52,26 @@ export function AppointmentEditor({
   appointment?: Appointment;
   defaultDate: string;
   defaultOpportunity?: boolean;
+  linkedOpportunity?: Appointment;
   onClose: () => void;
   onSaved: () => void;
   onDeleted: () => void;
 }) {
   const defaultOwner =
-    a?.owner_id ||
+    a?.owner_id || linkedOpportunity?.owner_id ||
     (user.role === 'ADMIN'
       ? team.find((p) => p.role === 'VENDEDOR' && p.active)?.id || user.id
       : user.id);
   const defaultOwnerProfile = team.find(
     (profile) => profile.id === defaultOwner,
   );
-  const [client, setClient] = useState(a?.client || '');
+  const [client, setClient] = useState(a?.client || linkedOpportunity?.client || '');
   const [phone, setPhone] = useState(a?.phone || '');
   const initialOwnerAreas = defaultOwnerProfile
     ? profileAreas(defaultOwnerProfile)
     : profileAreas(user);
   const [category, setCategory] = useState<string>(
-    a?.category ||
+    a?.category || linkedOpportunity?.category ||
       (initialOwnerAreas[0] ? AREA_LABEL[initialOwnerAreas[0]] : CATEGORIES[0]),
   );
   const [type, setType] = useState<string>(a?.type || 'Visita');
@@ -86,8 +88,10 @@ export function AppointmentEditor({
   const [status, setStatus] = useState<Status>(a?.status || 'PENDENTE');
   const [reason, setReason] = useState(a?.reason || '');
   const [isOpportunity, setIsOpportunity] = useState(
-    a?.is_opportunity ?? defaultOpportunity,
+    a?.is_opportunity || !!a?.opportunity_id || !!linkedOpportunity || defaultOpportunity,
   );
+  const [opportunityId, setOpportunityId] = useState(a?.opportunity_id || linkedOpportunity?.id || '');
+  const [opportunityChoices, setOpportunityChoices] = useState<Appointment[]>([]);
   const [opportunityValue, setOpportunityValue] = useState(
     a?.opportunity_value == null ? '' : String(a.opportunity_value),
   );
@@ -98,6 +102,14 @@ export function AppointmentEditor({
   const [history, setHistory] = useState<History[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (!isOpportunity || a?.is_opportunity) return;
+    let current = true;
+    api<Appointment[]>('/api/appointments?opportunity=true')
+      .then(rows => {if(current)setOpportunityChoices(rows);})
+      .catch(e => {if(current)setError(e.message);});
+    return () => {current=false;};
+  }, [isOpportunity, a?.is_opportunity]);
   const [conflict, setConflict] = useState(false);
   const [override, setOverride] = useState(false);
   const [confirmation, setConfirmation] = useState<'discard' | 'save' | null>(
@@ -127,6 +139,7 @@ export function AppointmentEditor({
     status,
     reason,
     isOpportunity,
+    opportunityId,
     opportunityValue,
     reminders,
   });
@@ -176,7 +189,9 @@ export function AppointmentEditor({
           notes,
           status,
           reason,
-          is_opportunity: isOpportunity,
+          is_opportunity: !!a?.is_opportunity,
+          create_opportunity: isOpportunity && !a?.is_opportunity && !opportunityId,
+          opportunity_id: isOpportunity && opportunityId ? opportunityId : null,
           opportunity_value:
             isOpportunity && opportunityValue !== ''
               ? Number(opportunityValue)
@@ -470,18 +485,25 @@ export function AppointmentEditor({
                     <Checkbox
                       id="appointment-opportunity"
                       checked={isOpportunity}
-                      disabled={commercialOutcomeLocked}
+                      disabled={commercialOutcomeLocked || !!a?.is_opportunity}
                      onCheckedChange={(checked) => {
   setIsOpportunity(checked === true);
 }}
                     />
                     <span>
-                      <strong>Oportunidade</strong>
-                      <small>Inclua este compromisso no funil comercial.</small>
+                      <strong>Adicionar ao Funil Comercial</strong>
+                      <small>Crie uma negociação ou vincule uma já existente.</small>
                     </span>
                   </label>
                   {isOpportunity && (
                     <div className="opportunity-details">
+                      {!a?.is_opportunity && <Picker label="Vincular oportunidade" value={opportunityId}
+                        onChange={setOpportunityId} options={[
+                          {value:'',label:'Criar nova oportunidade'},
+                          ...opportunityChoices.filter(o=>o.owner_id===owner && o.category===category)
+                            .map(o=>({value:o.id,label:`${o.client} · ${OPPORTUNITY_STAGE_LABEL[o.opportunity_stage!]}`})),
+                        ]}/>}
+                      {!opportunityId && <>
                       <label>
                         Valor da oportunidade (R$)
                         <input
@@ -503,6 +525,8 @@ export function AppointmentEditor({
                           ? `Etapa atual: ${OPPORTUNITY_STAGE_LABEL[a.opportunity_stage]}.`
                           : 'Ao salvar, a oportunidade entrará em Prospecção.'}
                       </p>
+                      </>}
+                      {opportunityId && <p className="field-help">A negociação e seu valor são editados no Funil. Este compromisso não cria outra oportunidade.</p>}
                     </div>
                   )}
                 </div>
