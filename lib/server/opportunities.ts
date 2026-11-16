@@ -50,6 +50,59 @@ export async function saveOpportunity(user: Profile, input: unknown, id?: string
   return asUser(user, tx => saveOpportunityInTransaction(tx,user,input,id), true);
 }
 
+const deleteOpportunityInput = z.object({
+  confirmed: z.literal(true),
+  version: z.number().int().positive(),
+  reason: z.string().trim().max(2000).default(''),
+}).strict();
+
+/** Retira o negócio do Funil sem apagar atividades vinculadas nem o histórico. */
+export async function deleteOpportunity(user: Profile, id: string, input: unknown) {
+  z.uuid().parse(id);
+  const data = deleteOpportunityInput.parse(input);
+  return asUser(user, async tx => {
+    const opportunity = (await tx.query<Appointment>(`
+      SELECT id,owner_id,record_kind,opportunity_stage,version
+      FROM appointments WHERE id=$1 AND is_opportunity AND deleted_at IS NULL FOR UPDATE`, [id])).rows[0];
+    if (!opportunity) throw new HttpError(404, 'Oportunidade não encontrada.');
+    if (user.role !== 'ADMIN' && opportunity.owner_id !== user.id)
+      throw new HttpError(403, 'Você só pode excluir suas próprias oportunidades.');
+    if (user.role !== 'ADMIN' && ['GANHO','PERDA'].includes(opportunity.opportunity_stage || ''))
+      throw new HttpError(403, 'Uma oportunidade fechada só pode ser excluída pela administração.');
+    if (opportunity.version !== data.version)
+      throw new HttpError(409, 'Esta oportunidade foi atualizada. Abra novamente antes de excluir.');
+    if (opportunity.opportunity_stage === 'GANHO' && data.reason.length < 3)
+      throw new HttpError(400, 'Informe uma justificativa para excluir uma venda ganha.');
+
+    // Desvincular apenas atividades existentes. Nenhuma atividade é removida da Agenda.
+    await tx.query(`UPDATE appointments
+      SET opportunity_id=NULL,version=version+1,updated_at=now()
+      WHERE opportunity_id=$1 AND deleted_at IS NULL`, [id]);
+
+    if (opportunity.record_kind === 'OPPORTUNITY') {
+      // Exclusão lógica. Dados comerciais e auditoria permanecem para rastreabilidade.
+      await tx.query(`UPDATE appointments
+        SET deleted_at=now(),deleted_by=$1,deletion_reason=$2,
+            version=version+1,updated_at=now()
+        WHERE id=$3`, [user.id,data.reason,id]);
+    } else {
+      // Registros legados também são compromissos: preservar seu lugar na Agenda.
+      // O gatilho de auditoria registra os antigos campos comerciais antes de limpá-los.
+      await tx.query(`UPDATE appointments
+        SET is_opportunity=false,opportunity_stage=NULL,opportunity_value=NULL,
+            opportunity_loss_reason='',opportunity_closed_at=NULL,
+            version=version+1,updated_at=now()
+        WHERE id=$1`, [id]);
+    }
+    await tx.query(`INSERT INTO appointment_history
+      (appointment_id,actor_id,actor_name,action,changes)
+      VALUES($1,$2,$3,'Retirou oportunidade do Funil',
+        jsonb_build_object('reason',$4::text,'agenda_preservada',true))`,
+      [id,user.id,user.name,data.reason]);
+    return {ok:true,agenda_preservada:true};
+  }, true);
+}
+
 export async function getOpportunity(user: Profile, id: string) {
   z.uuid().parse(id);
   return asUser(user, async tx => {
