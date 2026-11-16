@@ -146,6 +146,11 @@ export function AppointmentEditor({
   const [initial] = useState(snapshot);
   const dirty = snapshot !== initial;
   const selectedOwner = team.find((person) => person.id === owner);
+  const selectedOpportunity = opportunityChoices.find(o => o.id === opportunityId) ||
+    (linkedOpportunity?.id === opportunityId ? linkedOpportunity : undefined);
+  const incompatibleLink = isOpportunity && !!opportunityId && !!selectedOpportunity &&
+    (selectedOpportunity.owner_id !== owner || selectedOpportunity.category !== category);
+  const linkWarning = 'A oportunidade vinculada pertence a outro responsável ou área. Escolha uma oportunidade compatível ou desmarque “Adicionar ao Funil Comercial” para desvincular apenas este compromisso.';
   const availableCategories =
     user.role === 'VENDEDOR'
       ? profileAreas(user).map((area) => AREA_LABEL[area])
@@ -165,6 +170,7 @@ export function AppointmentEditor({
         .finally(() => setHistoryLoading(false));
   }, [a]);
   async function save() {
+    if (incompatibleLink) { setError(linkWarning); return; }
     setConfirmation(null);
     setBusy(true);
     setError('');
@@ -215,6 +221,7 @@ export function AppointmentEditor({
   const reasonRequired = status === 'NAO_REALIZADA' || status === 'CANCELADA';
   function submit(e: React.SyntheticEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (incompatibleLink) { setError(linkWarning); return; }
     if (!endsNextDay && end <= start) {
       setError(
         'O horário final deve ser posterior ao inicial. Para eventos após a meia-noite, marque “Termina no dia seguinte”.',
@@ -500,8 +507,8 @@ export function AppointmentEditor({
                       {!a?.is_opportunity && <Picker label="Vincular oportunidade" value={opportunityId}
                         onChange={setOpportunityId} options={[
                           {value:'',label:'Criar nova oportunidade'},
-                          ...opportunityChoices.filter(o=>o.owner_id===owner && o.category===category)
-                            .map(o=>({value:o.id,label:`${o.client} · ${OPPORTUNITY_STAGE_LABEL[o.opportunity_stage!]}`})),
+                          ...opportunityChoices.filter(o=>o.id===opportunityId || (o.owner_id===owner && o.category===category))
+                            .map(o=>({value:o.id,label:`${o.client} · ${OPPORTUNITY_STAGE_LABEL[o.opportunity_stage!]}${o.owner_id!==owner || o.category!==category ? ' · vínculo incompatível' : ''}`})),
                         ]}/>}
                       {!opportunityId && <>
                       <label>
@@ -527,6 +534,7 @@ export function AppointmentEditor({
                       </p>
                       </>}
                       {opportunityId && <p className="field-help">A negociação e seu valor são editados no Funil. Este compromisso não cria outra oportunidade.</p>}
+                      {incompatibleLink && <p className="alert error" role="alert">{linkWarning}</p>}
                     </div>
                   )}
                 </div>

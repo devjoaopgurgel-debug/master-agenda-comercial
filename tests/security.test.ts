@@ -2980,3 +2980,32 @@ void test('independent opportunity APIs and RLS reject foreign UUIDs and unautho
   assert.equal((await getOpportunity(actor,own.id)).opportunity.id,own.id);
   await assert.rejects(saveOpportunity(actor,{client:'Outra QA',owner_id:actor.id,category:'Casamento',version:deal.version},deal.id),{status:404});
 });
+
+void test('changing linked appointment owner or area requires explicit compatible relinking or unlinking', async () => {
+  const db=await database();
+  const replacement=(await db.query<Profile>(`INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+    VALUES('Responsável vínculo QA','linked-owner@test.local','test-not-a-login','VENDEDOR','CASAMENTO')
+    RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  const deal=await saveOpportunity(commercialAdmin,{client:'Vínculo preservado QA',category:'Casamento',owner_id:commercialAdmin.id});
+  const activity=await saveAppointment(commercialAdmin,{...base,category:'Casamento',owner_id:commercialAdmin.id,
+    opportunity_id:deal.id,starts_at:'2029-03-01T09:00:00-03:00',ends_at:'2029-03-01T10:00:00-03:00'});
+  const input={...activity,starts_at:new Date(activity.starts_at).toISOString(),ends_at:new Date(activity.ends_at).toISOString()};
+  await assert.rejects(saveAppointment(commercialAdmin,{...input,owner_id:replacement.id},activity.id),{status:403});
+  await assert.rejects(saveAppointment(commercialAdmin,{...input,category:'Formatura'},activity.id),{status:403});
+  const unchanged=(await getAppointment(commercialAdmin,activity.id)).appointment;
+  assert.equal(unchanged.owner_id,commercialAdmin.id);
+  assert.equal(unchanged.category,'Casamento');
+  assert.equal(unchanged.opportunity_id,deal.id);
+  assert.equal(unchanged.version,activity.version);
+  await assert.rejects(asUser(commercialAdmin,tx=>tx.query(
+    'UPDATE appointments SET owner_id=$1 WHERE id=$2',[replacement.id,activity.id])));
+  await assert.rejects(asUser(commercialAdmin,tx=>tx.query(
+    "UPDATE appointments SET category='Formatura' WHERE id=$1",[activity.id])));
+  const unlinked=await saveAppointment(commercialAdmin,{...input,opportunity_id:null,owner_id:replacement.id},activity.id);
+  assert.equal(unlinked.owner_id,replacement.id);
+  assert.equal(unlinked.opportunity_id,null);
+  const preserved=(await getOpportunity(commercialAdmin,deal.id)).opportunity;
+  assert.equal(preserved.owner_id,commercialAdmin.id);
+  assert.equal(preserved.category,'Casamento');
+  assert.equal(preserved.version,deal.version);
+});

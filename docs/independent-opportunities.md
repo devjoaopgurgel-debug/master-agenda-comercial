@@ -12,6 +12,11 @@ vinculado não é outra oportunidade. O vínculo exige o mesmo responsável e
 área, tanto no servidor quanto por constraint trigger no banco. Ao reatribuir
 oportunidades durante arquivamento, suas atividades acompanham o responsável.
 Uma mudança avulsa de área/responsável com vínculos incompatíveis é bloqueada.
+Na edição do compromisso, o vínculo não é removido nem reatribuído silenciosamente.
+Se responsável/área mudar, a tela mantém a negociação selecionada, identifica o
+vínculo incompatível e pede outra oportunidade compatível ou desmarcação explícita
+para desvincular somente a atividade. O servidor e o trigger também rejeitam o
+payload incompatível; a transação preserva compromisso e negociação sem mudanças.
 
 Registros antigos permanecem duais, com seus IDs, campos e histórico originais.
 Não há desmarcação automática. Arquivar uma atividade histórica remove sua
