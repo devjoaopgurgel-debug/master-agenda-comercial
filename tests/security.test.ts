@@ -2,7 +2,7 @@ import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { database, asUser, closeDatabase } from '../lib/server/db';
-import { getOpportunity, saveOpportunity } from '../lib/server/opportunities';
+import { deleteOpportunity, getOpportunity, saveOpportunity } from '../lib/server/opportunities';
 import { commercialDashboard } from '../lib/server/business-intelligence';
 import {
   saveAppointment,
@@ -3099,4 +3099,58 @@ void test('Meu Dia calendar query includes today and future pending activities w
   assert(!team.some(a=>a.id===opportunity.id));
   await deleteAppointment(actor,next.id,{confirmed:true});
   assert(!(await listAppointments(actor,new URLSearchParams())).some(a=>a.id===next.id));
+});
+
+void test('excluir oportunidade independente desvincula atividades sem apagar Agenda e guarda auditoria', async () => {
+  const deal = await saveOpportunity(seller, {
+    client: 'Teste excluir negócio',owner_id:seller.id,category:'Casamento',opportunity_value:850,
+  });
+  const activity = await saveAppointment(seller, {
+    ...base,owner_id:seller.id,category:'Casamento',opportunity_id:deal.id,
+    starts_at:'2032-04-01T09:00:00-03:00',ends_at:'2032-04-01T10:00:00-03:00',
+  });
+  await assert.rejects(deleteOpportunity(other,deal.id,{confirmed:true,version:deal.version}),{status:404});
+  await assert.rejects(deleteOpportunity(seller,deal.id,{confirmed:true,version:deal.version+1}),{status:409});
+  const result = await deleteOpportunity(seller,deal.id,{confirmed:true,version:deal.version,reason:'Cadastro duplicado'});
+  assert.equal(result.ok,true);
+  const retained = (await getAppointment(seller,activity.id)).appointment;
+  assert.equal(retained.opportunity_id,null);
+  assert.equal(retained.status,'PENDENTE');
+  await assert.rejects(getOpportunity(seller,deal.id),{status:404});
+  assert(!(await listAppointments(seller,new URLSearchParams({opportunity:'true'}))).some(a=>a.id===deal.id));
+  const db = await database();
+  const archived = (await db.query<{deleted_at:string|null;deleted_by:string}>(
+    'SELECT deleted_at,deleted_by FROM appointments WHERE id=$1',[deal.id])).rows[0];
+  assert(archived.deleted_at);
+  assert.equal(archived.deleted_by,seller.id);
+  const audit = (await db.query<{action:string}>(
+    "SELECT action FROM appointment_history WHERE appointment_id=$1 AND action='Retirou oportunidade do Funil'",[deal.id])).rows;
+  assert.equal(audit.length,1);
+});
+
+void test('somente ADMIN pode excluir negócio fechado e GANHO exige justificativa', async () => {
+  const deal = await saveOpportunity(seller,{
+    client:'Ganho bloqueado QA',owner_id:seller.id,category:'Casamento',opportunity_value:1200,
+  });
+  const won = await changeOpportunityStage(admin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
+  await assert.rejects(deleteOpportunity(seller,deal.id,{confirmed:true,version:won.version,reason:'Erro'}),{status:403});
+  await assert.rejects(deleteOpportunity(admin,deal.id,{confirmed:true,version:won.version,reason:''}),{status:400});
+  await deleteOpportunity(admin,deal.id,{confirmed:true,version:won.version,reason:'Venda lançada em duplicidade'});
+  await assert.rejects(getOpportunity(admin,deal.id),{status:404});
+});
+
+void test('excluir do Funil registro legado preserva compromisso original na Agenda', async () => {
+  const legacy = await saveAppointment(admin,{
+    ...base,owner_id:seller.id,category:'Casamento',is_opportunity:true,opportunity_value:550,
+    starts_at:'2032-05-02T09:00:00-03:00',ends_at:'2032-05-02T10:00:00-03:00',
+  });
+  assert.equal(legacy.record_kind,'APPOINTMENT');
+  const outcome = await deleteOpportunity(admin,legacy.id,{confirmed:true,version:legacy.version});
+  assert.equal(outcome.agenda_preservada,true);
+  const kept = (await getAppointment(admin,legacy.id)).appointment;
+  assert.equal(kept.is_opportunity,false);
+  assert.equal(kept.record_kind,'APPOINTMENT');
+  assert.equal(kept.opportunity_stage,null);
+  assert((await listAppointments(admin,new URLSearchParams())).some(a=>a.id===legacy.id));
+  assert(!(await listAppointments(admin,new URLSearchParams({opportunity:'true'}))).some(a=>a.id===legacy.id));
 });
