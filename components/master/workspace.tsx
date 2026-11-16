@@ -41,7 +41,7 @@ import {
 } from '@/components/ui/dialog';
 import { Brand } from './brand';
 import { Picker, api } from './shared';
-import { Dashboard } from './dashboard';
+import { CommercialDashboard } from './commercial-dashboard';
 import { CalendarView } from './calendar-view';
 import { AppointmentEditor } from './appointment-editor';
 import { OpportunityEditor } from './opportunity-editor';
@@ -96,7 +96,7 @@ export function Workspace({
       : userAreas.map((area) => AREA_LABEL[area]);
   const isHome = section === 'painel' || section === 'inicio';
   const appointmentContext =
-    isHome || section === 'agenda' || section === 'funil';
+    section === 'agenda' || section === 'funil';
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [team, setTeam] = useState<Profile[]>([]);
   const [category, setCategory] = useState('');
@@ -168,7 +168,7 @@ export function Workspace({
     }
     if (appointmentContext && query) params.set('q', query);
     Promise.all([
-      api<Appointment[]>(`/api/appointments?${params}`),
+      isHome ? Promise.resolve([] as Appointment[]) : api<Appointment[]>(`/api/appointments?${params}`),
       user.role === 'ADMIN'
         ? api<Profile[]>('/api/team')
         : Promise.resolve([user]),
@@ -193,6 +193,7 @@ export function Workspace({
     };
   }, [
     appointmentContext,
+    isHome,
     category,
     owner,
     type,
@@ -659,11 +660,12 @@ export function Workspace({
           ) : (
             <>
               {isHome && (
-                <Dashboard
-                  appointments={appointments}
+                <CommercialDashboard
                   user={user}
-                  onOpen={setEditor}
-                  onCreate={() => create()}
+                  team={team}
+                  onOpen={id => {void api<{opportunity:Appointment}>(`/api/opportunities/${id}`)
+                    .then(result => {setCreateAsOpportunity(true);setEditor(result.opportunity);})
+                    .catch(e=>setToast(e.message));}}
                 />
               )}
               {section === 'agenda' && (
@@ -679,7 +681,7 @@ export function Workspace({
                   user={user}
                   category={category}
                   onCategory={setCategory}
-                  onOpen={setEditor}
+                  onOpen={a => {setCreateAsOpportunity(true);setEditor(a);}}
                   onCreate={() => create(dateKey(), true)}
                   onReload={reload}
                   onMessage={setToast}
