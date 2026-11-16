@@ -5956,6 +5956,17 @@ button {
   border-color: #e7c4c7;
   color: #9e2731;
 }
+.opportunity-editor-fields {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+.opportunity-editor-fields label {
+  display: grid;
+  gap: 7px;
+}
 .performance-alert-released {
   display: flex;
   align-items: center;

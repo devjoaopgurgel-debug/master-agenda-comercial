@@ -287,7 +287,7 @@ export async function archiveMember(user: Profile, id: string, input: unknown) {
           `Escolha um vendedor autorizado para ${opportunity.category}.`,
         );
       await tx.query(
-        'UPDATE appointments SET owner_id=$1,version=version+1,updated_at=now() WHERE id=$2',
+        'UPDATE appointments SET owner_id=$1,version=version+1,updated_at=now() WHERE id=$2 OR opportunity_id=$2',
         [sellerId, opportunity.id],
       );
     }

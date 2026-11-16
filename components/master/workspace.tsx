@@ -44,6 +44,7 @@ import { Picker, api } from './shared';
 import { Dashboard } from './dashboard';
 import { CalendarView } from './calendar-view';
 import { AppointmentEditor } from './appointment-editor';
+import { OpportunityEditor } from './opportunity-editor';
 import { Funnel } from './funnel';
 import { TeamPerformance } from './team-performance';
 import { SalesReport, SalesView } from './sales';
@@ -113,6 +114,7 @@ export function Workspace({
   const [toast, setToast] = useState('');
   const [editor, setEditor] = useState<Appointment | 'new' | null>(null);
   const [createAsOpportunity, setCreateAsOpportunity] = useState(false);
+  const [linkedOpportunity, setLinkedOpportunity] = useState<Appointment | null>(null);
   const [editDate, setEditDate] = useState(dateKey());
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -490,7 +492,7 @@ export function Workspace({
                 onClick={() => create(dateKey(), section === 'funil')}
               >
                 <Plus size={18} />
-                Novo compromisso
+                {section === 'funil' ? 'Nova oportunidade' : 'Novo compromisso'}
               </button>
             )}
           </div>
@@ -743,16 +745,25 @@ export function Workspace({
             ))}
         </nav>
       </div>
-      {editor && (
+      {editor && (createAsOpportunity || (editor !== 'new' && editor.record_kind === 'OPPORTUNITY')) ? (
+        <OpportunityEditor user={user} team={team}
+          opportunity={editor === 'new' ? undefined : editor}
+          onClose={() => {setEditor(null);setCreateAsOpportunity(false);}}
+          onSaved={() => {setEditor(null);setCreateAsOpportunity(false);reload();setToast('Oportunidade salva.');}}
+          onSchedule={opportunity => {setLinkedOpportunity(opportunity);setCreateAsOpportunity(false);setEditDate(dateKey());setEditor('new');}}
+        />
+      ) : editor && (
         <AppointmentEditor
           user={user}
           team={team}
           appointment={editor === 'new' ? undefined : editor}
           defaultDate={editDate}
           defaultOpportunity={createAsOpportunity}
-          onClose={() => setEditor(null)}
+          linkedOpportunity={linkedOpportunity || undefined}
+          onClose={() => {setEditor(null);setLinkedOpportunity(null);}}
           onSaved={() => {
             setEditor(null);
+            setLinkedOpportunity(null);
             reload();
             setToast('Compromisso salvo com sucesso.');
           }}

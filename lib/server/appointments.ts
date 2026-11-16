@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { asUser } from './db';
 import { requireAdmin } from './auth';
 import { HttpError } from './security';
+import { saveOpportunityInTransaction } from './opportunities';
 import {
   AREA_LABEL,
   CATEGORIES,
@@ -15,7 +16,7 @@ import {
   type History,
 } from '../domain';
 const appointmentColumns =
-  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at,is_opportunity,opportunity_stage,opportunity_value,opportunity_loss_reason,opportunity_closed_at,deleted_at,deleted_by,deletion_reason';
+  'id,client,phone,category,type,starts_at,ends_at,owner_id,location,link,notes,reminder_minutes,status,reason,version,google_event_id,created_at,updated_at,is_opportunity,opportunity_stage,opportunity_value,opportunity_loss_reason,opportunity_closed_at,deleted_at,deleted_by,deletion_reason,record_kind,opportunity_id,agenda_archived_at';
 const projection =
   appointmentColumns
     .split(',')
@@ -27,6 +28,8 @@ const projection =
     .join(',') + ',p.name AS owner_name';
 export async function listAppointments(user: Profile, params: URLSearchParams) {
   const filters = ['a.deleted_at IS NULL'];
+  if (params.get('opportunity') !== 'true')
+    filters.push("a.record_kind='APPOINTMENT'", 'a.agenda_archived_at IS NULL');
   const values: unknown[] = [];
   const add = (sql: string, value: unknown) => {
     values.push(value);
@@ -112,6 +115,8 @@ export async function saveAppointment(
         if (!previous) throw new HttpError(404, 'Compromisso não encontrado.');
       }
       const statusData = statusOnly ? statusSchema.parse(input) : undefined;
+      if (previous?.record_kind === 'OPPORTUNITY')
+        throw new HttpError(400, 'Edite esta oportunidade pelo Funil Comercial.');
       const data = appointmentSchema.parse(
         statusData
           ? {
@@ -187,7 +192,7 @@ export async function saveAppointment(
   );
       const overlap = (
         await tx.query<{ id: string }>(
-          `SELECT id FROM appointments WHERE owner_id=$1 AND deleted_at IS NULL AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
+          `SELECT id FROM appointments WHERE owner_id=$1 AND deleted_at IS NULL AND agenda_archived_at IS NULL AND record_kind='APPOINTMENT' AND status='PENDENTE' AND starts_at<$3 AND ends_at>$2 AND ($4::uuid IS NULL OR id<>$4) LIMIT 1`,
           [data.owner_id, data.starts_at, data.ends_at, id || null],
         )
       ).rows[0];
@@ -201,6 +206,26 @@ export async function saveAppointment(
           'Este vendedor já possui um compromisso neste horário.',
           { code: 'TIME_CONFLICT', canOverride: user.role === 'ADMIN' },
         );
+      if (data.is_opportunity && data.opportunity_id)
+        throw new HttpError(400, 'Escolha criar ou vincular uma oportunidade, não ambos.');
+      if (previous?.is_opportunity && !data.is_opportunity)
+        throw new HttpError(400, 'O vínculo comercial histórico deve ser preservado. Edite a oportunidade pelo Funil.');
+      if (data.create_opportunity && data.opportunity_id)
+        throw new HttpError(400, 'Escolha criar ou vincular uma oportunidade, não ambos.');
+      let opportunityId = data.opportunity_id;
+      if (data.create_opportunity) {
+        const opportunity = await saveOpportunityInTransaction(tx, user, {
+          client:data.client, phone:data.phone, category:data.category,
+          owner_id:data.owner_id, notes:data.notes, opportunity_value:data.opportunity_value,
+        });
+        opportunityId = opportunity.id;
+      }
+      if (opportunityId) {
+        const linked = (await tx.query<Appointment>(`SELECT * FROM appointments
+          WHERE id=$1 AND is_opportunity AND deleted_at IS NULL FOR UPDATE`,[opportunityId])).rows[0];
+        if (!linked || linked.owner_id !== data.owner_id || linked.category !== data.category)
+          throw new HttpError(403, 'Oportunidade indisponível para este responsável e área.');
+      }
       const keys = [
         'client',
         'phone',
@@ -220,6 +245,7 @@ export async function saveAppointment(
         'opportunity_value',
         'opportunity_loss_reason',
         'opportunity_closed_at',
+        'opportunity_id',
       ] as const;
       const opportunityStage = data.is_opportunity
         ? previous?.is_opportunity
@@ -231,6 +257,7 @@ export async function saveAppointment(
         : null;
       const rowData = {
         ...data,
+        opportunity_id: opportunityId,
         opportunity_stage: opportunityStage,
         opportunity_value: opportunityValue,
         opportunity_loss_reason: data.is_opportunity
@@ -304,6 +331,8 @@ export async function deleteAppointment(
         )
       ).rows[0];
       if (!row) throw new HttpError(404, 'Compromisso não encontrado.');
+      if (row.record_kind === 'OPPORTUNITY')
+        throw new HttpError(400, 'Oportunidades são gerenciadas no Funil Comercial.');
       if (user.role !== 'ADMIN' && row.owner_id !== user.id)
         throw new HttpError(
           403,
@@ -329,7 +358,10 @@ export async function deleteAppointment(
         );
       const result = (
         await tx.query<Appointment>(
-          `UPDATE appointments SET deleted_at=now(),deleted_by=$1,deletion_reason=$2,
+          `UPDATE appointments SET deleted_at=CASE WHEN is_opportunity THEN deleted_at ELSE now() END,
+           agenda_archived_at=now(),agenda_archived_by=$1,agenda_archive_reason=$2,
+           deleted_by=CASE WHEN is_opportunity THEN deleted_by ELSE $1 END,
+           deletion_reason=CASE WHEN is_opportunity THEN deletion_reason ELSE $2 END,
            version=version+1,updated_at=now() WHERE id=$3 RETURNING ${appointmentColumns}`,
           [user.id, data.reason, id],
         )
@@ -349,8 +381,9 @@ export async function listDeletedAppointments(user: Profile) {
         await tx.query<Appointment & { deleted_by_name: string }>(
           `SELECT ${projection},d.name AS deleted_by_name
            FROM appointments a JOIN profiles p ON p.id=a.owner_id
-           JOIN profiles d ON d.id=a.deleted_by
-           WHERE a.deleted_at IS NOT NULL ORDER BY a.deleted_at DESC LIMIT 200`,
+           JOIN profiles d ON d.id=coalesce(a.agenda_archived_by,a.deleted_by)
+           WHERE a.deleted_at IS NOT NULL OR a.agenda_archived_at IS NOT NULL
+           ORDER BY coalesce(a.agenda_archived_at,a.deleted_at) DESC LIMIT 200`,
         )
       ).rows,
   );

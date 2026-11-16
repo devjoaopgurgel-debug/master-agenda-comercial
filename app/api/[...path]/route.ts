@@ -23,6 +23,7 @@ import {
   archiveMember,
 } from '@/lib/server/team';
 import { asUser } from '@/lib/server/db';
+import { getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -149,6 +150,12 @@ async function handler(request: Request, context: Context) {
         method === 'PATCH'
       )
         result = await changeOpportunityStage(user, path[1], await body());
+      else if (key === 'opportunities' && method === 'POST')
+        result = await saveOpportunity(user, await body());
+      else if (path[0] === 'opportunities' && path.length === 2 && method === 'GET')
+        result = await getOpportunity(user, path[1]);
+      else if (path[0] === 'opportunities' && path.length === 2 && method === 'PUT')
+        result = await saveOpportunity(user, await body(), path[1]);
       else if (key === 'targets' && method === 'GET')
         result = await listTargets(
           user,

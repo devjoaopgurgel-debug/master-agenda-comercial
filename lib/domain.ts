@@ -107,6 +107,9 @@ export type Invitation = {
   creator_name: string;
 };
 export type Appointment = {
+  record_kind?: 'APPOINTMENT' | 'OPPORTUNITY';
+  opportunity_id?: string | null;
+  agenda_archived_at?: string | null;
   id: string;
   client: string;
   phone: string;
@@ -177,6 +180,8 @@ export const appointmentSchema = z
     status: z.enum(STATUSES).default('PENDENTE'),
     reason: z.string().trim().max(2000).default(''),
     is_opportunity: z.boolean().default(false),
+    opportunity_id: z.uuid().nullable().default(null),
+    create_opportunity: z.boolean().default(false),
     opportunity_value: z
       .number()
       .min(0)

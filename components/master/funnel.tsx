@@ -279,7 +279,8 @@ export function Funnel({
                       <small>{appointment.category}</small>
                       <b>{formatCurrency(appointment.opportunity_value)}</b>
                       <span className="opportunity-date">
-                        {dayLabel(appointment.starts_at, {
+                        {appointment.record_kind === 'OPPORTUNITY' ? 'Sem agendamento obrigatório' :
+                        dayLabel(appointment.starts_at, {
                           day: '2-digit',
                           month: '2-digit',
                           year: 'numeric',
