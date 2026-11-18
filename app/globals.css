@@ -2898,6 +2898,51 @@ textarea::placeholder {
   color: #6c7280;
   font-size: 13px;
 }
+.funnel-date-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  background: #fff;
+  border: 1px solid #e2e6eb;
+  border-radius: 11px;
+}
+.funnel-date-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+}
+.funnel-date-filters select,
+.funnel-date-filters input[type='date'] {
+  height: 40px;
+  min-width: 150px;
+  padding: 7px 10px;
+  border: 1px solid #dfe3e8;
+  border-radius: 8px;
+  background: #fff;
+  color: #171c26;
+  font: inherit;
+  font-size: 13px;
+}
+.funnel-period-note {
+  margin: 0 0 7px auto;
+  color: #647087;
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .funnel-date-filters label,
+  .funnel-date-filters select,
+  .funnel-date-filters input[type='date'] {
+    width: 100%;
+  }
+  .funnel-period-note { margin-left: 0; width: 100%; }
+}
 .area-icon-filters {
   display: flex;
   gap: 9px;
