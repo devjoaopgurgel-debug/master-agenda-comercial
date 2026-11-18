@@ -4,6 +4,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { database, asUser, closeDatabase } from '../lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '../lib/server/opportunities';
 import { commercialDashboard } from '../lib/server/business-intelligence';
+import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
 import {
   saveAppointment,
   listAppointments,
@@ -3154,4 +3155,31 @@ void test('excluir do Funil registro legado preserva compromisso original na Age
   assert.equal(kept.opportunity_stage,null);
   assert((await listAppointments(commercialAdmin,new URLSearchParams())).some(a=>a.id===legacy.id));
   assert(!(await listAppointments(commercialAdmin,new URLSearchParams({opportunity:'true'}))).some(a=>a.id===legacy.id));
+});
+
+void test('filtro do Funil usa data de criação em Brasília e limites inclusivos', () => {
+  const records = [
+    { id: 'anterior', created_at: '2026-11-01T02:59:59Z' },
+    { id: 'inicio', created_at: '2026-11-01T03:00:00Z' },
+    { id: 'segunda', created_at: '2026-11-16T03:00:00Z' },
+    { id: 'quarta', created_at: '2026-11-18T15:00:00Z' },
+    { id: 'domingo', created_at: '2026-11-23T02:59:59Z' },
+    { id: 'fim', created_at: '2026-12-01T02:59:59Z' },
+    { id: 'proximo', created_at: '2026-12-01T03:00:00Z' },
+  ];
+  const ids = (mode: 'all'|'today'|'week'|'month'|'custom',
+    dates = { from: '', to: '' }) =>
+      filterFunnelByCreatedAt(records, mode, dates, '2026-11-18').map(r => r.id);
+  assert.deepEqual(ids('all'), records.map(r => r.id));
+  assert.deepEqual(ids('month'), ['inicio','segunda','quarta','domingo','fim']);
+  assert.deepEqual(ids('week'), ['segunda','quarta','domingo']);
+  assert.deepEqual(ids('today'), ['quarta']);
+  assert.deepEqual(ids('custom', { from: '2026-11-01', to: '2026-11-01' }), ['inicio']);
+  assert.deepEqual(ids('custom', { from: '2026-11-18', to: '' }), ['quarta','domingo','fim','proximo']);
+  assert.deepEqual(ids('custom', { from: '', to: '2026-11-01' }), ['anterior','inicio']);
+  assert.deepEqual(ids('custom', { from: '2026-12-01', to: '2026-11-01' }), []);
+  assert.deepEqual(funnelCreatedRange('week', undefined, '2026-11-18'),
+    { from: '2026-11-16', to: '2026-11-22' });
+  assert.deepEqual(funnelCreatedRange('month', undefined, '2026-12-01'),
+    { from: '2026-12-01', to: '2026-12-31' });
 });
