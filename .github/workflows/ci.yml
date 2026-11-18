@@ -1,0 +1,34 @@
+name: Validar Master Agenda
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Testes, lint, tipos e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      APP_URL: http://127.0.0.1:3100
+      PGLITE_PATH: ':memory:'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Instalar dependências
+        run: npx --yes pnpm@10 install --frozen-lockfile
+      - name: Testar
+        run: npx --yes pnpm@10 test
+      - name: Lint
+        run: npx --yes pnpm@10 lint
+      - name: Typecheck
+        run: npx --yes pnpm@10 typecheck
+      - name: Build
+        run: npx --yes pnpm@10 build

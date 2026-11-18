@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Picker, api } from './shared';
+import { filterFunnelByCreatedAt, funnelCreatedRange, type FunnelDatePreset, type FunnelDateRange } from '@/lib/funnel-date-filter';
 import {
   AREA_LABEL,
   OPPORTUNITY_STAGES,
@@ -60,7 +61,13 @@ export function Funnel({
   onReload: () => void;
   onMessage: (message: string) => void;
 }) {
-  const rows = appointments.filter((appointment) => appointment.is_opportunity);
+  const [datePreset, setDatePreset] = useState<FunnelDatePreset>('all');
+  const [customDates, setCustomDates] = useState<FunnelDateRange>({ from: '', to: '' });
+  const allRows = appointments.filter((appointment) => appointment.is_opportunity);
+  const rows = filterFunnelByCreatedAt(allRows, datePreset, customDates);
+  const selectedRange = funnelCreatedRange(datePreset, customDates);
+  const invalidRange = !!selectedRange.from && !!selectedRange.to &&
+    selectedRange.from > selectedRange.to;
   const allowedCategories =
     user.role === 'ADMIN'
       ? null
@@ -168,6 +175,52 @@ export function Funnel({
           Arraste os cartões ou use o seletor para avançar cada negociação.
         </p>
       </div>
+
+      <section className="funnel-date-filters" aria-label="Filtrar oportunidades por data de criação">
+        <label>
+          Período de criação
+          <select
+            aria-label="Período de criação das oportunidades"
+            value={datePreset}
+            onChange={(event) => setDatePreset(event.target.value as FunnelDatePreset)}
+          >
+            <option value="all">Todas as datas</option>
+            <option value="today">Hoje</option>
+            <option value="week">Esta semana</option>
+            <option value="month">Este mês</option>
+            <option value="custom">Personalizado</option>
+          </select>
+        </label>
+        {datePreset === 'custom' && (
+          <>
+            <label>
+              De
+              <input
+                aria-label="Data inicial de criação"
+                type="date"
+                value={customDates.from}
+                onChange={(event) => setCustomDates((previous) =>
+                  ({ ...previous, from: event.target.value }))}
+              />
+            </label>
+            <label>
+              Até
+              <input
+                aria-label="Data final de criação"
+                type="date"
+                value={customDates.to}
+                onChange={(event) => setCustomDates((previous) =>
+                  ({ ...previous, to: event.target.value }))}
+              />
+            </label>
+          </>
+        )}
+        <p className="funnel-period-note" aria-live="polite">
+          {invalidRange
+            ? 'A data inicial não pode ser posterior à data final.'
+            : `${rows.length} de ${allRows.length} oportunidades · data de cadastro, horário de Brasília`}
+        </p>
+      </section>
 
       <section className="commercial-kpis" aria-label="Resumo do funil">
         <Metric label="Total de oportunidades" value={String(metrics.total)} />
