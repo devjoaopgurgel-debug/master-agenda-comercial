@@ -123,6 +123,7 @@ export function TeamPerformance({
   const [performanceScope, setPerformanceScope] =
     useState<TargetPerformanceScope>('GERAL');
   const [editingTargets, setEditingTargets] = useState(false);
+  const [activeView, setActiveView] = useState<'resumo' | 'metas' | 'alertas'>('resumo');
   const [alertToRelease, setAlertToRelease] =
     useState<PerformanceMetricAlert | null>(null);
   const [releasingAlert, setReleasingAlert] = useState(false);
@@ -423,7 +424,7 @@ export function TeamPerformance({
           <span className="period-badge">Período encerrado</span>
         )}
         </div>
-        {data && (
+        {data && activeView === 'resumo' && (
           <div className="team-performance-filter">
             <span>Segmento comercial</span>
             <nav aria-label="Grupo comercial do desempenho">
@@ -447,6 +448,24 @@ export function TeamPerformance({
           </div>
         )}
       </section>
+      <nav className="performance-mode-tabs" aria-label="Seções do acompanhamento">
+        {[
+          { id: 'resumo' as const, label: 'Resumo', hint: 'Resultados e equipe' },
+          { id: 'metas' as const, label: 'Definir metas', hint: 'Mensais e semanais' },
+          { id: 'alertas' as const, label: 'Alertas', hint: 'Regras de desempenho' },
+        ].map(item => (
+          <button key={item.id} type="button"
+            aria-current={activeView === item.id ? 'page' : undefined}
+            className={activeView === item.id ? 'active' : ''}
+            onClick={() => {
+              setActiveView(item.id);
+              if(item.id === 'metas') setEditingTargets(true);
+            }}>
+            <strong>{item.label}</strong>
+            <small>{item.hint}</small>
+          </button>
+        ))}
+      </nav>
       {error && (
         <p className="alert error" role="alert">
           {error}{' '}
@@ -457,7 +476,7 @@ export function TeamPerformance({
       )}
       {data && (
         <>
-          {!selected && <section
+          {!selected && activeView === 'resumo' && <section
             className="commercial-kpis team-kpis"
             aria-label="Indicadores da equipe"
           >
@@ -487,7 +506,7 @@ export function TeamPerformance({
               help="Ganhos ÷ (ganhos + perdas)"
             />
           </section>}
-          {selected && (
+          {selected && activeView === 'resumo' && (
             <SellerPerformanceDashboard
               seller={selected}
               scope={performanceScope}
@@ -496,7 +515,7 @@ export function TeamPerformance({
               onReactivateAlert={setAlertToReactivate}
             />
           )}
-          <section className="panel target-panel segmented-target-panel">
+          {activeView === 'metas' && <section className="panel target-panel segmented-target-panel">
             <div className="panel-heading">
               <div>
                 <h2>Metas comerciais</h2>
@@ -573,11 +592,11 @@ export function TeamPerformance({
                 <div className="target-segment-options">
                   <label><input type="checkbox" checked={selectedSegments.formatura}
                     onChange={event => toggleSegment('formatura',event.target.checked)}/>
-                    Definir metas de Formatura</label>
+                    <span>Formatura</span></label>
                   <label><input type="checkbox" checked={selectedSegments.corporateSocial}
                     onChange={event => toggleSegment('corporateSocial',event.target.checked)}/>
-                    Definir meta de Corporativo / Social</label>
-                  <small>Você pode escolher uma ou as duas áreas. Desmarcar não apaga uma meta já cadastrada.</small>
+                    <span>Corporativo / Social</span></label>
+                  <small>Escolha uma ou as duas áreas. Desmarcar não exclui metas já salvas.</small>
                 </div>
                 <div className="segmented-target-grid">
                   {selectedSegments.formatura && (
@@ -657,8 +676,8 @@ export function TeamPerformance({
                     Meta total de faturamento:{' '}
                     <strong>
                       {formatCurrency(
-                        (Number(values.formaturaRevenue) || 0) +
-                          (Number(values.corporateSocialRevenue) || 0),
+                        (selectedSegments.formatura ? Number(values.formaturaRevenue) || 0 : 0) +
+                          (selectedSegments.corporateSocial ? Number(values.corporateSocialRevenue) || 0 : 0),
                       )}
                     </strong>
                   </span>
@@ -692,10 +711,11 @@ export function TeamPerformance({
                 </div>
               </>
             )}
-          </section>
-          {selected && <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} />}
-          <AlertConfiguration onMessage={onMessage} />
-          {!selected && <div className="team-performance-grid">
+          </section>}
+          {activeView === 'metas' && selected &&
+            <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} />}
+          {activeView === 'alertas' && <AlertConfiguration onMessage={onMessage} />}
+          {!selected && activeView === 'resumo' && <div className="team-performance-grid">
             <section className="panel">
               <div className="panel-heading">
                 <div>
