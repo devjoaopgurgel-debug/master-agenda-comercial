@@ -15,9 +15,6 @@ process.env.DATABASE_URL='';
 process.env.DATABASE_PROVIDER='';
 process.env.NETLIFY='';
 process.env.PGLITE_PATH=reviewPath;
-process.env.WHATSAPP_WEEKLY_ENABLED='false';
-process.env.WHATSAPP_ACCESS_TOKEN='';
-process.env.WHATSAPP_PHONE_NUMBER_ID='';
 process.env.SMTP_HOST='';
 process.env.APP_URL='http://127.0.0.1:3100';
 Object.assign(process.env,{NODE_ENV:'test'});
@@ -107,7 +104,7 @@ console.log('No login, clique em ENTRAR COMO ADMIN DEMO ou VENDEDOR DEMO.');
 console.log('ADMIN:',adminEmail,'| Senha:',adminPassword);
 console.log('VENDEDOR:',sellerEmail,'| Senha:',sellerPassword);
 console.log('Dados fictícios em:',reviewPath);
-console.log('Nenhuma conexão com Supabase, SMTP ou WhatsApp.');
+console.log('Banco isolado, sem conexão com Supabase ou integrações externas.');
 console.log('Para parar: Ctrl+C\n');
 
 if (process.argv.includes('--setup-only')) {
@@ -118,8 +115,7 @@ if (process.argv.includes('--setup-only')) {
 const env={...process.env,NODE_ENV:'development',
  MASTER_REVIEW_DEMO:'true',NEXT_PUBLIC_MASTER_REVIEW_DEMO:'true',
  DATABASE_URL:'',DATABASE_PROVIDER:'',NETLIFY:'',PGLITE_PATH:reviewPath,
- WHATSAPP_WEEKLY_ENABLED:'false',WHATSAPP_ACCESS_TOKEN:'',
- WHATSAPP_PHONE_NUMBER_ID:'',SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
+SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
 const nextBin=path.join(process.cwd(),'node_modules','next','dist','bin','next');
 const result=spawnSync(process.execPath,
   [nextBin,'dev','--hostname','127.0.0.1','--port','3100'],
