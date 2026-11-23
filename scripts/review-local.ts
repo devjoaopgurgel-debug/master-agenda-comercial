@@ -4,7 +4,7 @@
  */
 import { readdir, readFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -20,7 +20,7 @@ process.env.WHATSAPP_ACCESS_TOKEN='';
 process.env.WHATSAPP_PHONE_NUMBER_ID='';
 process.env.SMTP_HOST='';
 process.env.APP_URL='http://127.0.0.1:3100';
-process.env.NODE_ENV='test';
+Object.assign(process.env,{NODE_ENV:'test'});
 
 const {database,closeDatabase}=await import('../lib/server/db');
 const {hashPassword}=await import('../lib/server/security');
@@ -109,7 +109,8 @@ const env={...process.env,NODE_ENV:'development',
  WHATSAPP_WEEKLY_ENABLED:'false',WHATSAPP_ACCESS_TOKEN:'',
  WHATSAPP_PHONE_NUMBER_ID:'',SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
 const nextBin=path.join(process.cwd(),'node_modules','next','dist','bin','next');
-const child=spawn(process.execPath,[nextBin,'dev','--hostname','127.0.0.1','--port','3100'],
-  {stdio:'inherit',env});
-child.on('exit',(code)=>{process.exitCode=code??0;});
-process.on('SIGINT',()=>child.kill('SIGINT'));
+const result=spawnSync(process.execPath,
+  [nextBin,'dev','--hostname','127.0.0.1','--port','3100'],
+  {stdio:'inherit',env:env as NodeJS.ProcessEnv});
+if(result.error)throw result.error;
+process.exitCode=result.status??0;
