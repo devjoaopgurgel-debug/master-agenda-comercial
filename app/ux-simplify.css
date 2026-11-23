@@ -46,6 +46,7 @@
   gap: 9px;
   min-width: 0;
 }
+.workspace-v3 .attention-items:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
 .workspace-v3 .attention-item {
   display: grid;
   grid-template-columns: 28px minmax(0,1fr);
