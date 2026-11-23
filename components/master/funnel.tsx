@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Picker, api } from './shared';
 import { filterFunnelByCreatedAt, funnelCreatedRange, type FunnelDatePreset, type FunnelDateRange } from '@/lib/funnel-date-filter';
+import { filterFunnelByAreas } from '@/lib/funnel-area-filter';
 import {
   AREA_LABEL,
   OPPORTUNITY_STAGES,
@@ -61,9 +62,7 @@ export function Funnel({
   const [customDates, setCustomDates] = useState<FunnelDateRange>({ from: '', to: '' });
   const allRows = appointments.filter((appointment) => appointment.is_opportunity);
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
-  const rows = filterFunnelByCreatedAt(allRows, datePreset, customDates).filter(
-    (row) => selectedAreas.length === 0 || selectedAreas.includes(row.category),
-  );
+  const rows = filterFunnelByAreas(filterFunnelByCreatedAt(allRows, datePreset, customDates), selectedAreas);
   const selectedRange = funnelCreatedRange(datePreset, customDates);
   const invalidRange = !!selectedRange.from && !!selectedRange.to &&
     selectedRange.from > selectedRange.to;
