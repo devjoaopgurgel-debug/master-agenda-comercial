@@ -828,7 +828,7 @@ export function Workspace({
           <AttentionCenter summary={attention} user={user} compact />
           {notifications.length === 0 ? (
             <p className="muted notification-empty">
-              Você está em dia. Seus lembretes e alertas aparecerão aqui.
+              Nenhum aviso anterior. Suas prioridades atuais estão acima.
             </p>
           ) : (
             <div className="notification-list">
