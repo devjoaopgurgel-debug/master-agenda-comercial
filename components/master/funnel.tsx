@@ -45,8 +45,6 @@ const areaFilters = [
 export function Funnel({
   appointments,
   user,
-  category,
-  onCategory,
   onOpen,
   onCreate,
   onReload,
@@ -54,8 +52,6 @@ export function Funnel({
 }: {
   appointments: Appointment[];
   user: Profile;
-  category: string;
-  onCategory: (category: string) => void;
   onOpen: (appointment: Appointment) => void;
   onCreate: () => void;
   onReload: () => void;
@@ -64,7 +60,10 @@ export function Funnel({
   const [datePreset, setDatePreset] = useState<FunnelDatePreset>('all');
   const [customDates, setCustomDates] = useState<FunnelDateRange>({ from: '', to: '' });
   const allRows = appointments.filter((appointment) => appointment.is_opportunity);
-  const rows = filterFunnelByCreatedAt(allRows, datePreset, customDates);
+  const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
+  const rows = filterFunnelByCreatedAt(allRows, datePreset, customDates).filter(
+    (row) => selectedAreas.length === 0 || selectedAreas.includes(row.category),
+  );
   const selectedRange = funnelCreatedRange(datePreset, customDates);
   const invalidRange = !!selectedRange.from && !!selectedRange.to &&
     selectedRange.from > selectedRange.to;
@@ -149,28 +148,30 @@ export function Funnel({
   return (
     <>
       <div className="funnel-toolbar">
-        {(user.role === 'ADMIN' || profileAreas(user).length > 1) && (
-          <fieldset
-            className="area-icon-filters"
-            aria-label="Filtrar funil por área comercial"
-          >
-            {visibleAreaFilters.map((filter) => {
-              const Icon = filter.icon;
-              return (
-                <button
-                  type="button"
-                  key={filter.label}
-                  aria-label={`Filtrar por ${filter.label}`}
-                  aria-pressed={category === filter.value}
-                  title={filter.label}
-                  onClick={() => onCategory(filter.value)}
-                >
-                  <Icon size={21} />
-                </button>
-              );
-            })}
-          </fieldset>
-        )}
+        <fieldset className="funnel-area-checks" aria-label="Filtrar funil por áreas comerciais">
+          <legend>Áreas comerciais</legend>
+          <button type="button" className="funnel-area-all"
+            aria-pressed={selectedAreas.length === 0}
+            onClick={() => setSelectedAreas([])}>
+            Todas
+          </button>
+          {visibleAreaFilters.filter(filter => filter.value).map(filter => {
+            const Icon = filter.icon;
+            const selected = selectedAreas.includes(filter.value);
+            return (
+              <label key={filter.value} className={selected ? 'selected' : ''}>
+                <input type="checkbox" checked={selected}
+                  aria-label={`Incluir ${filter.label} no Funil`}
+                  onChange={event => setSelectedAreas(previous =>
+                    event.target.checked
+                      ? [...previous, filter.value]
+                      : previous.filter(area => area !== filter.value))}/>
+                <Icon size={16} aria-hidden />
+                {filter.label}
+              </label>
+            );
+          })}
+        </fieldset>
         <p className="funnel-help">
           Arraste os cartões ou use o seletor para avançar cada negociação.
         </p>
