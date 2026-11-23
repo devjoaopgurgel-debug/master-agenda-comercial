@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog';
 import { api, Empty, Picker } from './shared';
 import { ProfileAvatar } from './profile-photo';
+import { WeeklyTargets } from './weekly-targets';
 import { PerformanceMetricCard } from './performance-metric-card';
 import {
   AREA_LABEL,
@@ -692,6 +693,7 @@ export function TeamPerformance({
               </>
             )}
           </section>
+          {selected && <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} />}
           <AlertConfiguration onMessage={onMessage} />
           {!selected && <div className="team-performance-grid">
             <section className="panel">
