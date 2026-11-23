@@ -2995,8 +2995,7 @@ textarea::placeholder {
   gap: 16px;
 }
 .weekly-targets-panel .panel-heading label,
-.weekly-targets-grid fieldset label,
-.weekly-whatsapp-preference form > label:first-child {
+.weekly-targets-grid fieldset label {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3004,8 +3003,7 @@ textarea::placeholder {
   color: #334155;
 }
 .weekly-targets-panel input[type='date'],
-.weekly-targets-grid input,
-.weekly-whatsapp-preference input[type='tel'] {
+.weekly-targets-grid input {
   min-height: 40px;
   max-width: 100%;
   padding: 7px 10px;
@@ -3031,27 +3029,6 @@ textarea::placeholder {
 .weekly-targets-grid legend {
   padding: 0 6px;
   font-weight: 700;
-}
-.weekly-whatsapp-preference {
-  margin-top: 14px;
-}
-.weekly-whatsapp-preference form {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 13px;
-  margin-top: 16px;
-}
-.weekly-whatsapp-preference .wa-consent-check {
-  display: flex;
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 10px;
-}
-.wa-consent-check input[type='checkbox'] {
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
 }
 .target-segment-options {
   display: flex;
