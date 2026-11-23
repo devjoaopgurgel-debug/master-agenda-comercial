@@ -55,15 +55,18 @@ const targetSchema = z
         revenue_target: z.number().min(0).max(999999999999.99),
         version: z.number().int().positive().nullable().optional(),
       })
-      .strict(),
+      .strict()
+      .optional(),
     corporate_social: z
       .object({
         revenue_target: z.number().min(0).max(999999999999.99),
         version: z.number().int().positive().nullable().optional(),
       })
-      .strict(),
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine(value => Boolean(value.formatura || value.corporate_social), 'Selecione pelo menos uma área para cadastrar metas.');
 
 const archiveTargetSchema = z
   .object({
@@ -71,8 +74,8 @@ const archiveTargetSchema = z
     month: z.number().int().min(1).max(12),
     versions: z
       .object({
-        formatura: z.number().int().positive(),
-        corporate_social: z.number().int().positive(),
+        formatura: z.number().int().positive().optional(),
+        corporate_social: z.number().int().positive().optional(),
       })
       .strict(),
   })
@@ -602,21 +605,22 @@ export async function saveTarget(
       )
     ).rows;
     const bySegment = new Map(previous.map((row) => [row.segment, row]));
+    // Atualiza somente as áreas enviadas; nunca altera a meta da outra área.
     const submitted = [
-      {
+      ...(data.formatura ? [{
         segment: 'FORMATURA' as const,
         revenueTarget: data.formatura.revenue_target,
         adhesionsTarget: data.formatura.adhesions_target,
         contractsTarget: data.formatura.contracts_target,
         version: data.formatura.version,
-      },
-      {
+      }] : []),
+      ...(data.corporate_social ? [{
         segment: 'CORPORATIVO_SOCIAL' as const,
         revenueTarget: data.corporate_social.revenue_target,
         adhesionsTarget: null,
         contractsTarget: null,
         version: data.corporate_social.version,
-      },
+      }] : []),
     ];
     for (const target of submitted) {
       const existing = bySegment.get(target.segment);
@@ -705,12 +709,6 @@ export async function archiveTargets(
     ).rows;
     if (!rows.length)
       throw new HttpError(404, 'Não há metas ativas neste período.');
-    if (rows.length !== 2)
-      throw new HttpError(
-        409,
-        'As metas deste período estão incompletas. Atualize a página.',
-        { code: 'INCOMPLETE_TARGETS' },
-      );
     const expected = {
       FORMATURA: data.versions.formatura,
       CORPORATIVO_SOCIAL: data.versions.corporate_social,
