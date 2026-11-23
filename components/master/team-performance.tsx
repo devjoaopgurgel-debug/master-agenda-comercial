@@ -111,6 +111,7 @@ export function TeamPerformance({
     key: string;
     values: FormValues;
   } | null>(null);
+  const [segments, setSegments] = useState<{key:string; formatura:boolean; corporateSocial:boolean}|null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -162,6 +163,15 @@ export function TeamPerformance({
   );
   const draftKey = `${period}:${selectedSeller}`;
   const values = draft?.key === draftKey ? draft.values : valuesFor(selected);
+  const selectedSegments = segments?.key === draftKey
+    ? segments
+    : {
+        key: draftKey,
+        formatura: Boolean(selected?.targets?.formatura.id),
+        corporateSocial: Boolean(selected?.targets?.corporate_social.id),
+      };
+  const toggleSegment = (name: 'formatura' | 'corporateSocial', checked: boolean) =>
+    setSegments({ ...selectedSegments, [name]: checked });
   const updateValues = (change: Partial<FormValues>) =>
     setDraft({
       key: draftKey,
@@ -219,22 +229,17 @@ export function TeamPerformance({
 
   async function save() {
     if (!selected?.targets || !data) return;
-    const adhesions = numericValue(values.adhesions, true);
-    const contracts = numericValue(values.contracts, true);
-    const formaturaRevenue = numericValue(values.formaturaRevenue, false);
-    const corporateSocialRevenue = numericValue(
-      values.corporateSocialRevenue,
-      false,
-    );
-    if (
-      adhesions === null ||
-      contracts === null ||
-      formaturaRevenue === null ||
-      corporateSocialRevenue === null
-    ) {
-      onMessage(
-        'Preencha todas as metas com valores válidos. Adesões e contratos devem ser números inteiros iguais ou maiores que zero.',
-      );
+    if (!selectedSegments.formatura && !selectedSegments.corporateSocial) {
+      onMessage('Marque Formatura, Corporativo / Social ou ambos para salvar.');
+      return;
+    }
+    const adhesions = selectedSegments.formatura ? numericValue(values.adhesions, true) : null;
+    const contracts = selectedSegments.formatura ? numericValue(values.contracts, true) : null;
+    const formaturaRevenue = selectedSegments.formatura ? numericValue(values.formaturaRevenue, false) : null;
+    const corporateSocialRevenue = selectedSegments.corporateSocial ? numericValue(values.corporateSocialRevenue, false) : null;
+    if ((selectedSegments.formatura && (adhesions === null || contracts === null || formaturaRevenue === null)) ||
+        (selectedSegments.corporateSocial && corporateSocialRevenue === null)) {
+      onMessage('Preencha apenas os campos das áreas marcadas com valores válidos. Utilize 0 somente quando a meta for realmente zero.');
       return;
     }
     setSaving(true);
@@ -244,26 +249,29 @@ export function TeamPerformance({
         body: JSON.stringify({
           year: data.year,
           month: data.month,
-          formatura: {
-            adhesions_target: adhesions,
-            contracts_target: contracts,
-            revenue_target: formaturaRevenue,
-            version: selected.targets.formatura.version,
-          },
-          corporate_social: {
-            revenue_target: corporateSocialRevenue,
-            version: selected.targets.corporate_social.version,
-          },
+          ...(selectedSegments.formatura ? {
+            formatura: {
+              adhesions_target: adhesions,
+              contracts_target: contracts,
+              revenue_target: formaturaRevenue,
+              version: selected.targets.formatura.version,
+            },
+          } : {}),
+          ...(selectedSegments.corporateSocial ? {
+            corporate_social: {
+              revenue_target: corporateSocialRevenue,
+              version: selected.targets.corporate_social.version,
+            },
+          } : {}),
         }),
       });
       onMessage(`Metas de ${selected.seller_name} salvas com sucesso.`);
       setDraft(null);
+      setSegments(null);
       setRevision((value) => value + 1);
     } catch (cause) {
       onMessage(
-        cause instanceof Error
-          ? cause.message
-          : 'Não foi possível salvar as metas.',
+        cause instanceof Error ? cause.message : 'Não foi possível salvar as metas.',
       );
     } finally {
       setSaving(false);
@@ -274,7 +282,8 @@ export function TeamPerformance({
     if (!selected?.targets || !data || !hasActiveTargets) return;
     const formaturaVersion = selected.targets.formatura.version;
     const corporateSocialVersion = selected.targets.corporate_social.version;
-    if (formaturaVersion === null || corporateSocialVersion === null) {
+    if ((selected.targets.formatura.id && formaturaVersion === null) ||
+        (selected.targets.corporate_social.id && corporateSocialVersion === null)) {
       onMessage('Atualize a página antes de excluir estas metas.');
       return;
     }
@@ -286,8 +295,8 @@ export function TeamPerformance({
           year: data.year,
           month: data.month,
           versions: {
-            formatura: formaturaVersion,
-            corporate_social: corporateSocialVersion,
+            ...(formaturaVersion !== null ? { formatura: formaturaVersion } : {}),
+            ...(corporateSocialVersion !== null ? { corporate_social: corporateSocialVersion } : {}),
           },
         }),
       });
@@ -560,7 +569,17 @@ export function TeamPerformance({
                       orientar o acompanhamento deste mês.
                     </p>
                   )}
+                <div className="target-segment-options" role="group" aria-label="Áreas com metas para cadastrar ou atualizar">
+                  <label><input type="checkbox" checked={selectedSegments.formatura}
+                    onChange={event => toggleSegment('formatura',event.target.checked)}/>
+                    Definir metas de Formatura</label>
+                  <label><input type="checkbox" checked={selectedSegments.corporateSocial}
+                    onChange={event => toggleSegment('corporateSocial',event.target.checked)}/>
+                    Definir meta de Corporativo / Social</label>
+                  <small>Você pode escolher uma ou as duas áreas. Desmarcar não apaga uma meta já cadastrada.</small>
+                </div>
                 <div className="segmented-target-grid">
+                  {selectedSegments.formatura && (
                   <TargetBlock
                     title="Formatura"
                     description="Adesões, contratos e faturamento da área de Formatura."
@@ -605,6 +624,8 @@ export function TeamPerformance({
                       />
                     </div>
                   </TargetBlock>
+                  )}
+                  {selectedSegments.corporateSocial && (
                   <TargetBlock
                     title="Corporativo / Social"
                     description="Faturamento de Corporativo, Casamento, Batizado e Aniversário."
@@ -628,6 +649,7 @@ export function TeamPerformance({
                       />
                     </div>
                   </TargetBlock>
+                  )}
                 </div>
                 <div className="target-save-row">
                   <span>
