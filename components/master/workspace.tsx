@@ -48,6 +48,7 @@ import { AppointmentEditor } from './appointment-editor';
 import { OpportunityEditor } from './opportunity-editor';
 import { Funnel } from './funnel';
 import { TeamPerformance } from './team-performance';
+import { WeeklyWhatsAppSettings } from './weekly-whatsapp-settings';
 import { SalesReport, SalesView } from './sales';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
@@ -734,10 +735,13 @@ export function Workspace({
                 />
               )}
               {section === 'configuracoes' && (
-                <PersonalProfile
-                  user={profileUser}
-                  onManagePhoto={() => setPhotoOpen(true)}
-                />
+                <>
+                  <PersonalProfile
+                    user={profileUser}
+                    onManagePhoto={() => setPhotoOpen(true)}
+                  />
+                  {user.role === 'VENDEDOR' && <WeeklyWhatsAppSettings onMessage={setToast}/>}
+                </>
               )}
             </>
           )}
