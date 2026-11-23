@@ -68,6 +68,23 @@ for(const item of examples){
     'SELECT id FROM appointments WHERE client=$1 AND deleted_at IS NULL',[item.client])).rows[0];
   if(!exists) await saveOpportunity(admin,item);
 }
+// Exemplo isolado para testar avisos de venda parada, sem mexer em registros reais.
+const staleClient='DEMO - negociação parada há 10 dias';
+const staleExists=(await db.query<{id:string}>(
+  'SELECT id FROM appointments WHERE client=$1 AND deleted_at IS NULL',[staleClient])).rows[0];
+if(!staleExists){
+  await saveOpportunity(admin,{
+    client:staleClient,
+    category:'Casamento',
+    owner_id:sellerId,
+    opportunity_value:8900,
+  });
+  await db.query(
+    `UPDATE appointments SET updated_at=now()-interval '10 days'
+     WHERE client=$1 AND owner_id=$2`,
+    [staleClient,sellerId],
+  );
+}
 const today=dateKey();
 const year=Number(today.slice(0,4)),month=Number(today.slice(5,7));
 const monthly=(await db.query<{id:string}>(
