@@ -7,6 +7,7 @@ import {
   requireUser,
 } from '@/lib/server/auth';
 import { HttpError, requireOrigin } from '@/lib/server/security';
+import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
 import {
   listAppointments,
   getAppointment,
@@ -96,7 +97,17 @@ async function handler(request: Request, context: Context) {
       return (await request.formData()).get('photo');
     }
     let result: unknown;
-    if (key === 'auth/login' && method === 'POST')
+    if (key === 'auth/demo' && method === 'POST') {
+      if (!isLocalReviewDemo())
+        throw new HttpError(404, 'A demonstração está disponível somente no ambiente local de revisão.');
+      const input = z.object({ role: z.enum(['ADMIN', 'VENDEDOR']) }).strict().parse(await body());
+      result = await login({
+        email: REVIEW_DEMO_EMAILS[input.role],
+        password: REVIEW_DEMO_PASSWORD,
+        remember: false,
+      });
+    }
+    else if (key === 'auth/login' && method === 'POST')
       result = await login(await body());
     else if (key === 'auth/invitation' && method === 'POST')
       result = await validateInvitation(await body());
