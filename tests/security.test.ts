@@ -7,6 +7,7 @@ import { commercialDashboard } from '../lib/server/business-intelligence';
 import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
 import { filterFunnelByAreas } from '../lib/funnel-area-filter';
 import { isLocalReviewDemo } from '../lib/review-demo';
+import { buildWeeklyAgendaDemoMessage, simulateWeeklyAgendaReminder } from '../lib/server/weekly-whatsapp';
 import { listWeeklyTargets, saveWeeklyTargets } from '../lib/server/weekly-targets';
 import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders } from '../lib/server/weekly-whatsapp';
 import {
@@ -3301,4 +3302,28 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
   assert.equal(isLocalReviewDemo({...env,MASTER_REVIEW_DEMO:'false'}),false);
   assert.equal(isLocalReviewDemo({...env,PGLITE_PATH:'C:\\Prod\\database'}),false);
   assert.equal(isLocalReviewDemo({...env,APP_URL:'https://example.com'}),false);
+});
+
+void test('prévia de WhatsApp produz a próxima semana útil e não envia nada',async()=>{
+  const onSunday=buildWeeklyAgendaDemoMessage('Vendedor Demo','2026-11-22');
+  assert.equal(onSunday.week_start,'2026-11-23');
+  assert.equal(onSunday.week_end,'2026-11-29');
+  assert.match(onSunday.message,/23\/11\/2026/);
+  assert.match(onSunday.message,/agenda/);
+  const onMonday=buildWeeklyAgendaDemoMessage('Vendedor Demo','2026-11-23');
+  assert.equal(onMonday.week_start,'2026-11-30');
+  await assert.rejects(simulateWeeklyAgendaReminder(seller),{status:404});
+});
+
+void test('redesign mantém menu completo e quatro atalhos móveis com Mais',async()=>{
+  const workspace=await readFile('components/master/workspace.tsx','utf8');
+  const css=await readFile('app/workspace-refresh.css','utf8');
+  assert.match(workspace,/GESTÃO DA EQUIPE/);
+  assert.match(workspace,/VISÃO COMERCIAL/);
+  assert.match(workspace,/MobileMoreTrigger/);
+  assert.match(workspace,/setOpenMobile\(true\)/);
+  assert.match(css,/grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(css,/\.pipeline-board/);
+  assert.match(css,/overflow-x: auto/);
+  assert.match(css,/@media \(max-width: 395px\)/);
 });
