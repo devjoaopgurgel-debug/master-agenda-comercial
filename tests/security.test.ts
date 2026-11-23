@@ -5,6 +5,9 @@ import { database, asUser, closeDatabase } from '../lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '../lib/server/opportunities';
 import { commercialDashboard } from '../lib/server/business-intelligence';
 import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
+import { filterFunnelByAreas } from '../lib/funnel-area-filter';
+import { listWeeklyTargets, saveWeeklyTargets } from '../lib/server/weekly-targets';
+import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders } from '../lib/server/weekly-whatsapp';
 import {
   saveAppointment,
   listAppointments,
@@ -3182,4 +3185,103 @@ void test('filtro do Funil usa data de criação em Brasília e limites inclusiv
     { from: '2026-11-16', to: '2026-11-22' });
   assert.deepEqual(funnelCreatedRange('month', undefined, '2026-12-01'),
     { from: '2026-12-01', to: '2026-12-31' });
+});
+
+void test('metas mensais permitem só Corporativo, só Formatura e edições independentes',async()=>{
+  const db=await database();
+  const person=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Metas independentes QA','targets-independent@test.local','not-a-login','VENDEDOR','CASAMENTO')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await saveTarget(commercialAdmin,person.id,{year:2034,month:3,corporate_social:{revenue_target:15000,version:null}});
+  let row=(await listTargets(commercialAdmin,'2034','3')).rows.find(r=>r.seller_id===person.id)!;
+  assert.equal(row.targets!.formatura.revenue.target,null);
+  assert.equal(row.targets!.corporate_social.revenue.target,15000);
+  await saveTarget(commercialAdmin,person.id,{year:2034,month:3,formatura:{
+    adhesions_target:5,contracts_target:2,revenue_target:2000,version:null,
+  }});
+  row=(await listTargets(commercialAdmin,'2034','3')).rows.find(r=>r.seller_id===person.id)!;
+  assert.equal(row.targets!.corporate_social.revenue.target,15000);
+  assert.equal(row.targets!.formatura.revenue.target,2000);
+  await assert.rejects(saveTarget(commercialAdmin,person.id,{year:2034,month:3}),/Selecione/);
+  await assert.rejects(saveTarget(person,person.id,{year:2034,month:3,corporate_social:{revenue_target:10}}),{status:403});
+
+  const only=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Formatura única QA','targets-form-only@test.local','not-a-login','VENDEDOR','FORMATURA')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await saveTarget(commercialAdmin,only.id,{year:2034,month:4,
+    formatura:{adhesions_target:1,contracts_target:2,revenue_target:3}});
+  const onlyRow=(await listTargets(commercialAdmin,'2034','4')).rows.find(r=>r.seller_id===only.id)!;
+  assert.equal(onlyRow.targets!.corporate_social.revenue.target,null);
+  assert.equal((await archiveTargets(commercialAdmin,only.id,{year:2034,month:4,
+    versions:{formatura:onlyRow.targets!.formatura.version!}})).archived,1);
+});
+
+void test('filtro de categorias aceita várias e combina com intervalo sem mudar permissão',()=>{
+  const rows=[
+    {category:'Casamento',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Corporativo',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Formatura',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Casamento',created_at:'2026-10-18T09:00:00Z'},
+  ];
+  const period=filterFunnelByCreatedAt(rows,'month',undefined,'2026-11-18');
+  assert.equal(filterFunnelByAreas(period,[]).length,3);
+  assert.deepEqual(filterFunnelByAreas(period,['Casamento','Corporativo']).map(x=>x.category),
+    ['Casamento','Corporativo']);
+  assert.equal(filterFunnelByAreas(period,['Formatura']).length,1);
+  assert.equal(filterFunnelByAreas(period,['Batizado']).length,0);
+});
+
+void test('metas semanais são separadas das mensais, auditadas e restritas a ADMIN',async()=>{
+  const db=await database();
+  const person=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Semana QA','weekly-goals@test.local','not-a-login','VENDEDOR','CASAMENTO')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await assert.rejects(saveWeeklyTargets(person,person.id,{week_start:'2032-06-07',corporate_social:{revenue_target:5}}),{status:403});
+  await assert.rejects(saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-08',corporate_social:{revenue_target:5}}));
+  await saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',corporate_social:{revenue_target:5000}});
+  let actual=await listWeeklyTargets(commercialAdmin,person.id,'2032-06-07');
+  assert.equal(actual.rows.length,1);
+  assert.equal(actual.rows[0].revenue_target,5000);
+  assert.equal(actual.realized.corporate_social,0);
+  await saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',formatura:{
+    adhesions_target:2,contracts_target:1,revenue_target:3000,
+  }});
+  actual=await listWeeklyTargets(commercialAdmin,person.id,'2032-06-07');
+  assert.equal(actual.rows.length,2);
+  assert.equal(actual.rows.find(x=>x.segment==='CORPORATIVO_SOCIAL')!.revenue_target,5000);
+  const corporate=actual.rows.find(x=>x.segment==='CORPORATIVO_SOCIAL')!;
+  await assert.rejects(saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',
+    corporate_social:{revenue_target:100,version:corporate.version+1}}),{status:409});
+  const audit=(await db.query<{id:string}>(
+    'SELECT id FROM sales_target_week_history WHERE seller_id=$1',[person.id])).rows;
+  assert(audit.length>=2);
+  await assert.rejects(listWeeklyTargets(person,person.id,'2032-06-07'),{status:403});
+});
+
+void test('preferência de WhatsApp exige consentimento e envio permanece desativado',async()=>{
+  const db=await database();
+  const person=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('WhatsApp QA','weekly-wa@test.local','not-a-login','VENDEDOR','CASAMENTO')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await assert.rejects(saveWeeklyWhatsappPreference(person,{
+    phone_e164:'+5584999999999',enabled:true,consent:false,
+  }));
+  await saveWeeklyWhatsappPreference(person,{phone_e164:'+5584999999999',enabled:true,consent:true});
+  assert.equal((await getWeeklyWhatsappPreference(person))?.enabled,true);
+  await saveWeeklyWhatsappPreference(person,{phone_e164:'+5584999999999',enabled:false,consent:false});
+  const current=await getWeeklyWhatsappPreference(person);
+  assert.equal(current?.enabled,false);
+  assert.equal(current?.consent_at,null);
+  const before=process.env.WHATSAPP_WEEKLY_ENABLED;
+  process.env.WHATSAPP_WEEKLY_ENABLED='false';
+  try{
+    assert.equal((await processWeeklyWhatsappReminders(new Date('2026-11-22T21:00:00Z'))).sent,0);
+  }finally{
+    if(before===undefined)delete process.env.WHATSAPP_WEEKLY_ENABLED;
+    else process.env.WHATSAPP_WEEKLY_ENABLED=before;
+  }
 });
