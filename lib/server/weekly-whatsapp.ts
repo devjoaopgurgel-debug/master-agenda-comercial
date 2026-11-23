@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { asUser, database } from './db';
 import { addDays, dateKey, type Profile } from '../domain';
 import { HttpError } from './security';
+import { isLocalReviewDemo } from '../review-demo';
 
 const preferencesSchema=z.object({
   phone_e164:z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Use o DDI, por exemplo +5584999999999.'),
@@ -32,6 +33,52 @@ export async function saveWeeklyWhatsappPreference(user:Profile,input:unknown){
       [user.id,data.phone_e164,data.enabled]);
     return {enabled:data.enabled};
   });
+}
+
+
+/**
+ * Pré-visualização demonstrativa; NÃO faz chamadas HTTP nem representa entrega real.
+ * O envio de produção utiliza um modelo de mensagem aprovado pela Meta,
+ * cujo texto definitivo depende da configuração do provedor.
+ */
+export function buildWeeklyAgendaDemoMessage(
+  name:string,
+  today=dateKey(),
+  baseUrl='http://127.0.0.1:3100',
+){
+  const weekday=new Date(`${today}T12:00:00Z`).getUTCDay();
+  const monday=addDays(today,weekday===0 ? 1 : 8-weekday);
+  const sunday=addDays(monday,6);
+  const displayDate=(value:string)=>value.split('-').reverse().join('/');
+  return {
+    week_start:monday,
+    week_end:sunday,
+    message:`Olá, ${name}! 👋
+
+Lembrete da Master Agenda: organize os compromissos da semana de ${displayDate(monday)} a ${displayDate(sunday)}.
+
+Abra sua agenda: ${baseUrl}/agenda
+
+Prévia demonstrativa: o texto final precisa corresponder ao modelo aprovado para WhatsApp Business.`,
+  };
+}
+
+export async function simulateWeeklyAgendaReminder(user:Profile,now=new Date()){
+  if(!isLocalReviewDemo())
+    throw new HttpError(404,'O simulador existe somente na versão DEMO local.');
+  if(user.role!=='VENDEDOR')
+    throw new HttpError(403,'Entre como VENDEDOR DEMO para simular o lembrete.');
+  const preference=await getWeeklyWhatsappPreference(user);
+  if(!preference?.enabled||!preference.consent_at)
+    throw new HttpError(400,'Ative o lembrete, marque o consentimento e salve as preferências antes de testar.');
+  const result=buildWeeklyAgendaDemoMessage(user.name,dateKey(now),process.env.APP_URL);
+  return {
+    ...result,
+    simulated:true as const,
+    sent:false as const,
+    recipient_masked:`••••${preference.phone_e164.slice(-4)}`,
+    notice:'SIMULAÇÃO CONCLUÍDA. Nenhuma mensagem foi enviada ao WhatsApp e nenhuma API externa foi acionada.',
+  };
 }
 
 /**
