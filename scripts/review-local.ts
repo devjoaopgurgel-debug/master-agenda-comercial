@@ -113,6 +113,13 @@ for (const role of ['ADMIN','VENDEDOR'] as const) {
   });
   if (!logged.raw || !logged.redirect) throw new Error('Acesso DEMO inválido.');
 }
+// Confirma que as duas atenções aparecem com o vendedor fictício.
+const { getAttentionSummary }=await import('../lib/server/attention');
+const demoSeller=(await db.query<import('../lib/domain').Profile>(
+  'SELECT * FROM profiles WHERE id=$1',[sellerId])).rows[0];
+const attention=await getAttentionSummary(demoSeller);
+if(attention.at_risk_total<1)
+  throw new Error('A DEMO deveria ter uma negociação parada para conferir os avisos.');
 await closeDatabase();
 
 console.log('\n======== MASTER AGENDA - REVISÃO LOCAL ========');
