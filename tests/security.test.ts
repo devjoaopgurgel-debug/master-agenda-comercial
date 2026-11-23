@@ -6,6 +6,7 @@ import { deleteOpportunity, getOpportunity, saveOpportunity } from '../lib/serve
 import { commercialDashboard } from '../lib/server/business-intelligence';
 import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
 import { filterFunnelByAreas } from '../lib/funnel-area-filter';
+import { isLocalReviewDemo } from '../lib/review-demo';
 import { listWeeklyTargets, saveWeeklyTargets } from '../lib/server/weekly-targets';
 import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders } from '../lib/server/weekly-whatsapp';
 import {
@@ -3284,4 +3285,20 @@ void test('preferência de WhatsApp exige consentimento e envio permanece desati
     if(before===undefined)delete process.env.WHATSAPP_WEEKLY_ENABLED;
     else process.env.WHATSAPP_WEEKLY_ENABLED=before;
   }
+});
+
+void test('login de revisão só é habilitado no PGlite local e nunca em produção',()=>{
+  const env={
+    NODE_ENV:'development',
+    MASTER_REVIEW_DEMO:'true',
+    DATABASE_URL:'',
+    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterAgendaReview20261123',
+    APP_URL:'http://127.0.0.1:3100',
+  } as NodeJS.ProcessEnv;
+  assert.equal(isLocalReviewDemo(env),true);
+  assert.equal(isLocalReviewDemo({...env,NODE_ENV:'production'}),false);
+  assert.equal(isLocalReviewDemo({...env,DATABASE_URL:'postgresql://example.invalid'}),false);
+  assert.equal(isLocalReviewDemo({...env,MASTER_REVIEW_DEMO:'false'}),false);
+  assert.equal(isLocalReviewDemo({...env,PGLITE_PATH:'C:\\Prod\\database'}),false);
+  assert.equal(isLocalReviewDemo({...env,APP_URL:'https://example.com'}),false);
 });
