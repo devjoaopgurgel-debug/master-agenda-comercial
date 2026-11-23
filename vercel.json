@@ -1,3 +1,9 @@
 {
-  "ignoreCommand": "exit 0"
+  "ignoreCommand": "exit 0",
+  "crons": [
+    {
+      "path": "/api/weekly-agenda-reminder",
+      "schedule": "0 21 * * 0"
+    }
+  ]
 }
