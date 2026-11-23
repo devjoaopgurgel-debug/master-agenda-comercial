@@ -1,59 +1,54 @@
-# Master Agenda 2.0 — revisão visual (somente DEMO)
+# Master Agenda · Revisão de usabilidade e notificações internas
 
-**NÃO PUBLICAR:** este PR permanece em rascunho. Não executar migrações 017/018 no Supabase de produção. Não fazer merge sem aprovação do responsável. O `vercel.json` contém `"ignoreCommand":"exit 0"` para ignorar builds na Vercel.
+**SOMENTE PARA REVISÃO. NÃO FAZER MERGE NEM DEPLOY.**
+O PR #6 está em rascunho. O `vercel.json` contém `"ignoreCommand":"exit 0"` para impedir build automático; nenhuma migração deve ser executada no Supabase de produção.
 
-## Referências adotadas
-- [Linear — UI refresh 2026](https://linear.app/now/behind-the-latest-design-refresh): hierarquia visual, abas discretas, sidebar e densidade confortável.
-- [Attio — navegação](https://attio.com/help/reference/attio-101/introduction-to-navigating-attio): separação entre navegação e conteúdo CRM.
-- [Material 3 — adaptive layout](https://developer.android.com/codelabs/adaptive-material-guidance): adaptar os padrões de navegação por largura.
-- [Nielsen Norman Group — Data Tables](https://www.nngroup.com/articles/data-tables/): preserve a comparação e a legibilidade com overflow horizontal **somente dentro da tabela**.
+## Referências de sistemas reconhecidos
 
-A estética final é própria da Master: sidebar grafite, superfície clara, acentos discretos verdes, cantos moderados e tipografia compacta.
+- [Linear, 2026](https://linear.app/now/behind-the-latest-design-refresh): ações essenciais à frente, hierarquia consistente e menos ruído visual.
+- [Nielsen Norman Group — Progressive Disclosure](https://www.nngroup.com/articles/progressive-disclosure/): opções avançadas aparecem apenas na etapa pertinente.
+- [Atlassian — Messaging](https://atlassian.design/foundations/content/designing-messages/): avisos devem indicar um próximo passo; não sobrecarregar o usuário com banners.
+- [Android Developers — Adaptive Navigation](https://developer.android.com/design/ui/mobile/guides/layout-and-content/layout-and-nav-patterns): navegação principal adaptada ao desktop e ao celular.
 
-## O que mudou
-1. Menu lateral agrupado em Visão comercial / Gestão da equipe / Minha conta, com rótulos mais curtos.
-2. Navegação móvel de 5 destinos: Início, Agenda, Funil, Vendas e **Mais** (abre o menu completo).
-3. Barra superior e títulos mais baixos, ferramentas e filtros em linhas que se adaptam, sem ultrapassar a largura.
-4. Indicadores, painéis, metas, rankings e formulários menores e com proporções consistentes.
-5. Funil horizontal com rolagem **somente dentro do quadro** no desktop/tablet. No celular, etapas acessíveis por abas.
-6. Tabelas e campos grandes com contêiner responsivo e textos quebráveis quando adequado.
-7. Simulação do lembrete pelo WhatsApp na aba Configurações do VENDEDOR DEMO, sem envio real.
+## Revisão tela por tela
 
-## Como testar sem tocar em produção
+| Área | O que foi reorganizado | Como testar |
+|---|---|---|
+| Início | Prioridades para venda e agenda em cartão compacto; indicadores e atividades com mais respiro | Entre em ADMIN DEMO e VENDEDOR DEMO; verifique a central de atenção |
+| Agenda | Filtros e calendário com largura limitada, data e ações próximas | Teste semana/mês e cadastrar compromisso |
+| Funil | Categorias com seleção múltipla; datas agrupadas; rolagem somente dentro das colunas | Selecione Casamento + Corporativo e altere datas |
+| Vendas | Filtros curtos e adaptáveis, valores com quebra; tabela rolável no próprio quadro | Filtre por área e vendedor |
+| Relatórios | Campos agrupados, KPIs menores e espaço correto para tabelas | Alterne datas e relatórios |
+| Metas e desempenho | **Resumo**, **Definir metas** e **Alertas** substituem a longa página contínua | Selecione vendedor, clique Definir metas, salve só uma área |
+| Metas semanais | Área exclusiva na aba Definir metas; campo semanal compacto | Cadastra uma área, depois as duas |
+| Equipe e convites | Cards menores, labels legíveis e botões responsivos | Abrir perfis e testar botões |
+| Meu perfil | Somente configuração de conta; removida opção de WhatsApp | Entre como VENDEDOR DEMO |
+| Notificações | Sino abre avisos internos; início mostra negociações paradas e agenda semanal | Entre novamente na DEMO e confira alertas |
 
-Na pasta do repositório local, usando a branch de revisão:
+### Regras dos avisos (sem WhatsApp)
+
+- **Risco de venda**: oportunidade em Prospecção, Orçamento ou Negociação, sem atualização há **7 dias ou mais**. É um sinal de acompanhamento, não uma previsão de perda.
+- **Agenda semanal**: no domingo avisa para conferir a **próxima semana**; de segunda a sábado informa o planejamento **da semana atual**. Conta compromissos da Agenda, não oportunidades do Funil.
+- **Vendedor**: vê seus próprios riscos e o próprio número de compromissos.
+- **Admin**: vê riscos da equipe e quantos vendedores estão com a agenda semanal sem nenhum compromisso.
+- Os avisos são **consultados ao abrir a aplicação** e revisados periodicamente. Não há push, WhatsApp ou custo com serviço externo.
+- Alertas históricos de desempenho e lembretes de compromissos continuam no sino. Marcar um desses como lido não exclui a atenção do início enquanto a condição estiver presente.
+
+### Densidade e responsividade
+
+A interface nova coloca uma camada de CSS sobre o layout anterior sem alterar rotas nem permissões. Testar em 1440px, 1024px, 768px, 390px e 360px.
+
+Meta: nenhuma rolagem horizontal da página; rolagem local apenas em tabelas e colunas do Funil quando necessário. Os campos de **Formatura** e **Corporativo / Social** devem aparecer na mesma linha que seus respectivos quadradinhos, sem texto isolado abaixo.
+
+### Como abrir a revisão
 
 ```powershell
+cd "$env:USERPROFILE\OneDrive\Documents\master-agenda"
 git fetch --no-prune origin feature/targets-funnel-weekly-agenda-20261123
 git switch --detach FETCH_HEAD
 npx.cmd --yes pnpm@10 exec tsx scripts/review-local.ts
 ```
 
-Abrir http://127.0.0.1:3100 e clicar em **Entrar como ADMIN DEMO** ou **Entrar como VENDEDOR DEMO**.
+Endereço: http://127.0.0.1:3100 — **Entrar como ADMIN DEMO** ou **VENDEDOR DEMO**.
 
-O banco de revisão é PGlite isolado; o login original não tem efeito nesse banco.
-
-## Roteiro de aprovação visual
-
-| Largura | Perfil | Telas | Critério |
-|---|---|---|---|
-| Desktop 1440px | ADMIN | Visão geral, Agenda, Funil, Metas, Vendas, Relatórios | Cards alinhados; filtros e tabelas cabem; sidebar agrupada |
-| Notebook 1024px | ADMIN | Funil, Relatórios, Acompanhamento | Não há barra horizontal na página; rolagem do Funil acontece dentro do quadro |
-| Tablet 768px | ADMIN | Agenda, Metas, Funil | Abas e controles adaptáveis, sem cortar botões |
-| Mobile 390px | VENDEDOR | Início, Agenda, Funil, Vendas, Configurações | Navegação inferior com 'Mais', texto legível, sem vazamento lateral |
-| Mobile 360px | VENDEDOR | Metas pessoais, Funil | Indicadores compactos e cards sem romper limites |
-
-### Teste do lembrete (apenas simulado)
-
-1. Entrar como VENDEDOR DEMO, abrir **Mais → Meu Perfil**.
-2. Em **Lembrete da Agenda pelo WhatsApp**, digitar um número **fictício no formato E.164** (ex.: +5584999999999).
-3. Marcar recebimento e consentimento; clicar **Salvar preferência**.
-4. Clicar **Simular envio de domingo**.
-5. Verificar a prévia da mensagem e a confirmação **Enviado: NÃO**.
-
-O endpoint de simulação só é habilitado no localhost/DEMO com PGlite da revisão; não faz requisições externas. **Não teste números reais na DEMO.**
-
-## Notas
-- A Vercel pode registrar um status de commit 'success' quando **ignora** o build; isso não indica publicação. O bloqueio está documentado em [Vercel ignoreCommand](https://vercel.com/docs/project-configuration/vercel-json).
-- A prévia simulada não garante compatibilidade com a futura mensagem-modelo oficial aprovada pela Meta.
-- A validação automática (testes, lint, tipos, build) não substitui a aprovação visual do usuário.
+O banco de revisão é local e separado do Supabase. Os testes automáticos não substituem a revisão visual pelo responsável.
