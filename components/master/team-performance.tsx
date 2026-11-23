@@ -570,7 +570,7 @@ export function TeamPerformance({
                       orientar o acompanhamento deste mês.
                     </p>
                   )}
-                <div className="target-segment-options" role="group" aria-label="Áreas com metas para cadastrar ou atualizar">
+                <div className="target-segment-options">
                   <label><input type="checkbox" checked={selectedSegments.formatura}
                     onChange={event => toggleSegment('formatura',event.target.checked)}/>
                     Definir metas de Formatura</label>
