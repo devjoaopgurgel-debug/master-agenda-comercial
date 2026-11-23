@@ -25,6 +25,7 @@ import {
 import { asUser } from '@/lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
 import { commercialDashboard } from '@/lib/server/business-intelligence';
+import { listWeeklyTargets, saveWeeklyTargets } from '@/lib/server/weekly-targets';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -159,7 +160,14 @@ async function handler(request: Request, context: Context) {
         result = await saveOpportunity(user, await body(), path[1]);
       else if (path[0] === 'opportunities' && path.length === 2 && method === 'DELETE')
         result = await deleteOpportunity(user, path[1], await body());
-      else if (key === 'targets' && method === 'GET')
+      else if (key === 'targets/weekly' && method === 'GET')
+         result = await listWeeklyTargets(
+           user, url.searchParams.get('seller') || '', url.searchParams.get('week') || '',
+         );
+       else if (path[0] === 'targets' && path[1] === 'weekly' &&
+                path.length === 3 && method === 'PUT')
+         result = await saveWeeklyTargets(user, path[2], await body());
+       else if (key === 'targets' && method === 'GET')
         result = await listTargets(
           user,
           url.searchParams.get('year'),
