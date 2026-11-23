@@ -99,6 +99,11 @@ console.log('Dados fictícios em:',reviewPath);
 console.log('Nenhuma conexão com Supabase, SMTP ou WhatsApp.');
 console.log('Para parar: Ctrl+C\n');
 
+if (process.argv.includes('--setup-only')) {
+  console.log('Base de revisão local criada com sucesso (sem servidor web).');
+  process.exit(0);
+}
+
 const env={...process.env,NODE_ENV:'development',
  DATABASE_URL:'',DATABASE_PROVIDER:'',NETLIFY:'',PGLITE_PATH:reviewPath,
  WHATSAPP_WEEKLY_ENABLED:'false',WHATSAPP_ACCESS_TOKEN:'',
