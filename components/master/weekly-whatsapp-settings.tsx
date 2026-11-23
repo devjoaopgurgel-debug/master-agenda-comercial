@@ -24,7 +24,7 @@ export function WeeklyWhatsAppSettings({onMessage}:{onMessage:(message:string)=>
       .catch(e=>{if(current){setError(e.message);setLoading(false);}});
     return ()=>{current=false};
   },[]);
-  const submit=async(event:React.FormEvent<HTMLFormElement>)=>{
+  const submit=async(event:React.SyntheticEvent<HTMLFormElement>)=>{
     event.preventDefault();
     setSaving(true);setError('');
     try{
