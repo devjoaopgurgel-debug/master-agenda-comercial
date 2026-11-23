@@ -19,6 +19,25 @@ export function Login() {
   const [error, setError] = useState('');
   const [recover, setRecover] = useState(false);
   const [message, setMessage] = useState('');
+  async function enterDemo(role: 'ADMIN' | 'VENDEDOR') {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/auth/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      });
+      const data = await response.json();
+      if (!response.ok)
+        throw new Error(data.error || 'Não foi possível abrir o acesso DEMO.');
+      window.location.assign(data.redirect);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verifique sua conexão.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -174,6 +193,21 @@ export function Login() {
               </button>
             )}
           </form>
+          {process.env.NEXT_PUBLIC_MASTER_REVIEW_DEMO === 'true' && !recover && (
+            <section className="review-demo-entry" aria-label="Acesso de demonstração local">
+              <strong>Versão DEMO para revisão</strong>
+              <p>Use dados fictícios. Seu login oficial não funciona nesta cópia isolada.</p>
+              <button type="button" className="primary"
+                onClick={() => void enterDemo('ADMIN')} disabled={busy}>
+                Entrar como ADMIN DEMO
+              </button>
+              <button type="button" className="secondary"
+                onClick={() => void enterDemo('VENDEDOR')} disabled={busy}>
+                Entrar como VENDEDOR DEMO
+              </button>
+              <small>Apenas neste computador. Nenhuma alteração será enviada para a produção.</small>
+            </section>
+          )}
           <Link className="secondary" href="/ativar">
             Criar / definir senha
           </Link>
