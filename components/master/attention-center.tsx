@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { AlertTriangle, CalendarCheck2, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CalendarCheck2, ArrowRight } from 'lucide-react';
 import { dayLabel, type Profile } from '@/lib/domain';
 import type { AttentionSummary } from '@/lib/server/attention';
 
@@ -33,17 +33,13 @@ export function AttentionCenter({summary,user,compact=false}:{
         <small>Atualizado ao acessar o sistema</small>
       </header>}
       <div className="attention-items">
-        <article className={summary.at_risk_total>0?'attention-item attention-risk':'attention-item'}>
+        {summary.at_risk_total>0 && <article className="attention-item attention-risk">
           <span className="attention-item-icon">
-            {summary.at_risk_total>0?<AlertTriangle size={18}/>:<CheckCircle2 size={18}/>}
+            <AlertTriangle size={18}/>
           </span>
           <div>
-            <strong>{summary.at_risk_total>0
-              ? `${summary.at_risk_total} oportunidade${summary.at_risk_total===1?'':'s'} sem movimentação`
-              : 'Negociações acompanhadas'}</strong>
-            <p>{summary.at_risk_total>0
-              ? `Há oportunidades abertas sem atualização há 7 dias ou mais. Confira as próximas ações.`
-              : 'Nenhuma negociação parada há 7 dias foi encontrada.'}</p>
+            <strong>`${summary.at_risk_total} oportunidade${summary.at_risk_total===1?'':'s'} sem movimentação`</strong>
+            <p>'Há oportunidades abertas sem atualização há 7 dias ou mais. Confira as próximas ações.'</p>
             {summary.opportunities.length>0&&
               <small>{summary.opportunities.slice(0,2).map(o=>o.client).join(' · ')}
                 {summary.at_risk_total>2?' e outras':''}</small>}
@@ -51,7 +47,7 @@ export function AttentionCenter({summary,user,compact=false}:{
           <Link href="/funil" className="attention-action">
             Ver Funil <ArrowRight size={14}/>
           </Link>
-        </article>
+        </article>}
         <article className={weeklyNeedsAttention?'attention-item attention-weekly':'attention-item'}>
           <span className="attention-item-icon"><CalendarCheck2 size={18}/></span>
           <div>
