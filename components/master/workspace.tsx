@@ -159,7 +159,7 @@ export function Workspace({
       }
     });
     const params = new URLSearchParams();
-    if (appointmentContext && category) params.set('category', category);
+    if (section === 'agenda' && category) params.set('category', category);
     if (appointmentContext && owner) params.set('owner', owner);
     if (section === 'funil') params.set('opportunity', 'true');
     if (section !== 'funil' && appointmentContext) {
@@ -707,8 +707,6 @@ export function Workspace({
                 <Funnel
                   appointments={appointments}
                   user={user}
-                  category={category}
-                  onCategory={setCategory}
                   onOpen={a => {setCreateAsOpportunity(true);setEditor(a);}}
                   onCreate={() => create(dateKey(), true)}
                   onReload={reload}
