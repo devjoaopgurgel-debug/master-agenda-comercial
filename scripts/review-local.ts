@@ -3,10 +3,10 @@
  * Uso: npx.cmd --yes pnpm@10 exec tsx scripts/review-local.ts
  */
 import { readdir, readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '../lib/review-demo';
 
 const reviewPath=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'.master-agenda'),
   'MasterAgendaReview20261123');
@@ -41,10 +41,10 @@ for(const name of (await readdir('db/migrations')).filter(s=>s.endsWith('.sql'))
     console.log('Migração local:',name);
   }
 }
-const adminPassword='Revisao@'+randomBytes(8).toString('hex');
-const sellerPassword='Revisao@'+randomBytes(8).toString('hex');
-const adminEmail='review.admin@teste.local';
-const sellerEmail='review.vendedor@teste.local';
+const adminPassword=REVIEW_DEMO_PASSWORD;
+const sellerPassword=REVIEW_DEMO_PASSWORD;
+const adminEmail=REVIEW_DEMO_EMAILS.ADMIN;
+const sellerEmail=REVIEW_DEMO_EMAILS.VENDEDOR;
 
 const adminId=(await db.query<{id:string}>(`
  INSERT INTO profiles(name,email,password_hash,role,active,status,commercial_area)
@@ -93,6 +93,7 @@ await closeDatabase();
 
 console.log('\n======== MASTER AGENDA - REVISÃO LOCAL ========');
 console.log('Site: http://127.0.0.1:3100');
+console.log('No login, clique em ENTRAR COMO ADMIN DEMO ou VENDEDOR DEMO.');
 console.log('ADMIN:',adminEmail,'| Senha:',adminPassword);
 console.log('VENDEDOR:',sellerEmail,'| Senha:',sellerPassword);
 console.log('Dados fictícios em:',reviewPath);
@@ -105,6 +106,7 @@ if (process.argv.includes('--setup-only')) {
 }
 
 const env={...process.env,NODE_ENV:'development',
+ MASTER_REVIEW_DEMO:'true',NEXT_PUBLIC_MASTER_REVIEW_DEMO:'true',
  DATABASE_URL:'',DATABASE_PROVIDER:'',NETLIFY:'',PGLITE_PATH:reviewPath,
  WHATSAPP_WEEKLY_ENABLED:'false',WHATSAPP_ACCESS_TOKEN:'',
  WHATSAPP_PHONE_NUMBER_ID:'',SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
