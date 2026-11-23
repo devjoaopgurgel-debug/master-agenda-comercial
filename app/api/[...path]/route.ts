@@ -27,7 +27,7 @@ import { asUser } from '@/lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
 import { commercialDashboard } from '@/lib/server/business-intelligence';
 import { listWeeklyTargets, saveWeeklyTargets } from '@/lib/server/weekly-targets';
-import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders } from '@/lib/server/weekly-whatsapp';
+import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders, simulateWeeklyAgendaReminder } from '@/lib/server/weekly-whatsapp';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -178,7 +178,9 @@ async function handler(request: Request, context: Context) {
         result = await saveOpportunity(user, await body(), path[1]);
       else if (path[0] === 'opportunities' && path.length === 2 && method === 'DELETE')
         result = await deleteOpportunity(user, path[1], await body());
-      else if (key === 'whatsapp/weekly/preferences' && method === 'GET')
+      else if (key === 'whatsapp/weekly/simulate' && method === 'POST')
+         result = await simulateWeeklyAgendaReminder(user);
+       else if (key === 'whatsapp/weekly/preferences' && method === 'GET')
          result = await getWeeklyWhatsappPreference(user);
        else if (key === 'whatsapp/weekly/preferences' && method === 'PUT')
          result = await saveWeeklyWhatsappPreference(user, await body());
