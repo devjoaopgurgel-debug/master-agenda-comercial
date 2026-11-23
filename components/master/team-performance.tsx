@@ -382,7 +382,7 @@ export function TeamPerformance({
             value={selectedSeller}
             onChange={(sellerId) => {
               setSelectedSeller(sellerId);
-              setEditingTargets(false);
+              setEditingTargets(activeView === 'metas');
             }}
             placeholder="Selecione uma vendedora"
             options={(data?.rows || []).map((row) => ({
@@ -974,7 +974,7 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
   ) => settings?.monitors.find((item) => item.segment === segment && item.metric === metric)?.enabled || false;
 
   return (
-    <details className="panel alert-configuration-panel">
+    <details className="panel alert-configuration-panel" open>
       <summary className="alert-configuration-summary">
         <span className="alert-configuration-title">
           <i><BellRing size={18} /></i>
