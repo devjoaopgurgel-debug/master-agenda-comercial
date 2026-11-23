@@ -94,12 +94,12 @@ export function WeeklyWhatsAppSettings({onMessage}:{onMessage:(message:string)=>
           {previewing?'Simulando...':'Simular envio de domingo'}
         </button>
         {!savedEnabled&&<small>Primeiro ative a preferência, confirme o consentimento e clique em Salvar.</small>}
-        {preview&&<div className="reminder-preview" role="status">
+        {preview&&<output className="reminder-preview">
           <strong>Simulação concluída · destino {preview.recipient_masked}</strong>
           <p>{preview.notice}</p>
           <pre>{preview.message}</pre>
           <small>Enviado: NÃO. Somente pré-visualização de teste.</small>
-        </div>}
+        </output>}
       </div>
     )}
   </section>;
