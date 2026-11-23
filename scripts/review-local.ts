@@ -89,6 +89,16 @@ if(!weekly.length)
   await saveWeeklyTargets(admin,sellerId,{
     week_start:monday,corporate_social:{revenue_target:4000,version:null},
   });
+// O mesmo fluxo de autenticação da tela é verificado antes de abrir o DEMO.
+const { authenticate } = await import('../lib/server/auth');
+for (const role of ['ADMIN','VENDEDOR'] as const) {
+  const logged = await authenticate({
+    email: REVIEW_DEMO_EMAILS[role],
+    password: REVIEW_DEMO_PASSWORD,
+    remember: false,
+  });
+  if (!logged.raw || !logged.redirect) throw new Error('Acesso DEMO inválido.');
+}
 await closeDatabase();
 
 console.log('\n======== MASTER AGENDA - REVISÃO LOCAL ========');
