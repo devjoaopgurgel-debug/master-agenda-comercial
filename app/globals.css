@@ -2943,6 +2943,69 @@ textarea::placeholder {
   }
   .funnel-period-note { margin-left: 0; width: 100%; }
 }
+.funnel-area-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.funnel-area-checks legend {
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #566173;
+}
+.funnel-area-checks label,
+.funnel-area-checks .funnel-area-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 11px;
+  border: 1px solid #dce2ea;
+  border-radius: 9px;
+  background: #fff;
+  color: #263144;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.funnel-area-checks label.selected,
+.funnel-area-checks .funnel-area-all[aria-pressed='true'] {
+  border-color: #246b4e;
+  background: #effbf4;
+}
+.funnel-area-checks input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #246b4e;
+}
+.target-segment-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.target-segment-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+}
+.target-segment-options input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: #246b4e;
+}
+.target-segment-options small {
+  flex-basis: 100%;
+  color: #647087;
+}
 .area-icon-filters {
   display: flex;
   gap: 9px;
