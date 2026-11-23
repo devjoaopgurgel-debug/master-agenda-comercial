@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   Trash2,
+  Menu,
 } from 'lucide-react';
 import {
   SidebarProvider,
@@ -71,12 +72,12 @@ import {
 const sections = [
   { id: 'painel', label: 'Visão geral', icon: LayoutDashboard },
   { id: 'agenda', label: 'Agenda', icon: CalendarDays },
-  { id: 'acompanhamento', label: 'Acompanhamento Equipe', icon: Target },
+  { id: 'acompanhamento', label: 'Metas e desempenho', icon: Target },
   { id: 'funil', label: 'Funil', icon: FunnelIcon },
   { id: 'vendas', label: 'Vendas', icon: BadgeDollarSign },
   {
     id: 'relatorio-vendas',
-    label: 'Relatório de Vendas',
+    label: 'Relatórios',
     icon: ChartNoAxesCombined,
   },
   { id: 'equipe', label: 'Equipe', icon: Users },
@@ -320,6 +321,13 @@ export function Workspace({
             label: sellerLabels[s.id],
           },
     );
+  const navGroups = [
+    { name: 'VISÃO COMERCIAL', ids: ['painel', 'inicio', 'agenda', 'funil', 'vendas', 'relatorio-vendas'] },
+    { name: 'GESTÃO DA EQUIPE', ids: ['acompanhamento', 'equipe', 'convites'] },
+    { name: 'MINHA CONTA', ids: ['configuracoes'] },
+  ].map(group => ({
+    ...group, items: nav.filter(item => group.ids.includes(item.id)),
+  })).filter(group => group.items.length > 0);
   const active = nav.find((s) => s.id === section)!;
   const scopeLabel = `${category || 'Geral'} · ${
     user.role === 'VENDEDOR'
@@ -344,7 +352,7 @@ export function Workspace({
   return (
     <SidebarProvider
       style={{ '--sidebar-width': '224px' } as React.CSSProperties}
-      className="master-shell"
+      className="master-shell workspace-v3"
     >
       <Sidebar className="master-sidebar">
         <SidebarHeader className="side-header">
@@ -354,22 +362,26 @@ export function Workspace({
           <span className="side-caption">AGENDA COMERCIAL</span>
         </SidebarHeader>
         <SidebarContent className="side-content">
-          <span className="side-section-label">ESPAÇO DE TRABALHO</span>
-          <SidebarMenu>
-            {nav.map((s) => (
-              <SidebarMenuItem key={s.id}>
-                <SidebarMenuButton
-                  isActive={section === s.id}
-                  render={<NavigationLink href={`/${s.id}`} />}
-                  className="side-link"
-                >
-                  <s.icon size={18} />
-                  <span>{s.label}</span>
-                  {section === s.id && <span className="nav-dot" />}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
+          {navGroups.map(group => (
+            <div className="side-nav-group" key={group.name}>
+              <span className="side-section-label">{group.name}</span>
+              <SidebarMenu>
+                {group.items.map((s) => (
+                  <SidebarMenuItem key={s.id}>
+                    <SidebarMenuButton
+                      isActive={section === s.id}
+                      render={<NavigationLink href={`/${s.id}`} />}
+                      className="side-link"
+                    >
+                      <s.icon size={17} />
+                      <span>{s.label}</span>
+                      {section === s.id && <span className="nav-dot" />}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </div>
+          ))}
           <div className="side-note">
             <ShieldCheck size={20} strokeWidth={1.3} />
             <p>
@@ -753,28 +765,23 @@ export function Workspace({
             </span>
           </footer>
         </main>
-        <nav className="mobile-bottom" aria-label="Navegação principal">
+        <nav className="mobile-bottom" aria-label="Navegação rápida">
           {nav
-            .filter((s) =>
-              [
-                'painel',
-                'inicio',
-                'agenda',
-                'funil',
-                'vendas',
-                'relatorio-vendas',
-              ].includes(s.id),
-            )
-            .map((s) => (
+            .filter((item) => ['painel', 'inicio', 'agenda', 'funil', 'vendas'].includes(item.id))
+            .map((item) => (
               <Link
-                className={section === s.id ? 'active' : ''}
-                href={`/${s.id}`}
-                key={s.id}
+                className={section === item.id ? 'active' : ''}
+                href={`/${item.id}`}
+                key={item.id}
+                aria-current={section === item.id ? 'page' : undefined}
               >
-                <s.icon size={20} />
-                <span>{s.label}</span>
+                <item.icon size={19} />
+                <span>{item.label}</span>
               </Link>
             ))}
+          <MobileMoreTrigger active={Boolean(
+            nav.find(item => item.id === section && !['painel', 'inicio', 'agenda', 'funil', 'vendas'].includes(item.id))
+          )} />
         </nav>
       </div>
       {editor && (createAsOpportunity || (editor !== 'new' && editor.record_kind === 'OPPORTUNITY')) ? (
@@ -940,5 +947,17 @@ function NavigationLink(props: React.ComponentProps<typeof Link>) {
         props.onClick?.(e);
       }}
     />
+  );
+}
+
+function MobileMoreTrigger({ active }: { active: boolean }) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <button type="button" className={`mobile-more-trigger ${active ? 'active' : ''}`}
+      aria-label="Abrir todas as abas e configurações"
+      onClick={() => setOpenMobile(true)}>
+      <Menu size={19} />
+      <span>Mais</span>
+    </button>
   );
 }
