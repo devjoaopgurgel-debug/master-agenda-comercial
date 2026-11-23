@@ -49,7 +49,8 @@ import { AppointmentEditor } from './appointment-editor';
 import { OpportunityEditor } from './opportunity-editor';
 import { Funnel } from './funnel';
 import { TeamPerformance } from './team-performance';
-import { WeeklyWhatsAppSettings } from './weekly-whatsapp-settings';
+import { AttentionCenter } from './attention-center';
+import type { AttentionSummary } from '@/lib/server/attention';
 import { SalesReport, SalesView } from './sales';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
@@ -121,6 +122,7 @@ export function Workspace({
   const [linkedOpportunity, setLinkedOpportunity] = useState<Appointment | null>(null);
   const [editDate, setEditDate] = useState(dateKey());
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [attention, setAttention] = useState<AttentionSummary | null>(null);
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [online, setOnline] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -221,14 +223,16 @@ export function Workspace({
   }, []);
   useEffect(() => {
     let live = true;
-    const load = () =>
-      document.visibilityState === 'hidden'
-        ? Promise.resolve()
-        : api<Notification[]>('/api/notifications')
-            .then((n) => {
-              if (live) setNotifications(n);
-            })
-            .catch(() => {});
+    const load = () => document.visibilityState === 'hidden'
+      ? Promise.resolve()
+      : Promise.all([
+          api<Notification[]>('/api/notifications')
+            .then(n => { if (live) setNotifications(n); })
+            .catch(() => {}),
+          api<AttentionSummary>('/api/attention')
+            .then(value => { if (live) setAttention(value); })
+            .catch(() => {}),
+        ]).then(() => {});
     void load();
     const interval = setInterval(() => {
       void load();
@@ -452,11 +456,13 @@ export function Workspace({
             </span>
             <button
               className="notification-button"
-              aria-label={`Notificações${unread ? `, ${unread} não lidas` : ''}`}
+              aria-label={`Notificações${unread ? `, ${unread} não lidas` : ''}${attention?.at_risk_total || (attention?.sellers_without_agenda || 0) > 0 ? ', com atenções' : ''}`}
               onClick={() => setNoticeOpen(true)}
             >
               <Bell size={19} />
-              {unread > 0 && <i />}
+              {(unread > 0 || (attention?.at_risk_total || 0) > 0 ||
+                (user.role === 'ADMIN' && (attention?.sellers_without_agenda || 0) > 0) ||
+                (user.role === 'VENDEDOR' && attention?.weekly_appointments === 0)) && <i />}
             </button>
             <button
               className="avatar-profile-button"
@@ -691,7 +697,7 @@ export function Workspace({
                   </div>
                   {homeView === 'day' ? (
                     <section id="home-day-panel" role="tabpanel" aria-labelledby="home-day-tab">
-                      <Dashboard appointments={appointments} user={user}
+                      <Dashboard appointments={appointments} user={user} attention={attention}
                         onOpen={appointment => {setCreateAsOpportunity(false);setEditor(appointment);}}
                         onCreate={() => create()} />
                     </section>
@@ -752,7 +758,7 @@ export function Workspace({
                     user={profileUser}
                     onManagePhoto={() => setPhotoOpen(true)}
                   />
-                  {user.role === 'VENDEDOR' && <WeeklyWhatsAppSettings onMessage={setToast}/>}
+
                 </>
               )}
             </>
@@ -817,8 +823,9 @@ export function Workspace({
         <DialogContent className="master-dialog notification-dialog">
           <DialogTitle>Notificações</DialogTitle>
           <DialogDescription>
-            Lembretes da sua agenda e alertas de desempenho.
+            Avisos do sistema, negociações paradas e revisão da agenda semanal.
           </DialogDescription>
+          <AttentionCenter summary={attention} user={user} compact />
           {notifications.length === 0 ? (
             <p className="muted notification-empty">
               Você está em dia. Seus lembretes e alertas aparecerão aqui.
