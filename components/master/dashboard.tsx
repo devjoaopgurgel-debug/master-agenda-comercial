@@ -25,14 +25,18 @@ import {
   appointmentEndLabel,
 } from '@/lib/domain';
 import { Empty, StatusBadge, typeIcons, AppointmentCard } from './shared';
+import { AttentionCenter } from './attention-center';
+import type { AttentionSummary } from '@/lib/server/attention';
 export function Dashboard({
   appointments,
   user,
+  attention,
   onOpen,
   onCreate,
 }: {
   appointments: Appointment[];
   user: Profile;
+  attention: AttentionSummary | null;
   onOpen: (a: Appointment) => void;
   onCreate: () => void;
 }) {
@@ -90,6 +94,7 @@ export function Dashboard({
   ];
   return (
     <div className="dashboard-content">
+      <AttentionCenter summary={attention} user={user} />
       <div className="stats-grid">
         {stats.map((s, i) => (
           <div
