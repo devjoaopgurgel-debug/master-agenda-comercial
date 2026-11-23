@@ -6437,3 +6437,26 @@ button {
     transition: none;
   }
 }
+
+/* Ambiente de revisão isolado — botão de acesso DEMO, nunca na produção. */
+.review-demo-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px;
+  margin: 14px 0 18px;
+  border: 1px solid #b6d6c8;
+  border-radius: 12px;
+  background: #f3faf6;
+}
+.review-demo-entry strong { color: #164f38; }
+.review-demo-entry p,
+.review-demo-entry small {
+  margin: 0;
+  color: #52665c;
+  font-size: 12px;
+}
+.review-demo-entry button {
+  width: 100%;
+  min-height: 42px;
+}
