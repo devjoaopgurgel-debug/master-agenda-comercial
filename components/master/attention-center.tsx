@@ -38,8 +38,8 @@ export function AttentionCenter({summary,user,compact=false}:{
             <AlertTriangle size={18}/>
           </span>
           <div>
-            <strong>`${summary.at_risk_total} oportunidade${summary.at_risk_total===1?'':'s'} sem movimentação`</strong>
-            <p>'Há oportunidades abertas sem atualização há 7 dias ou mais. Confira as próximas ações.'</p>
+            <strong>{`${summary.at_risk_total} oportunidade${summary.at_risk_total===1?'':'s'} sem movimentação`}</strong>
+            <p>Há oportunidades abertas sem atualização há 7 dias ou mais. Confira as próximas ações.</p>
             {summary.opportunities.length>0&&
               <small>{summary.opportunities.slice(0,2).map(o=>o.client).join(' · ')}
                 {summary.at_risk_total>2?' e outras':''}</small>}
