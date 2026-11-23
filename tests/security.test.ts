@@ -7,9 +7,8 @@ import { commercialDashboard } from '../lib/server/business-intelligence';
 import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
 import { filterFunnelByAreas } from '../lib/funnel-area-filter';
 import { isLocalReviewDemo } from '../lib/review-demo';
-import { buildWeeklyAgendaDemoMessage, simulateWeeklyAgendaReminder } from '../lib/server/weekly-whatsapp';
+import { attentionWeek, inactiveOpportunityDays, getAttentionSummary } from '../lib/server/attention';
 import { listWeeklyTargets, saveWeeklyTargets } from '../lib/server/weekly-targets';
-import { getWeeklyWhatsappPreference, saveWeeklyWhatsappPreference, processWeeklyWhatsappReminders } from '../lib/server/weekly-whatsapp';
 import {
   saveAppointment,
   listAppointments,
@@ -3263,31 +3262,6 @@ void test('metas semanais são separadas das mensais, auditadas e restritas a AD
   await assert.rejects(listWeeklyTargets(person,person.id,'2032-06-07'),{status:403});
 });
 
-void test('preferência de WhatsApp exige consentimento e envio permanece desativado',async()=>{
-  const db=await database();
-  const person=(await db.query<Profile>(
-    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
-     VALUES('WhatsApp QA','weekly-wa@test.local','not-a-login','VENDEDOR','CASAMENTO')
-     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
-  await assert.rejects(saveWeeklyWhatsappPreference(person,{
-    phone_e164:'+5584999999999',enabled:true,consent:false,
-  }));
-  await saveWeeklyWhatsappPreference(person,{phone_e164:'+5584999999999',enabled:true,consent:true});
-  assert.equal((await getWeeklyWhatsappPreference(person))?.enabled,true);
-  await saveWeeklyWhatsappPreference(person,{phone_e164:'+5584999999999',enabled:false,consent:false});
-  const current=await getWeeklyWhatsappPreference(person);
-  assert.equal(current?.enabled,false);
-  assert.equal(current?.consent_at,null);
-  const before=process.env.WHATSAPP_WEEKLY_ENABLED;
-  process.env.WHATSAPP_WEEKLY_ENABLED='false';
-  try{
-    assert.equal((await processWeeklyWhatsappReminders(new Date('2026-11-22T21:00:00Z'))).sent,0);
-  }finally{
-    if(before===undefined)delete process.env.WHATSAPP_WEEKLY_ENABLED;
-    else process.env.WHATSAPP_WEEKLY_ENABLED=before;
-  }
-});
-
 void test('login de revisão só é habilitado no PGlite local e nunca em produção',()=>{
   const env={
     NODE_ENV:'development',
@@ -3304,17 +3278,6 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
   assert.equal(isLocalReviewDemo({...env,APP_URL:'https://example.com'}),false);
 });
 
-void test('prévia de WhatsApp produz a próxima semana útil e não envia nada',async()=>{
-  const onSunday=buildWeeklyAgendaDemoMessage('Vendedor Demo','2026-11-22');
-  assert.equal(onSunday.week_start,'2026-11-23');
-  assert.equal(onSunday.week_end,'2026-11-29');
-  assert.match(onSunday.message,/23\/11\/2026/);
-  assert.match(onSunday.message,/agenda/);
-  const onMonday=buildWeeklyAgendaDemoMessage('Vendedor Demo','2026-11-23');
-  assert.equal(onMonday.week_start,'2026-11-30');
-  await assert.rejects(simulateWeeklyAgendaReminder(seller),{status:404});
-});
-
 void test('redesign mantém menu completo e quatro atalhos móveis com Mais',async()=>{
   const workspace=await readFile('components/master/workspace.tsx','utf8');
   const css=await readFile('app/workspace-refresh.css','utf8');
@@ -3326,4 +3289,42 @@ void test('redesign mantém menu completo e quatro atalhos móveis com Mais',asy
   assert.match(css,/\.pipeline-board/);
   assert.match(css,/overflow-x: auto/);
   assert.match(css,/@media \(max-width: 395px\)/);
+});
+
+void test('atenção interna troca de semana no domingo e detecta 7 dias sem movimento',()=>{
+  const sunday=attentionWeek(new Date('2026-11-22T15:00:00Z'));
+  assert.equal(sunday.start,'2026-11-23');
+  assert.equal(sunday.end,'2026-11-30');
+  assert.equal(sunday.sunday,true);
+  const monday=attentionWeek(new Date('2026-11-23T15:00:00Z'));
+  assert.equal(monday.start,'2026-11-23');
+  assert.equal(monday.sunday,false);
+  assert.equal(inactiveOpportunityDays('2026-11-10T15:00:00Z',new Date('2026-11-18T15:00:00Z')),8);
+});
+
+void test('atenção interna respeita o escopo do vendedor e a visão de administração',async()=>{
+  const now=new Date('2026-11-23T15:00:00Z');
+  const sellerSummary=await getAttentionSummary(seller,now);
+  assert.equal(sellerSummary.week_start,'2026-11-23');
+  assert.equal(sellerSummary.week_end,'2026-11-29');
+  assert.equal(sellerSummary.sellers_without_agenda,0);
+  assert(Array.isArray(sellerSummary.opportunities));
+  const adminSummary=await getAttentionSummary(admin,now);
+  assert(adminSummary.sellers_without_agenda>=0);
+  assert(adminSummary.weekly_appointments>=0);
+  assert(adminSummary.at_risk_total>=sellerSummary.at_risk_total);
+});
+
+void test('tela de metas revela apenas uma área por vez e não mistura alertas',async()=>{
+  const source=await readFile('components/master/team-performance.tsx','utf8');
+  assert.match(source,/activeView === 'resumo'/);
+  assert.match(source,/activeView === 'metas'/);
+  assert.match(source,/activeView === 'alertas'/);
+  assert.match(source,/performance-mode-tabs/);
+  assert.match(source,/Formatura<\/span>/);
+  assert.match(source,/Corporativo \/ Social<\/span>/);
+  const css=await readFile('app/ux-simplify.css','utf8');
+  assert.match(css,/target-segment-options label/);
+  assert.match(css,/flex-direction: row !important/);
+  assert.match(css,/attention-center/);
 });
