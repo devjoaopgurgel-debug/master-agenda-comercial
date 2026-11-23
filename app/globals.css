@@ -2985,6 +2985,74 @@ textarea::placeholder {
   height: 16px;
   accent-color: #246b4e;
 }
+.weekly-targets-panel {
+  margin-top: 14px;
+}
+.weekly-targets-panel .panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+}
+.weekly-targets-panel .panel-heading label,
+.weekly-targets-grid fieldset label,
+.weekly-whatsapp-preference form > label:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #334155;
+}
+.weekly-targets-panel input[type='date'],
+.weekly-targets-grid input,
+.weekly-whatsapp-preference input[type='tel'] {
+  min-height: 40px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #111827;
+}
+.weekly-targets-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(235px,1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.weekly-targets-grid fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid #e2e6eb;
+  border-radius: 11px;
+}
+.weekly-targets-grid legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.weekly-whatsapp-preference {
+  margin-top: 14px;
+}
+.weekly-whatsapp-preference form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 13px;
+  margin-top: 16px;
+}
+.weekly-whatsapp-preference .wa-consent-check {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+.wa-consent-check input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
 .target-segment-options {
   display: flex;
   flex-wrap: wrap;
