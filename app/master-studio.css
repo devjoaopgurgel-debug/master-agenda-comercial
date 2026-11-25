@@ -140,7 +140,7 @@
 .workspace-v4 .attention-item {background:var(--studio-subtle);border:1px solid var(--studio-line);padding:10px}
 .workspace-v4 .attention-item strong {font-size:12px}
 .workspace-v4 .attention-item p,.workspace-v4 .attention-item small {font-size:11px}
-.workspace-v4 .attention-action {color:var(--studio-accent);font-size:11px}
+.workspace-v4 .attention-action,.studio-notification-panel .attention-action {color:var(--studio-accent);font-size:11px}
 .workspace-v4 .attention-center-note {font-size:10px;color:var(--studio-muted)}
 
 /* Explicit filter surfaces and view selectors. */
