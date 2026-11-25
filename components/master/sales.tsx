@@ -584,8 +584,9 @@ export function SalesReport({
   const [owner, setOwner] = useState('');
   const [reportScope, setReportScope] =
     useState<TargetPerformanceScope>(
-      user.role === 'VENDEDOR' ? 'FORMATURA' : 'GERAL',
+      user.role === 'VENDEDOR' ? (profileAreas(user).includes('FORMATURA') ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') : 'GERAL',
     );
+  const [reportView,setReportView]=useState<'overview'|'records'>('overview');
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -636,6 +637,13 @@ export function SalesReport({
       : REPORT_AREA_OPTIONS;
   return (
     <>
+      <div className="v4-report-nav">
+        <div className="v4-view-switch" aria-label="Conteúdo do relatório">
+          <button type="button" aria-pressed={reportView==='overview'} onClick={()=>setReportView('overview')}>{user.role==='ADMIN'?'Visão de resultados':'Minhas metas'}</button>
+          <button type="button" aria-pressed={reportView==='records'} onClick={()=>setReportView('records')}>Contratos</button>
+        </div>
+        <span>Escolha o que deseja acompanhar</span>
+      </div>
       <section className="panel report-filter-panel">
         <div className="report-filter-heading">
           <div>
@@ -771,7 +779,7 @@ export function SalesReport({
       )}
       {data && valid && (
         <>
-          {user.role === 'ADMIN' && <section
+          {reportView==='overview' && user.role === 'ADMIN' && <section
             className="commercial-kpis report-summary"
             aria-label="Indicadores de vendas"
           >
@@ -808,7 +816,7 @@ export function SalesReport({
             />
           </section>}
 
-          {user.role === 'ADMIN' && <div className="sales-section-heading">
+          {reportView==='overview' && user.role === 'ADMIN' && <div className="sales-section-heading">
             <div>
               <h2>
                 Gestão de vendas
@@ -818,7 +826,7 @@ export function SalesReport({
               </p>
             </div>
           </div>}
-          {user.role === 'ADMIN' && (
+          {reportView==='overview' && user.role === 'ADMIN' && (
             <section className="management-cards">
               <SummaryMetric
                 icon={Users}
@@ -865,7 +873,7 @@ export function SalesReport({
             </section>
           )}
 
-          {data.monthly_targets &&
+          {reportView==='overview' && data.monthly_targets &&
             (user.role === 'VENDEDOR' ? (
               <SellerMonthlyPerformance
                 targets={data.monthly_targets}
@@ -886,7 +894,7 @@ export function SalesReport({
                 : 'sales-report-grid'
             }
           >
-            {user.role === 'ADMIN' && (
+            {reportView==='overview' && user.role === 'ADMIN' && (
               <section className="panel ranking-panel">
                 <div className="panel-heading">
                   <div>
@@ -964,7 +972,7 @@ export function SalesReport({
                 )}
               </section>
             )}
-            <section className="panel recent-sales-panel">
+            {reportView==='records' && <section className="panel recent-sales-panel">
               <div className="panel-heading">
                 <div>
                   <h2>
@@ -1004,7 +1012,7 @@ export function SalesReport({
                   Nenhum contrato fechado neste período.
                 </p>
               )}
-            </section>
+            </section>}
           </div>
         </>
       )}
