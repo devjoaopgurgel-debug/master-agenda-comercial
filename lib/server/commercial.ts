@@ -447,8 +447,8 @@ export async function listTargets(
          FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role IN ('VENDEDOR','ADMIN')
          WHERE a.deleted_at IS NULL AND a.is_opportunity
            AND a.opportunity_stage IN ('GANHO','PERDA')
-           AND opportunity_closed_at >= $1::date
-           AND opportunity_closed_at < $2::date
+           AND opportunity_closed_at >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+           AND opportunity_closed_at < ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
            AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
          GROUP BY a.owner_id,
                   CASE WHEN a.category='Formatura' THEN 'FORMATURA'
@@ -1211,8 +1211,8 @@ export async function commercialSummary(
       'a.deleted_at IS NULL',
       "p.role IN ('VENDEDOR','ADMIN')",
       "a.opportunity_stage IN ('GANHO','PERDA')",
-      'a.opportunity_closed_at >= $1::date',
-      'a.opportunity_closed_at < $2::date',
+      "a.opportunity_closed_at >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo')",
+      "a.opportunity_closed_at < ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')",
     ];
     const values: unknown[] = [period.from, period.to];
     const add = (condition: string, value: unknown) => {
@@ -1454,8 +1454,8 @@ export async function commercialSummary(
            FROM appointments a
            WHERE a.owner_id=$1 AND a.deleted_at IS NULL AND a.is_opportunity
              AND a.opportunity_stage='GANHO'
-             AND a.opportunity_closed_at >= $2::date
-             AND a.opportunity_closed_at < $3::date
+             AND a.opportunity_closed_at >= ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+             AND a.opportunity_closed_at < ($3::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
              AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
            GROUP BY a.owner_id,
                     CASE WHEN a.category='Formatura' THEN 'FORMATURA'
