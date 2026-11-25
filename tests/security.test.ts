@@ -3281,8 +3281,8 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
 void test('redesign mantém menu completo e quatro atalhos móveis com Mais',async()=>{
   const workspace=await readFile('components/master/workspace.tsx','utf8');
   const css=await readFile('app/workspace-refresh.css','utf8');
-  assert.match(workspace,/GESTÃO DA EQUIPE/);
-  assert.match(workspace,/VISÃO COMERCIAL/);
+  assert.match(workspace,/ADMINISTRAÇÃO/);
+  assert.match(workspace,/MEU TRABALHO/);
   assert.match(workspace,/MobileMoreTrigger/);
   assert.match(workspace,/setOpenMobile\(true\)/);
   assert.match(css,/grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
@@ -3327,4 +3327,18 @@ void test('tela de metas revela apenas uma área por vez e não mistura alertas'
   assert.match(css,/target-segment-options label/);
   assert.match(css,/flex-direction: row !important/);
   assert.match(css,/attention-center/);
+});
+
+void test('Master Studio separa rotinas, relatórios e metas em modos distintos',async()=>{
+  const [shell,home,funnel,goals,reports,css]=await Promise.all(['components/master/workspace.tsx','components/master/dashboard.tsx','components/master/funnel.tsx','components/master/team-performance.tsx','components/master/sales.tsx','app/master-studio.css'].map(path=>readFile(path,'utf8')));
+  assert.match(shell,/workspace-v4/);
+  assert.match(shell,/Minhas metas/);
+  assert.match(home,/day-hub-grid/);
+  assert.match(home,/AttentionCenter/);
+  assert.match(funnel,/view==='board'/);
+  assert.match(funnel,/v4-deals-list/);
+  assert.match(goals,/goalPeriod==='monthly'/);
+  assert.match(goals,/goalPeriod==='weekly'/);
+  assert.match(reports,/reportView==='records'/);
+  assert.match(css,/\.day-hub-grid/);
 });
