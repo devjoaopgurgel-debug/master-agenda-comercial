@@ -818,41 +818,19 @@ export function SalesReport({
 
           {reportView==='overview' && user.role === 'ADMIN' && <div className="sales-section-heading">
             <div>
-              <h2>
-                Gestão de vendas
-              </h2>
+              <h2>Contexto da equipe</h2>
               <p>
-                {`Visão de ${scopeLabel} no período selecionado.`}
+                {`Informações complementares · ${scopeLabel}.`}
               </p>
             </div>
           </div>}
           {reportView==='overview' && user.role === 'ADMIN' && (
-            <section className="management-cards">
+            <section className="management-cards v4-secondary-metrics">
               <SummaryMetric
                 icon={Users}
                 label="Equipe"
                 value={String(data.active_sellers)}
                 help="vendedores ativos"
-              />
-              <SummaryMetric
-                icon={WalletCards}
-                label="Vendido pela equipe"
-                value={formatCurrency(data.total_sold)}
-                help={data.period.label}
-              />
-              <SummaryMetric
-                icon={Target}
-                label="Meta da equipe"
-                value={
-                  data.target_defined
-                    ? formatCurrency(data.team_target)
-                    : 'Não definida'
-                }
-                help={
-                  attainment === null
-                    ? 'Sem meta no período'
-                    : `${Math.round(attainment)}% de atingimento`
-                }
               />
               <SummaryMetric
                 icon={TrendingUp}
@@ -984,7 +962,7 @@ export function SalesReport({
                 </div>
               </div>
               {data.sales.length ? (
-                data.sales.slice(0, 8).map((sale) => (
+                data.sales.map((sale) => (
                   <button
                     className="recent-sale"
                     onClick={() => onOpen(sale)}
