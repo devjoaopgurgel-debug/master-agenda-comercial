@@ -3,6 +3,23 @@
 **SOMENTE PARA REVISÃO. NÃO FAZER MERGE NEM DEPLOY.**
 O PR #6 está em rascunho. O `vercel.json` contém `"ignoreCommand":"exit 0"` para impedir build automático; nenhuma migração deve ser executada no Supabase de produção.
 
+## Revisão atual · consolidação da operação comercial
+
+Na branch `feature/targets-funnel-weekly-agenda-20261123`, execute `.\node_modules\.bin\tsx.cmd scripts/review-local.ts` na raiz do projeto. Abra http://127.0.0.1:3100 e use **Entrar como ADMIN DEMO** ou **VENDEDOR DEMO**. O script prepara dados fictícios em PGlite e inicia o site em loopback.
+
+| Módulo | O que conferir |
+|---|---|
+| Navegação | A barra grafite e o conteúdo claro aparecem também para quem havia escolhido Escuro. Recolha a barra no desktop e use Mais no celular. |
+| Agenda e início | Nos cartões, escolha uma situação pelos ícones. Não realizada e Cancelada pedem motivo. Abra os detalhes para ler o histórico. No mês, o clique no compromisso abre essas ações. |
+| Agenda, Funil, Vendas, Metas e Equipe | O botão Exportar abre os relatórios do próprio módulo. A janela mostra o período e os filtros que serão usados. Consultar abre a tabela, com páginas de 10 registros. Baixar Excel inclui o recorte completo. |
+| Vendas | Registros de vendas reúne a busca, a listagem e o CSV existente. Resultados do período reúne indicadores, projeção e ranking administrativo. O antigo link de relatórios do ADMIN leva a essa visão. Minhas metas continua disponível ao vendedor no endereço anterior. |
+| Desempenho | A configuração mostra ativação, métricas e sensibilidade. Os limites e o dia inicial estão em Ajustar dia de início e limites. O simulador usa esperado até hoje e realizado na mesma unidade. Apenas Salvar configuração altera as regras. |
+| Excel | A primeira aba traz os registros. As abas seguintes detalham agrupamentos e a última contém o resumo. Início e fim da Agenda incluem a data e a hora de Brasília, inclusive em compromissos que terminam no dia seguinte. |
+
+As 14 modalidades anteriores continuam disponíveis. **Vendas detalhadas** e **Contratos fechados** consultam os mesmos negócios ganhos. As metas de adesões têm apenas o valor cadastrado. O limite continua em 731 dias e 20 mil registros por origem. A exportação e a prévia consultam a base no instante da emissão. Mudanças feitas entre consultas podem atualizar os resultados.
+
+As seções abaixo registram revisões anteriores. As orientações desta seção descrevem a interface vigente.
+
 ## Referências de sistemas reconhecidos
 
 - [Linear, 2026](https://linear.app/now/behind-the-latest-design-refresh): ações essenciais à frente, hierarquia consistente e menos ruído visual.

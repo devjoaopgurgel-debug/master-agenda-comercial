@@ -7,7 +7,6 @@ import {
   Funnel as FunnelIcon,
   Users,
   ChartNoAxesCombined,
-  FileSpreadsheet,
   BadgeDollarSign,
   Target,
   Settings2,
@@ -42,19 +41,19 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Brand } from './brand';
+import { QuickStatusProvider } from './quick-status';
 import { Picker, api } from './shared';
 import { CommercialDashboard } from './commercial-dashboard';
 import { Dashboard } from './dashboard';
 import { CalendarView } from './calendar-view';
 import { AppointmentEditor } from './appointment-editor';
 import { OpportunityEditor } from './opportunity-editor';
-import { AppearanceControl } from './appearance';
 import { Funnel } from './funnel';
 import { TeamPerformance } from './team-performance';
 import { AttentionCenter } from './attention-center';
 import type { AttentionSummary } from '@/lib/server/attention';
-import { SalesReport, SalesView } from './sales';
-import { ReportCenter } from './report-center';
+import { SalesReport, SalesWorkspace } from './sales';
+import { ReportAccess, ExportReport } from './report-center';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
 import { ProfileAvatar, ProfilePhotoDialog } from './profile-photo';
@@ -84,7 +83,6 @@ const sections = [
     label: 'Relatórios',
     icon: ChartNoAxesCombined,
   },
-  { id: 'central-relatorios', label: 'Central de relatórios', icon: FileSpreadsheet },
   { id: 'equipe', label: 'Equipe', icon: Users },
   { id: 'convites', label: 'Convites', icon: Users },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
@@ -98,10 +96,10 @@ const mobileLabels: Partial<Record<string, string>> = {
 };
 export function Workspace({
   user,
-  section,
+  section, initialSalesView = 'records',
 }: {
   user: Profile;
-  section: string;
+  section: string; initialSalesView?: 'records'|'results';
 }) {
   const userAreas = profileAreas(user);
   const areaLabel = userAreas.map((area) => AREA_LABEL[area]).join(' · ');
@@ -333,7 +331,7 @@ export function Workspace({
       (s) =>
         (!['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
           user.role === 'ADMIN') &&
-        (s.id !== 'configuracoes' || user.role === 'VENDEDOR'),
+        (!['configuracoes','relatorio-vendas'].includes(s.id) || user.role === 'VENDEDOR'),
     )
     .map((s) =>
       user.role === 'ADMIN'
@@ -346,7 +344,7 @@ export function Workspace({
     );
   const navGroups = [
     { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil'] },
-    { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento', 'central-relatorios'] },
+    { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento'] },
     { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites'] },
     { name: 'MINHA CONTA', ids: ['configuracoes'] },
   ].map(group => ({
@@ -395,13 +393,15 @@ export function Workspace({
     return () => clearTimeout(timer);
   }, [arrivalNotice]);
   return (
+    <ReportAccess user={user} team={team}>
+    <QuickStatusProvider onSaved={item=>{if(editor!=='new' && editor?.id===item.id)setEditor(null);reload();}} onStale={()=>{setEditor(null);reload();}} onMessage={setToast}>
     <SidebarProvider
-      style={{ '--sidebar-width': '216px' } as React.CSSProperties}
+      style={{ '--sidebar-width': '216px', '--sidebar-width-icon':'64px' } as React.CSSProperties}
       className="master-shell workspace-v3 workspace-v4"
     >
       <Sidebar className="master-sidebar" collapsible="icon">
         <SidebarHeader className="side-header">
-          <Link href={landingFor(user)} className="master-brand-lockup">
+          <Link href={landingFor(user)} className="master-brand-lockup" aria-label="Master Agenda comercial">
             <span className="master-brand-mark"><Brand small /></span>
             <span className="master-brand-text"><strong>Master</strong><small>Agenda comercial</small></span>
           </Link>
@@ -416,7 +416,7 @@ export function Workspace({
                     <SidebarMenuButton
                       isActive={section === s.id}
                       tooltip={s.label}
-                      render={<NavigationLink href={`/${s.id}`} />}
+                      render={<NavigationLink aria-label={s.label} title={s.label} href={`/${s.id}`} />}
                       className="side-link"
                     >
                       <s.icon size={17} />
@@ -477,7 +477,6 @@ export function Workspace({
             <strong>{active.label}</strong>
           </div>
           <div className="topbar-right">
-            <AppearanceControl />
             <span className="header-date">
               {dayLabel(new Date(), {
                 day: 'numeric',
@@ -534,7 +533,6 @@ export function Workspace({
                       vendas: 'Contratos ganhos, organizados em um só lugar.',
                       'relatorio-vendas':
                         'Resultados comerciais por período e vendedor.',
-                      'central-relatorios': 'Consulte, confira e exporte dados comerciais em Excel.',
                       equipe: 'As pessoas que fazem a Master acontecer.',
                       configuracoes: 'Seus dados de acesso.',
                     }[section]}
@@ -544,6 +542,7 @@ export function Workspace({
               <button type="button" className="secondary" onClick={()=>create(dateKey(),true)}><Plus size={16}/> Oportunidade</button>
               <button type="button" className="primary" onClick={()=>create()}><Plus size={16}/> Compromisso</button>
             </div>}
+            {section === 'equipe' && <ExportReport module="equipe"/>}
             {appointmentContext && (
               <button
                 className="primary new-appointment"
@@ -747,6 +746,7 @@ export function Workspace({
               {section === 'agenda' && (
                 <CalendarView
                   appointments={appointments}
+                  reportFilters={{from,to,owner,area:category,status,q:search,activity:type}}
                   onOpen={setEditor}
                   onCreate={create}
                 />
@@ -755,6 +755,7 @@ export function Workspace({
                 <Funnel
                   appointments={appointments}
                   user={user}
+                  ownerFilter={owner} searchFilter={search}
                   activeSearchFilters={Number(!!search.trim()) + Number(!!owner)}
                   onClearSearch={() => { setSearch(''); setOwner(''); }}
                   searchControls={<>
@@ -790,11 +791,10 @@ export function Workspace({
                 <TeamPerformance onMessage={setToast} />
               )}
               {section === 'vendas' && (
-                <SalesView user={user} team={team} onOpen={setEditor} />
+                <SalesWorkspace initialView={initialSalesView} user={user} team={team} onOpen={setEditor}/>
               )}
-              {section === 'central-relatorios' && <ReportCenter user={user} team={team} />}
               {section === 'relatorio-vendas' && (
-                <SalesReport user={user} team={team} onOpen={setEditor} />
+                <SalesReport user={user} team={team}/>
               )}
               {section === 'convites' && <Invitations />}
               {section === 'equipe' && (
@@ -813,10 +813,6 @@ export function Workspace({
                     user={profileUser}
                     onManagePhoto={() => setPhotoOpen(true)}
                   />
-                  <section className="panel studio-preferences">
-                    <h2>Aparência</h2>
-                    <AppearanceControl inline />
-                  </section>
                 </>
               )}
             </>
@@ -1022,6 +1018,8 @@ export function Workspace({
         onMessage={setToast}
       />
     </SidebarProvider>
+    </QuickStatusProvider>
+    </ReportAccess>
   );
 }
 

@@ -1,4 +1,7 @@
 'use client';
+import { paceLevel } from '@/lib/performance-pace';
+import { lastDayOfMonth } from '@/lib/report-catalog';
+import { ExportReport } from './report-center';
 import { useEffect, useState } from 'react';
 import {
   BellRing,
@@ -389,6 +392,7 @@ export function TeamPerformance({
             }}><strong>{item.label}</strong></button>;
         })}
       </nav>
+      {activeView!=='alertas' && !(activeView==='metas' && goalPeriod==='weekly' && selected) && <ExportReport module="desempenho" defaults={{owner:selectedSeller,segment:performanceScope,from:period+'-01',to:lastDayOfMonth(Number(period.slice(0,4)),Number(period.slice(5))),kind:activeView==='metas' && goalPeriod==='weekly'?'metas-semanais':'metas-mensais'}}/>}
       {activeView!=='alertas' && <section className="panel target-selection-panel">
         <div className="target-selection-heading">
           <span>{activeView==='resumo'?'Consultar desempenho':'Escolher responsável'}</span>
@@ -906,6 +910,10 @@ export function TeamPerformance({
 
 function AlertConfiguration({ onMessage }: { onMessage: (message: string) => void }) {
   const [settings, setSettings] = useState<PerformanceAlertSettings | null>(null);
+  const [baseline,setBaseline]=useState('');
+  const [expected,setExpected]=useState('100');
+  const [actual,setActual]=useState('80');
+  const [simMetric,setSimMetric]=useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -913,7 +921,7 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
   useEffect(() => {
     let current = true;
     api<PerformanceAlertSettings>('/api/performance-alerts/settings')
-      .then((value) => current && setSettings(value))
+      .then(value=>{if(current){setSettings(value);setBaseline(JSON.stringify(value));}})
       .catch((cause) => current && setError(cause.message || 'Não foi possível carregar a configuração de alertas.'))
       .finally(() => current && setLoading(false));
     return () => {
@@ -963,7 +971,8 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
         },
       );
       setSettings(saved);
-      onMessage('Configuração de alertas salva. Nenhuma notificação será disparada nesta etapa.');
+      setBaseline(JSON.stringify(saved));
+      onMessage('Configuração de alertas salva.');
     } catch (cause) {
       onMessage(cause instanceof Error ? cause.message : 'Não foi possível salvar a configuração de alertas.');
     } finally {
@@ -976,6 +985,14 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
     metric: PerformanceAlertMonitor['metric'],
   ) => settings?.monitors.find((item) => item.segment === segment && item.metric === metric)?.enabled || false;
 
+  const dirty=!!settings && JSON.stringify(settings)!==baseline;
+  const valid=!!settings && settings.starts_on_day>=1 && settings.starts_on_day<=31 && Number.isInteger(settings.starts_on_day) &&
+    settings.attention_min>=0 && settings.attention_min<=settings.on_track_min && settings.on_track_min<=100;
+  const pace=expected!=='' && actual!=='' && Number(expected)>0 && Number(actual)>=0 ? Number(actual)*100/Number(expected):null;
+  const level=settings && pace!==null && valid ? paceLevel(pace,settings):null;
+  const levels={NO_RITMO:'No ritmo',ATENCAO:'Atenção',CRITICO:'Crítico'};
+  const metrics:string[]=settings?.monitors.filter(m=>m.enabled).map(m=>m.metric==='CONTRATOS'?'Contratos de Formatura':m.segment==='FORMATURA'?'Faturamento de Formatura':'Faturamento Corporativo / Social') ?? [];
+  const selectedMetric=metrics.includes(simMetric)?simMetric:metrics[0];
   return (
     <details className="panel alert-configuration-panel" open>
       <summary className="alert-configuration-summary">
@@ -994,7 +1011,7 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
       ) : error ? (
         <p className="alert error" role="alert">{error}</p>
       ) : settings ? (
-        <div className="alert-config-content">
+        <fieldset disabled={saving} className="alert-config-content">
           <label className="alert-master-switch">
             <input
               type="checkbox"
@@ -1007,33 +1024,6 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
               <small>Se desativar, o sistema deixa de iniciar alertas por desempenho abaixo do ritmo.</small>
             </span>
           </label>
-          <div className="studio-alert-step">
-            <h3 className="studio-heading-with-help">Quando avaliar <ContextHelp title="Ritmo e meta">A avaliação vale para o mês atual e compara o percentual atingido com o esperado para o dia. Por exemplo, no dia 15 de um mês de 30 dias, o esperado é 50% da meta.</ContextHelp></h3>
-            <p>A partir do dia escolhido, uma meta com resultado abaixo do limite de ritmo pode acionar um alerta.</p>
-          </div>
-          <div className="alert-config-fields">
-            <TargetInput
-              label="Primeiro dia da avaliação"
-              value={String(settings.starts_on_day)}
-              integer
-              onChange={(value) => update({ starts_on_day: Number(value) })}
-            />
-            <TargetInput
-              label="No ritmo (mínimo %)"
-              value={String(settings.on_track_min)}
-              onChange={(value) => update({ on_track_min: Number(value) })}
-            />
-            <TargetInput
-              label="Atenção (mínimo %)"
-              value={String(settings.attention_min)}
-              onChange={(value) => update({ attention_min: Number(value) })}
-            />
-          </div>
-          <p className="alert-config-help">No ritmo a partir de {settings.on_track_min}% do esperado.{' '}
-            {settings.attention_min < settings.on_track_min
-              ? `Atenção entre ${settings.attention_min}% e menos de ${settings.on_track_min}%.`
-              : 'Sem faixa intermediária de Atenção.'}{' '}
-            Abaixo de {settings.attention_min}%, o nível é Crítico.</p>
           <div className="studio-alert-step">
             <h3>Métricas monitoradas</h3>
             <p>O vendedor recebe o aviso no sino da própria conta. A administração acompanha o alerta no painel da equipe.</p>
@@ -1055,21 +1045,54 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
               onChange={(enabled) => updateMonitor('CORPORATIVO_SOCIAL', 'FATURAMENTO', enabled)}
             />
           </div>
-          <div className="studio-alert-preview">
-            <strong>Prévia no sino do vendedor</strong>
-            <p>{!settings.enabled ? 'Alertas desativados. Nenhum novo aviso abaixo do ritmo será iniciado.' :
-              !settings.monitors.some(monitor => monitor.enabled) ? 'Selecione ao menos uma métrica para monitorar.' :
-              'Seu desempenho está abaixo do ritmo esperado para este mês. O aviso mostra o realizado, a meta e quanto falta.'}</p>
-            <small>Atenção e Crítico podem iniciar avisos. Atingir a meta encerra o alerta e gera um aviso de conclusão. Ler a notificação mantém o alerta no painel.</small>
+          <section className="studio-alert-step"><h3 className="studio-heading-with-help">Sensibilidade dos alertas <ContextHelp title="Ritmo esperado">Na metade do mês, o esperado é metade da meta. Se o esperado hoje for R$ 10 mil e a venda for R$ 8 mil, o ritmo é 80%.</ContextHelp></h3>
+          <p>Compare o realizado com a parte da meta esperada até hoje.</p>
+          <div className="pace-scale" aria-hidden><i style={{flex:settings.attention_min}}/><i style={{flex:Math.max(0,settings.on_track_min-settings.attention_min)}}/><i style={{flex:Math.max(0,100-settings.on_track_min)}}/></div>
+          <p className="alert-config-help">No ritmo a partir de {settings.on_track_min}% do esperado.{' '}
+            {settings.attention_min < settings.on_track_min
+              ? `Atenção entre ${settings.attention_min}% e menos de ${settings.on_track_min}%.`
+              : 'Sem faixa intermediária de Atenção.'}{' '}
+            Abaixo de {settings.attention_min}%, o nível é Crítico.</p>
+          <details className="pace-advanced"><summary>Ajustar dia de início e limites</summary>
+          <div className="alert-config-fields">
+            <TargetInput
+              label="Primeiro dia da avaliação"
+              value={String(settings.starts_on_day)}
+              integer
+              onChange={(value) => update({ starts_on_day: Number(value) })}
+            />
+            <TargetInput
+              label="No ritmo (mínimo %)"
+              value={String(settings.on_track_min)}
+              onChange={(value) => update({ on_track_min: Number(value) })}
+            />
+            <TargetInput
+              label="Atenção (mínimo %)"
+              value={String(settings.attention_min)}
+              onChange={(value) => update({ attention_min: Number(value) })}
+            />
           </div>
+          </details></section>
+          <section className="studio-alert-step"><h3>Simular um resultado</h3>
+            <p>Use a mesma unidade nos dois campos. A simulação compara o ritmo de hoje e não grava dados.</p>
+            <div className="pace-inputs"><label>Esperado até hoje<input type="number" min="0.01" step="any" value={expected} onChange={e=>setExpected(e.target.value)}/></label>
+              <label>Realizado até hoje<input type="number" min="0" step="any" value={actual} onChange={e=>setActual(e.target.value)}/></label>
+              {metrics.length>0 && <label>Métrica da prévia<select value={selectedMetric} onChange={e=>setSimMetric(e.target.value)}>{metrics.map(m=><option key={m}>{m}</option>)}</select></label>}</div>
+            <output>{level && pace!==null ? levels[level]+' · '+pace.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% do esperado':'Confira os limites e informe um valor esperado positivo.'}</output>
+          </section>
+          <div className="studio-alert-preview" aria-live="polite"><strong>Prévia do aviso</strong>
+            <p>{!settings.enabled?'Alertas desativados.':!selectedMetric?'Nenhuma métrica selecionada.':!level?'Confira os valores da simulação.':level==='NO_RITMO'?selectedMetric+' está no ritmo. Nenhum novo aviso.':levels[level]+' · '+selectedMetric+' está abaixo do ritmo esperado neste mês.'}</p>
+            <small>A simulação considera a avaliação a partir do dia {settings.starts_on_day}, com meta em aberto. Um alerta já ativo continua até atingir a meta ou ser liberado pela administração.</small>
+          </div>
+          <details className="pace-advanced"><summary>Outros avisos internos</summary><p><strong>Agenda semanal.</strong> No domingo, o aviso considera a próxima semana. Nos demais dias, considera a semana atual.</p><p><strong>Oportunidades paradas.</strong> Negociações abertas há sete dias ou mais sem atualização aparecem na central de atenção.</p></details>
           <div className="alert-config-actions">
-            <small>Adesões permanecem fora do monitoramento.</small>
-            <button className="secondary" disabled={saving} onClick={() => void save()}>
+            <output>{!valid?'Confira o dia (1 a 31) e os limites (0 a 100, Atenção até No ritmo).':dirty?'Alterações não salvas':'Configuração salva'}</output>
+            <button className="secondary" disabled={saving || !dirty || !valid} onClick={() => void save()}>
               {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
               {saving ? 'Salvando...' : 'Salvar configuração'}
             </button>
           </div>
-        </div>
+        </fieldset>
       ) : null}
       </div>
     </details>

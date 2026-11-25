@@ -129,6 +129,7 @@ export async function makeReportWorkbook(report: ReportResult) {
   workbook.creator = 'Master Produções e Eventos';
   workbook.created = new Date(report.issuedAt);
   workbook.subject = report.title;
+  for (const table of report.tables) addTable(workbook, report, table);
   addTable(
     workbook,
     report,
@@ -142,6 +143,5 @@ export async function makeReportWorkbook(report: ReportResult) {
     },
     true,
   );
-  for (const table of report.tables) addTable(workbook, report, table);
   return new Uint8Array(await workbook.xlsx.writeBuffer());
 }

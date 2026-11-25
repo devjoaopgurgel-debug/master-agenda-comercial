@@ -2948,6 +2948,16 @@ void test('independent opportunity supports multiple optional activities without
   assert.equal((await getOpportunity(commercialAdmin,deal.id)).activities.length,2);
   const won = await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
   assert.equal((await getAppointment(commercialAdmin,activity.id)).appointment.status,'PENDENTE');
+  const beforeQuick=(await getAppointment(commercialAdmin,activity.id)).appointment;
+  const quick={status:'CANCELADA',version:beforeQuick.version,reason:'Cliente remarcou'};
+  await assert.rejects(saveAppointment(commercialAdmin,{...quick,reason:''},activity.id,true));
+  const updated=await saveAppointment(commercialAdmin,quick,activity.id,true);
+  await assert.rejects(saveAppointment(commercialAdmin,quick,activity.id,true),{status:409});
+  assert.equal(updated.opportunity_id,deal.id);
+  assert.equal(updated.client,beforeQuick.client);
+  assert.equal(updated.notes,beforeQuick.notes);
+  assert.equal((await getOpportunity(commercialAdmin,deal.id)).opportunity.version,won.version);
+  assert.equal((await getAppointment(commercialAdmin,activity.id)).history[0].changes.status.after,'CANCELADA');
   await deleteAppointment(commercialAdmin,second.id,{confirmed:true});
   assert.equal((await getOpportunity(commercialAdmin,deal.id)).opportunity.opportunity_stage,'GANHO');
   const report = await commercialSummary(commercialAdmin,new URLSearchParams({mode:'year',year:dateKey().slice(0,4),owner:commercialAdmin.id}));

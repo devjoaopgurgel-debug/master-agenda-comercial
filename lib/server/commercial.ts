@@ -1,3 +1,4 @@
+import { paceLevel } from '../performance-pace';
 import { z } from 'zod';
 import { asUser, type Db } from './db';
 import { requireAdmin } from './auth';
@@ -846,12 +847,7 @@ function classifyPerformance(
       rhythm_percent: null,
     };
   const rhythmPercent = (candidate.attainment / expectedAttainment) * 100;
-  const status: PerformanceStatus =
-    rhythmPercent >= settings.on_track_min
-      ? 'NO_RITMO'
-      : rhythmPercent >= settings.attention_min
-        ? 'ATENCAO'
-        : 'CRITICO';
+  const status: PerformanceStatus = paceLevel(rhythmPercent, settings);
   return {
     ...candidate,
     status,

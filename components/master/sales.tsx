@@ -1,4 +1,6 @@
 'use client';
+import { lastDayOfMonth } from '@/lib/report-catalog';
+import { ExportReport } from './report-center';
 import { PersonalWeeklyTargets } from './weekly-targets';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -443,6 +445,7 @@ export function SalesView({
   const { data, loading, error, retry } = useCommercialReport(query);
   return (
     <>
+      <ExportReport module="vendas" defaults={{from,to,owner,area:category,q:search}}/>
       <div className="commercial-filters sales-filters">
         {user.role === 'ADMIN' && (
           <div className="filter-control">
@@ -567,14 +570,25 @@ export function SalesView({
   );
 }
 
+export function SalesWorkspace({user,team,onOpen,initialView}:{
+  user:Profile; team:Profile[]; onOpen:(appointment:Appointment)=>void; initialView:'records'|'results';
+}) {
+  const [reportView,setReportView]=useState(initialView);
+  return <>
+    {user.role==='ADMIN' && <nav className="v4-view-switch" aria-label="Vendas">
+      <button aria-pressed={reportView==='records'} onClick={()=>setReportView('records')}>Registros de vendas</button>
+      <button aria-pressed={reportView==='results'} onClick={()=>setReportView('results')}>Resultados do período</button>
+    </nav>}
+    {reportView==='records' || user.role!=='ADMIN' ? <SalesView user={user} team={team} onOpen={onOpen}/>:<SalesReport user={user} team={team}/>}
+  </>;
+}
+
 export function SalesReport({
   user,
   team,
-  onOpen,
 }: {
   user: Profile;
   team: Profile[];
-  onOpen: (appointment: Appointment) => void;
 }) {
   const today = dateKey();
   const [mode, setMode] = useState<'year' | 'month' | 'custom'>('month');
@@ -587,7 +601,7 @@ export function SalesReport({
     useState<TargetPerformanceScope>(
       user.role === 'VENDEDOR' ? (profileAreas(user).includes('FORMATURA') ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') : 'GERAL',
     );
-  const [reportView,setReportView]=useState<'overview'|'weekly'|'records'>('overview');
+  const [reportView,setReportView]=useState<'overview'|'weekly'>('overview');
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -638,14 +652,15 @@ export function SalesReport({
       : REPORT_AREA_OPTIONS;
   return (
     <>
-      <div className="v4-report-nav">
+      {reportView!=='weekly' && <ExportReport module={user.role==='ADMIN'?'vendas':'desempenho'} defaults={{owner,segment:reportScope,kind:user.role==='ADMIN'?'vendas':'metas-mensais',from:mode==='custom'?from:year+'-'+(mode==='year'?'01':month.padStart(2,'0'))+'-01',to:mode==='custom'?to:lastDayOfMonth(Number(year),mode==='year'?12:Number(month))}}/>}
+      {user.role==='VENDEDOR' && <div className="v4-report-nav">
         <div className="v4-view-switch" aria-label="Conteúdo do relatório">
-          <button type="button" aria-pressed={reportView==='overview'} onClick={()=>setReportView('overview')}>{user.role==='ADMIN'?'Visão de resultados':'Minhas metas'}</button>
+          <button type="button" aria-pressed={reportView==='overview'} onClick={()=>setReportView('overview')}>Minhas metas</button>
           {user.role==='VENDEDOR' && <button type="button" aria-pressed={reportView==='weekly'} onClick={()=>setReportView('weekly')}>Metas semanais</button>}
-          <button type="button" aria-pressed={reportView==='records'} onClick={()=>setReportView('records')}>Contratos</button>
         </div>
         <span>Escolha o que deseja acompanhar</span>
       </div>
+      }
       {reportView === 'weekly' && user.role === 'VENDEDOR' ? <PersonalWeeklyTargets sellerId={user.id} /> : <>
       <section className="panel report-filter-panel">
         <div className="report-filter-heading">
@@ -953,47 +968,7 @@ export function SalesReport({
                 )}
               </section>
             )}
-            {reportView==='records' && <section className="panel recent-sales-panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>
-                    {user.role === 'ADMIN'
-                      ? 'Contratos fechados'
-                      : 'Minhas vendas'}
-                  </h2>
-                  <p>Vendas mais recentes do período.</p>
-                </div>
-              </div>
-              {data.sales.length ? (
-                data.sales.map((sale) => (
-                  <button
-                    className="recent-sale"
-                    onClick={() => onOpen(sale)}
-                    key={sale.id}
-                  >
-                    <span>
-                      <strong>{sale.client}</strong>
-                      <small>
-                        {sale.owner_name} · {sale.category}
-                      </small>
-                    </span>
-                    <span>
-                      <b>{formatCurrency(sale.opportunity_value)}</b>
-                      <small>
-                        {sale.opportunity_closed_at
-                          ? dayLabel(sale.opportunity_closed_at)
-                          : '—'}
-                      </small>
-                    </span>
-                    <ArrowUpRight size={15} />
-                  </button>
-                ))
-              ) : (
-                <p className="muted empty-inline">
-                  Nenhum contrato fechado neste período.
-                </p>
-              )}
-            </section>}
+
           </div>
         </>
       )}

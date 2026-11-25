@@ -405,11 +405,14 @@
 .studio-stage-options .secondary {justify-content:space-between}
 .studio-preferences {max-width:720px;margin-top:16px;padding:20px;display:grid;gap:12px}
 .studio-sidebar-trigger {display:inline-flex}
-.workspace-v4 [data-collapsible=icon] .side-link {padding-inline:7px!important}
-[data-collapsible=icon] :is(.master-brand-text,.side-section-label,.side-link span,.sidebar-access,.sidebar-user>div) {display:none}
-[data-collapsible=icon] .sidebar-user {display:grid;justify-items:center;gap:8px}
-[data-collapsible=icon] .side-header {padding-inline:6px!important}
-[data-collapsible=icon] .side-content {padding-inline:7px!important}
+.workspace-v4 [data-collapsible=icon] :is(.master-brand-text,.side-section-label,.side-link span,.sidebar-access,.sidebar-user>div) { display:none }
+.workspace-v4 [data-collapsible=icon] :is(.side-header,.side-content,.side-footer) {padding-inline:0!important;align-items:center}
+.workspace-v4 [data-collapsible=icon] .side-nav-group {width:100%;display:grid;justify-items:center}
+.workspace-v4 [data-collapsible=icon] [data-slot=sidebar-menu-item] {display:grid;justify-items:center}
+.workspace-v4 [data-collapsible=icon] .side-link {width:40px!important;height:40px!important;justify-content:center;padding:0!important;gap:0!important}
+.workspace-v4 [data-collapsible=icon] .sidebar-user {display:grid;grid-template-columns:1fr;justify-items:center;gap:8px;padding:0}
+.workspace-v4 [data-collapsible=icon] .sidebar-user>button {margin:0;position:static;justify-self:center;display:grid;place-items:center}
+.workspace-v4 [data-collapsible=icon] .master-brand-lockup {width:auto;justify-content:center}
 @media(max-width:600px) {
   .master-dialog.studio-opportunity-panel {border-radius:0!important;padding:24px 16px max(20px,env(safe-area-inset-bottom))!important}
   .studio-deal-menu-trigger,.studio-icon-button {min-height:44px;min-width:44px}
@@ -453,7 +456,6 @@
 
 .workspace-v4 .v4-funnel-top {justify-content:flex-start}
 .v4-funnel-top>.search-field {flex:1 1 230px;min-width:0;max-width:unset}
-.studio-appearance-options {min-inline-size:0;border:0}
 .studio-notification-panel .v4-view-switch {width:fit-content}
 .studio-notification-panel .notification-list button {background:var(--studio-surface);color:var(--studio-ink);border-color:var(--studio-line)}
 .studio-notification-panel .notification-list button.unread {background:var(--studio-accent-light);border-color:var(--studio-accent)}

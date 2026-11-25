@@ -9,7 +9,6 @@ import {
   LockKeyhole,
   LoaderCircle,
 } from 'lucide-react';
-import { AppearanceControl } from './appearance';
 
 export function Login({ reviewDemo }: { reviewDemo: boolean }) {
   const [email, setEmail] = useState('');
@@ -77,7 +76,6 @@ export function Login({ reviewDemo }: { reviewDemo: boolean }) {
         </div>
       </section>
       <section className="studio-login-access">
-        <div className="studio-login-appearance"><AppearanceControl /></div>
         <div className="studio-login-form-wrap">
           <h1>{recover ? 'Recuperar acesso' : 'Acesse sua agenda'}</h1>
           <p className="muted">

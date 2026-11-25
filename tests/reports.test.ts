@@ -5,7 +5,12 @@ import ExcelJS from 'exceljs';
 import { database, closeDatabase } from '../lib/server/db';
 import { buildReport } from '../lib/server/reports';
 import { makeReportWorkbook } from '../lib/server/report-workbook';
-import { REPORTS, type ReportId } from '../lib/report-catalog';
+import {
+  previewPage,
+  REPORT_PAGE_SIZE,
+  REPORTS,
+  type ReportId,
+} from '../lib/report-catalog';
 import type { Profile } from '../lib/domain';
 
 Object.assign(process.env, { NODE_ENV: 'test', PGLITE_PATH: ':memory:' });
@@ -152,6 +157,8 @@ void test('todos os relatórios geram Excel legível, com identidade, filtros e 
       report.tables.length + 1,
       definition.id,
     );
+    assert.equal(book.worksheets[0].name, report.tables[0].title);
+    assert.equal(book.worksheets.at(-1)?.name, 'Resumo');
     const summary = book.getWorksheet('Resumo')!;
     assert.equal(summary.getCell('A1').value, 'MASTER PRODUÇÕES E EVENTOS');
     assert.equal(summary.getCell('A2').value, definition.label);
@@ -253,7 +260,7 @@ void test('metas preservam separação por período, agrupamento e fallback lega
     120.55,
     (120.55 * 100) / 300,
   ]);
-  assert.deepEqual(weekly.tables[0].rows[0].slice(7), [null, null, null]);
+  assert.deepEqual(weekly.tables[0].rows[0].slice(7, 10), [null, null, null]);
   const month = await buildReport(seller, query('metas-mensais'), now);
   assert.equal(month.tables[0].rows.length, 1);
   assert.deepEqual(month.tables[0].rows[0].slice(1, 6), [
@@ -271,4 +278,71 @@ void test('metas preservam separação por período, agrupamento e fallback lega
     200,
     99,
   ]);
+});
+
+void test('prévia pagina cada aba sem ocultar o total e sem truncar a planilha', async () => {
+  const report = await buildReport(seller, query('agenda'), now);
+  const original = report.tables[0];
+  const rows = Array.from({ length: REPORT_PAGE_SIZE + 3 }, (_, i) => [
+    String(i),
+    ...original.rows[0].slice(1),
+  ]);
+  const full = { ...report, tables: [{ ...original, rows }] };
+  const first = previewPage(full, 0, 1).tables[0],
+    last = previewPage(full, 0, 2).tables[0];
+  assert.equal(first.count, rows.length);
+  assert.equal(first.rows.length, REPORT_PAGE_SIZE);
+  assert.equal(last.page, 2);
+  assert.deepEqual([...first.rows, ...last.rows], rows);
+  assert.deepEqual(previewPage(full, 0, 90).tables[0], last);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await makeReportWorkbook(full)).buffer);
+  assert.equal(book.worksheets[0].rowCount, 7 + rows.length);
+  assert.ok(
+    original.columns.some(
+      (column) => column.label === 'Oportunidade vinculada',
+    ),
+  );
+  assert.ok(original.columns.some((column) => column.label === 'Observações'));
+});
+
+void test('vendas e contratos começam pelos registros ganhos e respeitam filtros e limites', async () => {
+  for (const kind of ['vendas', 'contratos', 'vendas-categoria'] as const) {
+    const report = await buildReport(seller, query(kind), now);
+    assert.deepEqual(
+      report.tables[0].rows.map((row) => [row[0], row[4]]),
+      [['=2+2', 120.55]],
+    );
+    assert.ok(!report.metrics.some(metric=>metric.label==='Conversão'));
+    assert.ok(report.tables.some((table) => table.title === 'Por responsável'));
+    assert.equal(
+      (await buildReport(seller, query(kind, { area: 'Batizado' }), now))
+        .tables[0].rows.length,
+      0,
+    );
+    await assert.rejects(
+      buildReport(seller, query(kind, { from: '2025-01-01' }), now),
+      { status: 400 },
+    );
+  }
+});
+
+void test('filtros do módulo chegam à prévia e ao Excel com o mesmo recorte', async () => {
+  const filters = query('agenda', {
+    activity: 'Reunião',
+    q: 'perda',
+    status: 'NAO_REALIZADA',
+  });
+  filters.append('areas', 'Casamento');
+  filters.append('areas', 'Corporativo');
+  const report = await buildReport(seller, filters, now);
+  assert.equal(report.tables[0].rows.length, 1);
+  assert.equal(report.tables[0].rows[0][0], '@perda');
+  assert.match(report.filters, /Casamento.*Corporativo.*Reunião/);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await makeReportWorkbook(report)).buffer);
+  assert.equal(
+    book.worksheets[0].getCell('A8').value,
+    previewPage(report, 0, 1).tables[0].rows[0][0],
+  );
 });

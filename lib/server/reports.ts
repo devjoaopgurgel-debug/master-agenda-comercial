@@ -5,11 +5,13 @@ import {
   OPPORTUNITY_STAGES,
   OPPORTUNITY_STAGE_LABEL,
   STATUSES,
+  TYPES,
   STATUS_LABEL,
   type Profile,
 } from '../domain';
 import {
   REPORTS,
+  SOCIAL_REPORT_AREAS,
   type ReportCell,
   type ReportColumn,
   type ReportFormat,
@@ -32,6 +34,9 @@ const scopeSchema = z.object({
   to: z.iso.date(),
   owner: z.uuid().nullable(),
   area: z.enum(CATEGORIES).nullable(),
+  areas: z.array(z.enum(CATEGORIES)).max(CATEGORIES.length),
+  activity: z.enum(TYPES).nullable(),
+  search: z.string().trim().max(150),
   status: z.enum(STATUSES).nullable(),
   stage: z.enum(OPPORTUNITY_STAGES).nullable(),
   segment: z.enum(['FORMATURA', 'CORPORATIVO_SOCIAL']).nullable(),
@@ -50,12 +55,15 @@ type EventRow = {
   status: (typeof STATUSES)[number];
   reason: string | null;
   location: string;
+  notes: string;
+  linked: string | null;
   stage: (typeof OPPORTUNITY_STAGES)[number];
   value: number | null;
   loss: string | null;
   created: string;
   updated: string;
   closed: string | null;
+  closed_month: string | null;
 };
 type TargetRow = {
   responsible: string;
@@ -104,6 +112,9 @@ function readFilters(user: Profile, params: URLSearchParams) {
     to: params.get('to'),
     owner: params.get('owner') || null,
     area: params.get('area') || null,
+    areas: params.getAll('areas'),
+    activity: params.get('activity') || null,
+    search: params.get('q') || '',
     status: params.get('status') || null,
     stage: params.get('stage') || null,
     segment: params.get('segment') || null,
@@ -135,7 +146,9 @@ function readFilters(user: Profile, params: URLSearchParams) {
     (closedOnly &&
       filters.stage &&
       !['GANHO', 'PERDA'].includes(filters.stage)) ||
-    (filters.area && target) ||
+    ((filters.area || filters.areas.length || filters.search) && target) ||
+    (filters.area && filters.areas.length) ||
+    (filters.activity && !agenda) ||
     (filters.status && !agenda) ||
     (filters.stage && !pipeline && !closedOnly) ||
     (filters.segment && !target)
@@ -165,29 +178,37 @@ async function events(
        ${kind === 'closed' ? "AND a.opportunity_stage IN ('GANHO','PERDA')" : ''}`;
   const extra =
     filters.type === 'sem-acompanhamento'
-      ? "AND a.opportunity_stage IN ('PROSPECCAO','ORCAMENTO','NEGOCIACAO') AND a.updated_at <= $6::timestamptz - interval '7 days'"
+      ? "AND a.opportunity_stage IN ('PROSPECCAO','ORCAMENTO','NEGOCIACAO') AND a.updated_at <= $9::timestamptz - interval '7 days'"
       : filters.type === 'motivos'
         ? "AND a.opportunity_stage='PERDA'"
-        : filters.type === 'vendas-categoria'
+        : ['vendas-categoria', 'vendas', 'contratos'].includes(filters.type)
           ? "AND a.opportunity_stage='GANHO'"
           : '';
-  const args = [
+  const args: unknown[] = [
     filters.from,
     addDays(filters.to, 1),
     filters.owner,
     filters.area,
     kind === 'agenda' ? filters.status : filters.stage,
+    filters.areas.length ? filters.areas : null,
+    filters.activity,
+    filters.search,
   ];
   if (filters.type === 'sem-acompanhamento') args.push(now.toISOString());
   const { rows } = await tx.query<EventRow>(
     `SELECT a.id, a.owner_id, p.name AS responsible, a.client, a.category,
-            a.starts_at::text AS starts, a.ends_at::text AS ends, a.type, a.status, a.reason, a.location,
+            a.starts_at::text AS starts, a.ends_at::text AS ends, a.type, a.status, a.reason, a.location, a.notes,
+            COALESCE(linked.client, CASE WHEN a.is_opportunity THEN a.client END) AS linked,
             a.opportunity_stage AS stage, a.opportunity_value::float8 AS value,
             a.opportunity_loss_reason AS loss, a.created_at::text AS created,
-            a.updated_at::text AS updated, a.opportunity_closed_at::text AS closed
+            a.updated_at::text AS updated, a.opportunity_closed_at::text AS closed,
+            to_char(a.opportunity_closed_at AT TIME ZONE 'America/Sao_Paulo','YYYY-MM') AS closed_month
        FROM appointments a JOIN profiles p ON p.id=a.owner_id
+       LEFT JOIN appointments linked ON linked.id=a.opportunity_id AND linked.deleted_at IS NULL AND linked.owner_id=a.owner_id
       WHERE a.deleted_at IS NULL AND ${conditions} ${extra}
         AND ($3::uuid IS NULL OR a.owner_id=$3) AND ($4::text IS NULL OR a.category=$4)
+        AND ($6::text[] IS NULL OR a.category=ANY($6::text[])) AND ($7::text IS NULL OR a.type=$7)
+        AND ($8::text='' OR a.client ILIKE '%'||$8||'%' OR a.phone ILIKE '%'||$8||'%' OR a.location ILIKE '%'||$8||'%' OR a.notes ILIKE '%'||$8||'%' OR p.name ILIKE '%'||$8||'%')
         AND a.${dateColumn} >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
         AND a.${dateColumn} < ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
       ORDER BY a.${dateColumn}, a.id LIMIT ${maxRows + 1}`,
@@ -267,6 +288,10 @@ const appointmentTable = (rows: EventRow[]) =>
       col('Situação'),
       col('Motivo', 42),
       col('Local', 32),
+      col('Observações', 48),
+      col('Oportunidade vinculada', 34),
+      col('Cadastro', 23, 'datetime'),
+      col('Última atualização', 23, 'datetime'),
     ],
     rows.map((row) => [
       row.client,
@@ -278,6 +303,10 @@ const appointmentTable = (rows: EventRow[]) =>
       STATUS_LABEL[row.status],
       row.reason,
       row.location,
+      row.notes,
+      row.linked,
+      row.created,
+      row.updated,
     ]),
   );
 
@@ -384,6 +413,48 @@ function performanceTable(activities: EventRow[], deals: EventRow[]) {
   );
 }
 
+function targetTable(rows: TargetRow[], title: string) {
+  return table(
+    title,
+    [
+      col('Responsável', 30),
+      col('Segmento', 24),
+      col('Início', 15, 'date'),
+      col('Fim', 15, 'date'),
+      col('Meta de faturamento', 23, 'money'),
+      col('Valor ganho', 22, 'money'),
+      col('Atingimento', 16, 'percent'),
+      col('Meta de adesões'),
+      col('Meta de contratos'),
+      col('Contratos ganhos'),
+      col('Faturamento restante', 24, 'money'),
+      col('Contratos restantes'),
+      col('Contratos atingidos', 22, 'percent'),
+      col('Situação de faturamento', 28),
+    ],
+    rows.map((row) => [
+      row.responsible,
+      segmentLabel[row.segment],
+      row.start,
+      row.finish,
+      row.revenue,
+      row.won_revenue,
+      percent(row.won_revenue, row.revenue),
+      row.adhesions,
+      row.contracts,
+      row.segment === 'FORMATURA' ? row.won_contracts : null,
+      row.revenue > 0 ? Math.max(0, row.revenue - row.won_revenue) : null,
+      row.contracts ? Math.max(0, row.contracts - row.won_contracts) : null,
+      row.contracts ? percent(row.won_contracts, row.contracts) : null,
+      row.revenue <= 0
+        ? 'Sem meta definida'
+        : row.won_revenue >= row.revenue
+          ? 'Meta atingida'
+          : 'Em acompanhamento',
+    ]),
+  );
+}
+
 export async function buildReport(
   user: Profile,
   params: URLSearchParams,
@@ -412,6 +483,9 @@ export async function buildReport(
       filters:
         [
           filters.area,
+          ...filters.areas,
+          filters.activity,
+          filters.search && `Busca: ${filters.search}`,
           filters.status && STATUS_LABEL[filters.status],
           filters.stage && OPPORTUNITY_STAGE_LABEL[filters.stage],
           filters.segment && segmentLabel[filters.segment],
@@ -427,44 +501,16 @@ export async function buildReport(
         metric('Metas cadastradas', rows.length),
         metric(
           'Meta de faturamento',
-          sumMoney(rows.map((row) => row.revenue)),
+          rows.length ? sumMoney(rows.map((row) => row.revenue)) : null,
           'money',
         ),
         metric(
           'Valor ganho nos recortes com meta',
-          sumMoney(rows.map((row) => row.won_revenue)),
+          rows.length ? sumMoney(rows.map((row) => row.won_revenue)) : null,
           'money',
         ),
       ];
-      report.tables = [
-        table(
-          'Metas',
-          [
-            col('Responsável', 30),
-            col('Segmento', 24),
-            col('Início', 15, 'date'),
-            col('Fim', 15, 'date'),
-            col('Meta de faturamento', 23, 'money'),
-            col('Valor ganho', 22, 'money'),
-            col('Atingimento', 16, 'percent'),
-            col('Meta de adesões'),
-            col('Meta de contratos'),
-            col('Contratos ganhos'),
-          ],
-          rows.map((row) => [
-            row.responsible,
-            segmentLabel[row.segment],
-            row.start,
-            row.finish,
-            row.revenue,
-            row.won_revenue,
-            percent(row.won_revenue, row.revenue),
-            row.adhesions,
-            row.contracts,
-            row.segment === 'FORMATURA' ? row.won_contracts : null,
-          ]),
-        ),
-      ];
+      report.tables = [targetTable(rows, 'Metas')];
       return report;
     }
     if (
@@ -476,7 +522,7 @@ export async function buildReport(
       report.metrics = appointmentMetrics(rows);
       report.tables = [appointmentTable(rows)];
       if (filters.type === 'status') {
-        report.tables.unshift(
+        report.tables.push(
           table(
             'Por situação',
             [col('Situação', 24), col('Compromissos')],
@@ -514,7 +560,32 @@ export async function buildReport(
           report.metrics.push(...outcomes(deals));
           report.tables.push(dealTable(deals, now));
         }
-        report.tables.unshift(performance);
+        report.tables.push(performance);
+        const areas = filters.area ? [filters.area] : filters.areas;
+        const social =
+          areas.length === SOCIAL_REPORT_AREAS.length &&
+          SOCIAL_REPORT_AREAS.every((area) => areas.includes(area));
+        const graduation = areas.length === 1 && areas[0] === 'Formatura';
+        if (
+          filters.type !== 'produtividade' &&
+          !filters.search &&
+          (!areas.length || social || graduation)
+        ) {
+          const segment = social
+            ? 'CORPORATIVO_SOCIAL'
+            : graduation
+              ? 'FORMATURA'
+              : null;
+          for (const type of ['metas-mensais', 'metas-semanais'] as const) {
+            const goals = await targets(tx, { ...filters, type, segment });
+            report.tables.push(
+              targetTable(
+                goals,
+                type === 'metas-mensais' ? 'Metas mensais' : 'Metas semanais',
+              ),
+            );
+          }
+        }
       }
       return report;
     }
@@ -541,7 +612,7 @@ export async function buildReport(
       dealTable(rows, now, filters.type === 'sem-acompanhamento'),
     ];
     if (filters.type === 'etapas') {
-      report.tables.unshift(
+      report.tables.push(
         table(
           'Por etapa',
           [
@@ -561,7 +632,7 @@ export async function buildReport(
       );
     }
     if (filters.type === 'conversao') {
-      report.tables.unshift(
+      report.tables.push(
         table(
           'Conversão por responsável',
           [
@@ -582,9 +653,58 @@ export async function buildReport(
         ),
       );
     }
-    if (filters.type === 'vendas-categoria' || filters.type === 'motivos') {
-      const sales = filters.type === 'vendas-categoria';
-      report.tables.unshift(
+    if (
+      ['vendas-categoria', 'vendas', 'contratos'].includes(filters.type) ||
+      filters.type === 'motivos'
+    ) {
+      const sales = ['vendas-categoria', 'vendas', 'contratos'].includes(
+        filters.type,
+      );
+      if (sales) {
+        const revenue = valueOf(rows);
+        report.metrics = [
+          metric('Contratos fechados', rows.length),
+          metric('Valor ganho', revenue, 'money'),
+          metric(
+            'Ticket médio',
+            rows.length ? revenue / rows.length : null,
+            'money',
+          ),
+        ];
+        report.tables[0].title =
+          filters.type === 'contratos' ? 'Contratos fechados' : 'Vendas';
+        report.tables.push(
+          table(
+            'Por mês',
+            [
+              col('Mês de fechamento', 26),
+              col('Contratos'),
+              col('Valor ganho', 22, 'money'),
+            ],
+            grouping(rows, (row) => row.closed_month!).map(([month, items]) => [
+              month,
+              items.length,
+              valueOf(items),
+            ]),
+          ),
+        );
+        report.tables.push(
+          table(
+            'Por responsável',
+            [
+              col('Responsável', 30),
+              col('Contratos'),
+              col('Valor ganho', 22, 'money'),
+            ],
+            grouping(rows, (row) => row.owner_id).map(([, items]) => [
+              items[0].responsible,
+              items.length,
+              valueOf(items),
+            ]),
+          ),
+        );
+      }
+      report.tables.push(
         table(
           sales ? 'Por categoria' : 'Por motivo',
           [

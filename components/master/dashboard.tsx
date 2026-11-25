@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Plus, Target, ChevronRight } from 'lucide-react';
 import { type Appointment, type CommercialSummary, type MonthlyTargetProgress, type Profile, AREAS, AREA_LABEL, dateKey, weekStart, addDays, dayLabel, timeLabel, appointmentEndLabel, formatCurrency } from '@/lib/domain';
+import { QuickStatus } from './quick-status';
 import { api, StatusBadge, typeIcons } from './shared';
 import { AttentionCenter } from './attention-center';
 import type { AttentionSummary } from '@/lib/server/attention';
@@ -80,12 +81,12 @@ export function Dashboard({appointments,user,attention,onOpen,onCreate}:{
         </div>
         {display.length?<div className="hub-schedule-list">{display.slice(0,8).map(a=>{
           const Icon=typeIcons[a.type];
-          return <button type="button" key={a.id} className="hub-appointment" onClick={()=>onOpen(a)}>
+          return <div className="hub-appointment-row" key={a.id}><button type="button" className="hub-appointment" onClick={()=>onOpen(a)}>
             <div className="hub-time"><strong>{timeLabel(a.starts_at)}</strong><small>{view==='upcoming'?dayLabel(a.starts_at,{day:'2-digit',month:'2-digit'}):appointmentEndLabel(a)}</small></div>
             <span className="hub-event-icon"><Icon size={18}/></span>
             <div className="hub-appointment-info"><strong>{a.client}</strong><small>{a.type} · {a.category}{isAdmin?' · '+a.owner_name:''}</small>{a.location&&<small>{a.location}</small>}</div>
             <StatusBadge status={a.status}/><ChevronRight className="hub-chevron" size={16}/>
-          </button>;
+          </button><QuickStatus appointment={a}/></div>;
         })}</div>:<div className="hub-empty"><span><CalendarDays size={25}/></span><h3>{view==='today'?'Nenhum compromisso hoje':'Nenhum compromisso futuro pendente'}</h3><p>Organize o próximo contato ou atendimento.</p><button type="button" className="secondary" onClick={onCreate}><Plus size={16}/> Criar compromisso</button></div>}
         <Link className="hub-panel-link" href="/agenda">Ver agenda completa <ArrowUpRight size={15}/></Link>
       </section>

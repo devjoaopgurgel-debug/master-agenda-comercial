@@ -1,3 +1,4 @@
+import { previewPage } from '@/lib/report-catalog';
 import { z } from 'zod';
 import {
   login,
@@ -237,7 +238,11 @@ async function handler(request: Request, context: Context) {
             },
           });
         }
-        result = { ...report, tables: report.tables.map(table => ({ ...table, count: table.rows.length, rows: table.rows.slice(0, 8) })) };
+        const page = Number(url.searchParams.get('page') ?? 1);
+        const table = Number(url.searchParams.get('table') ?? 0);
+        if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(table) || table < 0 || table >= report.tables.length)
+          throw new HttpError(400, 'Página ou tabela inválida.');
+        result = previewPage(report, table, page);
       } else if (key === 'commercial/csv' && method === 'GET') {
         const report = await commercialSummary(user, url.searchParams);
         const data = [

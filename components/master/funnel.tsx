@@ -1,4 +1,5 @@
 'use client';
+import { ExportReport } from './report-center';
 import { useState, type ReactNode } from 'react';
 import {
   Baby,
@@ -55,7 +56,7 @@ export function Funnel({
   onSchedule,
   team,
   searchControls,
-  activeSearchFilters,
+  activeSearchFilters, ownerFilter, searchFilter,
   onClearSearch,
   onCreate,
   onReload,
@@ -67,7 +68,7 @@ export function Funnel({
   onSchedule: (appointment: Appointment) => void;
   team: Profile[];
   searchControls: ReactNode;
-  activeSearchFilters: number;
+  activeSearchFilters: number; ownerFilter:string; searchFilter:string;
   onClearSearch: () => void;
   onCreate: () => void;
   onReload: () => void;
@@ -189,6 +190,7 @@ export function Funnel({
             <button type="button" aria-pressed={view==='list'} onClick={()=>setView('list')}><List size={16}/> Lista</button>
           </div>
           {searchControls}
+          <ExportReport module="funil" defaults={{...selectedRange,owner:ownerFilter,areas:selectedAreas,q:searchFilter}}/>
           <button type="button" className="secondary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
             <SlidersHorizontal size={15} /> Filtros {filterCount > 0 && <span>({filterCount})</span>}
           </button>

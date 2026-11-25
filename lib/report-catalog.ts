@@ -11,12 +11,14 @@ export const REPORT_GROUPS = [
       {
         id: 'status',
         label: 'Compromissos por situação',
-        description: 'Realizados, pendentes, cancelados e não realizados.',
+        description:
+          'Compromissos pela data de início, com totais por situação.',
       },
       {
         id: 'produtividade',
         label: 'Produtividade comercial',
-        description: 'Compromissos e taxa de realização por responsável.',
+        description:
+          'Compromissos pela data de início e taxa de realização por responsável.',
       },
     ],
   },
@@ -25,13 +27,14 @@ export const REPORT_GROUPS = [
     options: [
       {
         id: 'funil',
-        label: 'Funil comercial',
+        label: 'Todas as oportunidades',
         description: 'Oportunidades cadastradas no período, pela etapa atual.',
       },
       {
         id: 'etapas',
         label: 'Oportunidades por etapa',
-        description: 'Quantidade e valor informado em cada etapa.',
+        description:
+          'Oportunidades pela data de cadastro, com quantidade e valor por etapa.',
       },
       {
         id: 'sem-acompanhamento',
@@ -53,13 +56,24 @@ export const REPORT_GROUPS = [
     ],
   },
   {
-    label: 'Resultados e metas',
+    label: 'Vendas',
     options: [
+      {
+        id: 'vendas',
+        label: 'Vendas detalhadas',
+        description: 'Uma linha por venda ganha, pela data de fechamento.',
+      },
+      {
+        id: 'contratos',
+        label: 'Contratos fechados',
+        description:
+          'Contratos representados por negócios ganhos no período de fechamento.',
+      },
       {
         id: 'vendas-categoria',
         label: 'Vendas por categoria',
         description:
-          'Valor de oportunidades ganhas, agrupado por área comercial.',
+          'Vendas pela data de fechamento, com totais por área e responsável.',
       },
       {
         id: 'conversao',
@@ -67,6 +81,11 @@ export const REPORT_GROUPS = [
         description:
           'Ganhos divididos pela soma de ganhos e perdas no período de fechamento.',
       },
+    ],
+  },
+  {
+    label: 'Desempenho',
+    options: [
       {
         id: 'metas-mensais',
         label: 'Metas mensais',
@@ -83,13 +102,13 @@ export const REPORT_GROUPS = [
         id: 'individual',
         label: 'Desempenho individual',
         description:
-          'Atividades e negócios fechados do responsável selecionado.',
+          'Atividades pelo início e negócios pelo fechamento. Sem busca, o relatório inclui metas dos períodos completos para um segmento completo ou todas as áreas.',
       },
       {
         id: 'equipe',
         label: 'Desempenho consolidado da equipe',
         description:
-          'Atividades e negócios fechados dos responsáveis incluídos no filtro.',
+          'Atividades pelo início e negócios pelo fechamento da equipe. Sem busca, inclui metas dos períodos completos para um segmento completo ou todas as áreas.',
       },
     ],
   },
@@ -111,6 +130,7 @@ export type ReportTable = {
   title: string;
   columns: ReportColumn[];
   count?: number;
+  page?: number;
   rows: ReportCell[][];
 };
 export type ReportMetric = {
@@ -129,3 +149,40 @@ export type ReportResult = {
   metrics: ReportMetric[];
   tables: ReportTable[];
 };
+
+export const REPORT_PAGE_SIZE = 10;
+
+export function previewPage(
+  report: ReportResult,
+  tableIndex: number,
+  page: number,
+): ReportResult {
+  return {
+    ...report,
+    tables: report.tables.map((table, index) => {
+      const lastPage = Math.max(
+        1,
+        Math.ceil(table.rows.length / REPORT_PAGE_SIZE),
+      );
+      const current = index === tableIndex ? Math.min(lastPage, page) : 1;
+      const offset = (current - 1) * REPORT_PAGE_SIZE;
+      return {
+        ...table,
+        page: current,
+        count: table.rows.length,
+        rows: table.rows.slice(offset, offset + REPORT_PAGE_SIZE),
+      };
+    }),
+  };
+}
+
+export function lastDayOfMonth(year: number, month: number) {
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
+export const SOCIAL_REPORT_AREAS = [
+  'Corporativo',
+  'Casamento',
+  'Batizado',
+  'Aniversário',
+] as const;

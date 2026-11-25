@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { addDays, dateKey, formatCurrency, weekStart as mondayOf } from '@/lib/domain';
+import { ExportReport } from './report-center';
 import { api } from './shared';
 import type { WeeklyTargetRow } from '@/lib/server/weekly-targets';
 import { ChevronLeft, ChevronRight, Target, Wallet, FileCheck2 } from 'lucide-react';
@@ -31,6 +32,7 @@ export function PersonalWeeklyTargets({ sellerId }: { sellerId: string }) {
             onClick={() => setDay(addDays(weekStart, 7))}><ChevronRight size={16} /></button>
         </div>
       </div>
+      <ExportReport module="desempenho" defaults={{owner:sellerId,kind:'metas-semanais',from:weekStart,to:addDays(weekStart,6)}}/>
       <PersonalWeeklyResults key={weekStart} sellerId={sellerId} weekStart={weekStart} />
     </section>
   );
@@ -99,6 +101,7 @@ export function WeeklyTargets({sellerId,onMessage}:{
       </label>
     </div>
     <p>Período: {weekStart.split('-').reverse().join('/')} a {addDays(weekStart,6).split('-').reverse().join('/')}</p>
+    <ExportReport module="desempenho" defaults={{owner:sellerId,kind:'metas-semanais',from:weekStart,to:addDays(weekStart,6)}}/>
     <WeeklyTargetEditor key={`${sellerId}:${weekStart}`}
       sellerId={sellerId} weekStart={weekStart} onMessage={onMessage}/>
   </section>;
