@@ -70,3 +70,18 @@ Nova estrutura de interface, sem alterar modelo de dados, regras comerciais ou p
 Referências: [HubSpot Sales Workspace](https://knowledge.hubspot.com/prospecting/review-sales-activity-in-the-sales-workspace), [Salesforce Kanban](https://trailhead.salesforce.com/content/learn/modules/leads_opportunities_lightning_experience/visualize-success-with-path-and-kanban), [Linear design refresh](https://linear.app/now/behind-the-latest-design-refresh).
 
 Validação visual necessária: ADMIN e VENDEDOR, desktop 1440/1024, celular 390/360. Verificar cada alternância e formulário, inclusive abrir e salvar um compromisso e avançar oportunidade. Não publicar antes da aprovação.
+
+
+### Refinamento para revisão no PR #6
+
+- Funil com cartões mais compactos e menu contextual no quadro e na lista. Busca e responsável na primeira linha; áreas e período de criação em filtros recolhíveis, com contagem e limpeza conjunta. O painel lateral abre em leitura e mantém detalhes, atividades vinculadas e histórico. A mudança de etapa continua disponível por menu; ganho, perda e exclusão usam as confirmações existentes.
+- O início do vendedor resume a meta de faturamento do mês e o valor ainda necessário. O aviso de chegada aparece uma vez por perfil na sessão do navegador. A central do sino inclui histórico e filtro de não lidas.
+- Agenda semanal e mensal mostram até três atividades por dia. “Ver todos” abre o dia selecionado. O restante das operações da Agenda usa os formulários existentes.
+- O vendedor consulta as próprias metas semanais ao lado da visão mensal. Formatura mostra contratos de negócios ganhos e registra somente a meta de adesões. Corporativo/Social mostra valor ganho. ADMIN continua responsável por cadastrar ou alterar metas.
+- Aparência Claro, Escuro e Automático na barra superior, com preferência local. A transparência é reservada às superfícies de navegação, com alternativas para redução de transparência e movimento.
+
+Referências centrais: [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/), [Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/liquid-glass), [Apple Calendar](https://support.apple.com/en-asia/guide/iphone/iphfd1054569/ios), [Linear Board](https://linear.app/docs/board-layout), [Attio Kanban](https://attio.com/help/reference/managing-your-data/views/create-and-manage-kanban-views) e [Attio record previews](https://attio.com/help/reference/managing-your-data/records/create-and-view-records).
+
+A DEMO usa uma base PGlite separada das revisões anteriores, iniciada com os perfis fictícios. O roteiro inclui nome longo e valor alto no Funil, compromissos no mesmo dia, metas nos dois segmentos, vendedor sem meta, convite pendente e avisos internos. Os dados e as capturas são locais.
+
+No navegador, o quadro ADMIN e o início VENDEDOR foram medidos em 360, 390, 430, 768, 1024, 1280, 1440 e 1920 px. O documento não rolou na horizontal. A rolagem do quadro entre 768 e 1280 px ficou contida no próprio Kanban. A revisão visual cobriu os fluxos principais, incluindo Agenda, metas, painel lateral, notificações e os temas claro e escuro. O movimento por menu, os fechamentos e as duas entradas da confirmação de exclusão foram exercitados somente em registros fictícios. O gesto nativo de arrastar não foi confirmado no navegador integrado e fica para a revisão manual.

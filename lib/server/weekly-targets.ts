@@ -34,8 +34,9 @@ export type WeeklyTargetRow = {
 };
 
 export async function listWeeklyTargets(user:Profile, sellerId:string, start:string) {
-  requireAdmin(user);
   z.uuid().parse(sellerId);
+  if (user.role !== 'ADMIN' && sellerId !== user.id)
+    throw new HttpError(403, 'Você só pode consultar suas próprias metas.');
   const week=mondaySchema.parse(start);
   return asUser(user,async tx=>{
     const rows=(await tx.query<WeeklyTargetRow>(
@@ -55,6 +56,7 @@ export async function listWeeklyTargets(user:Profile, sellerId:string, start:str
     const realized={
       formatura:won.filter(r=>r.category==='Formatura').reduce((v,r)=>v+Number(r.amount||0),0),
       corporate_social:won.filter(r=>r.category!=='Formatura').reduce((v,r)=>v+Number(r.amount||0),0),
+      formatura_contracts:won.filter(r=>r.category==='Formatura').length,
     };
     return {week_start:week,rows,realized};
   });

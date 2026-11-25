@@ -1,11 +1,48 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Plus, Target, ChevronRight } from 'lucide-react';
-import { type Appointment, type Profile, AREAS, AREA_LABEL, dateKey, weekStart, addDays, dayLabel, timeLabel, appointmentEndLabel } from '@/lib/domain';
-import { StatusBadge, typeIcons } from './shared';
+import { type Appointment, type CommercialSummary, type MonthlyTargetProgress, type Profile, AREAS, AREA_LABEL, dateKey, weekStart, addDays, dayLabel, timeLabel, appointmentEndLabel, formatCurrency } from '@/lib/domain';
+import { api, StatusBadge, typeIcons } from './shared';
 import { AttentionCenter } from './attention-center';
 import type { AttentionSummary } from '@/lib/server/attention';
+
+function HomeGoals({ isAdmin, today }: { isAdmin: boolean; today: string }) {
+  const period = today.slice(0, 7);
+  const [progress, setProgress] = useState<MonthlyTargetProgress | null>(null);
+  useEffect(() => {
+    if (isAdmin) return;
+    const controller = new AbortController();
+    const [year, month] = period.split('-');
+    const query = new URLSearchParams({ mode: 'month', year, month, group: 'GERAL' });
+    api<CommercialSummary>(`/api/commercial/report?${query}`, { signal: controller.signal })
+      .then(report => { if (!controller.signal.aborted) setProgress(report.monthly_targets); })
+      .catch(() => { if (!controller.signal.aborted) setProgress(null); });
+    return () => controller.abort();
+  }, [isAdmin, period]);
+
+  const target = progress?.total_revenue_target ?? 0;
+  const realized = progress?.total_revenue_realized ?? 0;
+  const percent = target > 0 ? realized / target * 100 : null;
+  return (
+    <Link className="hub-goals-link" href={isAdmin ? '/acompanhamento' : '/relatorio-vendas'}>
+      <span className="hub-event-icon"><Target size={21} /></span>
+      <div>
+        <strong>{isAdmin ? 'Metas da equipe' : 'Minhas metas'}</strong>
+        {!isAdmin && progress ? (
+          <small>{progress.revenue_target_defined && percent !== null
+            ? `${formatCurrency(realized)} de ${formatCurrency(target)} no mês`
+            : 'Nenhuma meta de faturamento neste mês'}</small>
+        ) : <small>Acompanhar resultados comerciais</small>}
+        {percent !== null && progress?.revenue_target_defined && <>
+          <div className="hub-progress" aria-hidden="true"><i style={{ width: Math.min(percent, 100) + '%' }} /></div>
+          <small>{Math.round(percent)}% · {percent >= 100 ? 'Meta atingida' : `Faltam ${formatCurrency(target - realized)}`}</small>
+        </>}
+      </div>
+      <ChevronRight size={18} />
+    </Link>
+  );
+}
 
 export function Dashboard({appointments,user,attention,onOpen,onCreate}:{
   appointments:Appointment[];user:Profile;attention:AttentionSummary|null;
@@ -61,7 +98,7 @@ export function Dashboard({appointments,user,attention,onOpen,onCreate}:{
           <div className="hub-week-days">{Array.from({length:7},(_,i)=>{const date=addDays(start,i),count=week.filter(a=>dateKey(a.starts_at)===date).length;return <div key={date} className={date===today?'current':''}><small>{['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'][i]}</small><strong>{Number(date.slice(-2))}</strong><span>{count}</span></div>})}</div>
           <Link className="hub-panel-link" href="/agenda">Planejar semana <ChevronRight size={15}/></Link>
         </section>
-        <Link className="hub-goals-link" href={isAdmin?'/acompanhamento':'/relatorio-vendas'}><span className="hub-event-icon"><Target size={21}/></span><div><strong>{isAdmin?'Metas da equipe':'Minhas metas'}</strong><small>Acompanhar resultados comerciais</small></div><ChevronRight size={18}/></Link>
+        <HomeGoals isAdmin={isAdmin} today={today} />
       </aside>
     </div>
     <details className="hub-panel hub-detail"><summary>Detalhes das atividades da semana</summary><div className="hub-detail-grid">

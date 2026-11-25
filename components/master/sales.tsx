@@ -1,4 +1,5 @@
 'use client';
+import { PersonalWeeklyTargets } from './weekly-targets';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -586,7 +587,7 @@ export function SalesReport({
     useState<TargetPerformanceScope>(
       user.role === 'VENDEDOR' ? (profileAreas(user).includes('FORMATURA') ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') : 'GERAL',
     );
-  const [reportView,setReportView]=useState<'overview'|'records'>('overview');
+  const [reportView,setReportView]=useState<'overview'|'weekly'|'records'>('overview');
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -640,10 +641,12 @@ export function SalesReport({
       <div className="v4-report-nav">
         <div className="v4-view-switch" aria-label="Conteúdo do relatório">
           <button type="button" aria-pressed={reportView==='overview'} onClick={()=>setReportView('overview')}>{user.role==='ADMIN'?'Visão de resultados':'Minhas metas'}</button>
+          {user.role==='VENDEDOR' && <button type="button" aria-pressed={reportView==='weekly'} onClick={()=>setReportView('weekly')}>Metas semanais</button>}
           <button type="button" aria-pressed={reportView==='records'} onClick={()=>setReportView('records')}>Contratos</button>
         </div>
         <span>Escolha o que deseja acompanhar</span>
       </div>
+      {reportView === 'weekly' && user.role === 'VENDEDOR' ? <PersonalWeeklyTargets sellerId={user.id} /> : <>
       <section className="panel report-filter-panel">
         <div className="report-filter-heading">
           <div>
@@ -994,6 +997,7 @@ export function SalesReport({
           </div>
         </>
       )}
+      </>}
     </>
   );
 }

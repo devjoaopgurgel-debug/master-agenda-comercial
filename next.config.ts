@@ -3,6 +3,7 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   serverExternalPackages: ['@electric-sql/pglite', 'pg', 'nodemailer'],
   poweredByHeader: false,
+  ...(process.env.MASTER_REVIEW_DEMO === 'true' ? { devIndicators: false as const } : {}),
   // Hosted requests use the PostgreSQL configured explicitly in DATABASE_URL.
   // Local database files and binaries for other operating systems never ship.
   ...(process.env.NETLIFY==='true' ? {outputFileTracingExcludes:{'/*':[

@@ -3234,7 +3234,7 @@ void test('filtro de categorias aceita várias e combina com intervalo sem mudar
   assert.equal(filterFunnelByAreas(period,['Batizado']).length,0);
 });
 
-void test('metas semanais são separadas das mensais, auditadas e restritas a ADMIN',async()=>{
+void test('metas semanais são auditadas, editadas por ADMIN e lidas apenas no escopo autorizado',async()=>{
   const db=await database();
   const person=(await db.query<Profile>(
     `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
@@ -3259,7 +3259,42 @@ void test('metas semanais são separadas das mensais, auditadas e restritas a AD
   const audit=(await db.query<{id:string}>(
     'SELECT id FROM sales_target_week_history WHERE seller_id=$1',[person.id])).rows;
   assert(audit.length>=2);
-  await assert.rejects(listWeeklyTargets(person,person.id,'2032-06-07'),{status:403});
+  assert.deepEqual(await listWeeklyTargets(person,person.id,'2032-06-07'),actual);
+  await assert.rejects(listWeeklyTargets(person,seller.id,'2032-06-07'),{status:403});
+});
+
+void test('realizado semanal do vendedor agrupa ganhos pela data de fechamento em Brasília', async () => {
+  const db = await database();
+  const manager = (await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role)
+     VALUES('Admin de desempenho semanal','weekly-manager@test.local','not-a-login','ADMIN')
+     RETURNING id,name,role,active,status,commercial_area`,
+  )).rows[0];
+  const person = (await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Desempenho semanal QA','weekly-progress@test.local','not-a-login','VENDEDOR','FORMATURA')
+     RETURNING id,name,role,active,status,commercial_area`,
+  )).rows[0];
+  for (const area of ['FORMATURA', 'CASAMENTO'])
+    await db.query('INSERT INTO profile_commercial_areas(profile_id,area) VALUES($1,$2) ON CONFLICT DO NOTHING', [person.id, area]);
+  const deals = [
+    { category: 'Formatura', value: 100, closed: '2032-06-07T03:00:00Z' },
+    { category: 'Casamento', value: 200, closed: '2032-06-14T02:59:59Z' },
+    { category: 'Formatura', value: 300, closed: '2032-06-14T03:00:00Z' },
+    { category: 'Formatura', value: 400, closed: null },
+  ];
+  for (const { category, value, closed } of deals) {
+    const deal = await saveOpportunity(manager, {
+      client: `Ganho semanal QA ${value}`, category, owner_id: person.id, opportunity_value: value,
+    });
+    if (!closed) continue;
+    await changeOpportunityStage(manager, deal.id, { stage: 'GANHO', value, version: deal.version });
+    await db.query('UPDATE appointments SET opportunity_closed_at=$1 WHERE id=$2', [closed, deal.id]);
+  }
+  const current = await listWeeklyTargets(person, person.id, '2032-06-07');
+  const next = await listWeeklyTargets(person, person.id, '2032-06-14');
+  assert.deepEqual(current.realized, { formatura: 100, corporate_social: 200, formatura_contracts: 1 });
+  assert.deepEqual(next.realized, { formatura: 300, corporate_social: 0, formatura_contracts: 1 });
 });
 
 void test('login de revisão só é habilitado no PGlite local e nunca em produção',()=>{
@@ -3267,7 +3302,7 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
     NODE_ENV:'development',
     MASTER_REVIEW_DEMO:'true',
     DATABASE_URL:'',
-    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterAgendaReview20261123',
+    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterStudioReview20261124',
     APP_URL:'http://127.0.0.1:3100',
   } as NodeJS.ProcessEnv;
   assert.equal(isLocalReviewDemo(env),true);

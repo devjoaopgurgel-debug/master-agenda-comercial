@@ -6,10 +6,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '../lib/review-demo';
+import { REVIEW_DEMO_DB_NAME, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '../lib/review-demo';
 
 const reviewPath=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'.master-agenda'),
-  'MasterAgendaReview20261123');
+  REVIEW_DEMO_DB_NAME);
 // Variáveis vazias, mas definidas: impedem carregar o DATABASE_URL do .env.local.
 process.env.DATABASE_URL='';
 process.env.DATABASE_PROVIDER='';
@@ -22,7 +22,9 @@ Object.assign(process.env,{NODE_ENV:'test'});
 const {database,closeDatabase}=await import('../lib/server/db');
 const {hashPassword}=await import('../lib/server/security');
 const {saveOpportunity}=await import('../lib/server/opportunities');
-const {saveTarget}=await import('../lib/server/commercial');
+const {saveAppointment}=await import('../lib/server/appointments');
+const {saveTarget,changeOpportunityStage}=await import('../lib/server/commercial');
+const {createInvitation}=await import('../lib/server/invitations');
 const {saveWeeklyTargets}=await import('../lib/server/weekly-targets');
 const {addDays,dateKey}=await import('../lib/domain');
 
@@ -85,14 +87,74 @@ if(!staleExists){
     [staleClient,sellerId],
   );
 }
+if (!(await db.query('SELECT id FROM profiles WHERE email=$1', ['sem-meta@master-demo.local'])).rows.length) {
+  await db.query(
+    `INSERT INTO profiles(name,email,password_hash,role,active,status,commercial_area)
+     VALUES('Vendedor sem meta',$1,$2,'VENDEDOR',true,'ATIVO','FORMATURA')`,
+    ['sem-meta@master-demo.local', await hashPassword(crypto.randomUUID())],
+  );
+}
+const previewInvite = 'convite@master-demo.local';
+if (!(await db.query('SELECT id FROM profiles WHERE email=$1', [previewInvite])).rows.length) {
+  await createInvitation(admin, {
+    name: 'Contato fictício', email: previewInvite, phone: '11900000000',
+    role: 'VENDEDOR', commercial_area: 'FORMATURA',
+  });
+}
+await db.query(
+  `INSERT INTO notifications(user_id,title,body,unique_key)
+   VALUES ($1,'Revisão da semana','Confira os compromissos e as negociações deste período.','master-studio-demo-admin'),
+          ($2,'Planeje seus próximos contatos','Use sua agenda para revisar as atividades desta semana.','master-studio-demo-seller')
+   ON CONFLICT (unique_key) DO NOTHING`,
+  [adminId, sellerId],
+);
 const today=dateKey();
+const seededClients = [
+  'Ana e Gabriel — recepção e cerimônia na Fazenda das Palmeiras',
+  'Bianca e Rafael', 'Camila e Lucas', 'Daniela e Miguel',
+  'Eduarda e Felipe', 'Fernanda e Guilherme', 'Giovana e André',
+  'Helena e Pedro', 'Isabela e João', 'Juliana e Eduardo',
+  'Comissão de Formatura — Engenharia 2027', 'Grupo Horizonte — convenção anual',
+];
+const stages = ['PROSPECCAO', 'ORCAMENTO', 'NEGOCIACAO', 'GANHO', 'PERDA'] as const;
+for (const [index, client] of seededClients.entries()) {
+  const demoName = 'DEMO · ' + client;
+  if ((await db.query('SELECT id FROM appointments WHERE client=$1',[demoName])).rows.length) continue;
+  const value = index === 0 ? 1234567.89 : 9000 + index * 2700;
+  const opportunity = await saveOpportunity(admin, {
+    client: demoName,
+    category: index < 10 ? 'Casamento' : index === 10 ? 'Formatura' : 'Corporativo',
+    owner_id: index < 10 ? sellerId : adminId,
+    opportunity_value: value,
+  });
+  const stage = stages[index % stages.length];
+  if (stage !== 'PROSPECCAO') {
+    await changeOpportunityStage(admin, opportunity.id, {
+      stage, value, version: opportunity.version, reason: stage === 'PERDA' ? 'Data indisponível na simulação.' : '',
+    });
+  }
+}
+for (let index = 0; index < 7; index++) {
+  const client = `DEMO · ${['Visita técnica','Reunião de proposta','Atendimento inicial'][index % 3]} ${today} / ${index+1}`;
+  if ((await db.query('SELECT id FROM appointments WHERE client=$1',[client])).rows.length) continue;
+  const date = addDays(today, index < 5 ? 0 : index - 4);
+  const hour = 9 + index;
+  await saveAppointment(admin, {
+    client, category: 'Casamento', owner_id: sellerId, type: index % 2 === 0 ? 'Visita' : 'Reunião',
+    starts_at: `${date}T${String(hour).padStart(2,'0')}:00:00-03:00`,
+    ends_at: `${date}T${String(hour).padStart(2,'0')}:30:00-03:00`,
+    status: index === 0 ? 'REALIZADA' : 'PENDENTE', override_conflict: true, reminder_minutes: [],
+  });
+}
 const year=Number(today.slice(0,4)),month=Number(today.slice(5,7));
 const monthly=(await db.query<{id:string}>(
   'SELECT id FROM sales_target_segments WHERE seller_id=$1 AND year=$2 AND month=$3 AND archived_at IS NULL',
   [sellerId,year,month])).rows;
 if(!monthly.length)
   await saveTarget(admin,sellerId,{
-    year,month,corporate_social:{revenue_target:15000,version:null},
+    year,month,
+    formatura:{adhesions_target:25,contracts_target:10,revenue_target:120000,version:null},
+    corporate_social:{revenue_target:100000,version:null},
   });
 const day=new Date(`${today}T12:00:00-03:00`).getUTCDay();
 const monday=addDays(today,-((day+6)%7));
@@ -101,7 +163,9 @@ const weekly=(await db.query<{id:string}>(
   [sellerId,monday])).rows;
 if(!weekly.length)
   await saveWeeklyTargets(admin,sellerId,{
-    week_start:monday,corporate_social:{revenue_target:4000,version:null},
+    week_start:monday,
+    formatura:{adhesions_target:6,contracts_target:2,revenue_target:30000,version:null},
+    corporate_social:{revenue_target:45000,version:null},
   });
 // O mesmo fluxo de autenticação da tela é verificado antes de abrir o DEMO.
 const { authenticate } = await import('../lib/server/auth');
@@ -142,7 +206,7 @@ const env={...process.env,NODE_ENV:'development',
 SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
 const nextBin=path.join(process.cwd(),'node_modules','next','dist','bin','next');
 const result=spawnSync(process.execPath,
-  [nextBin,'dev','--hostname','127.0.0.1','--port','3100'],
+  [nextBin,'dev',...(process.platform === 'win32' ? ['--webpack'] : []),'--hostname','127.0.0.1','--port','3100'],
   {stdio:'inherit',env:env as NodeJS.ProcessEnv});
 if(result.error)throw result.error;
 process.exitCode=result.status??0;

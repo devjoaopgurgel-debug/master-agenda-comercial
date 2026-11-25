@@ -4,6 +4,7 @@ import {
   type TargetMetricProgress,
 } from '@/lib/domain';
 import type { LucideIcon } from 'lucide-react';
+import type { CSSProperties } from 'react';
 
 export function PerformanceMetricCard({
   icon: Icon,
@@ -25,11 +26,14 @@ export function PerformanceMetricCard({
   onReactivate?: (alert: PerformanceMetricAlert) => void;
 }) {
   const target = progress?.target ?? null;
-  const realized = progress?.realized ?? 0;
+  const realized = progress?.realized ?? null;
   const attainment = progress?.attainment ?? null;
-  const remaining = target === null ? null : Math.max(0, target - realized);
+  const remaining =
+    target === null || realized === null
+      ? null
+      : Math.max(0, target - realized);
   const format = (value: number) =>
-    currency ? formatCurrency(value) : String(value);
+    currency ? formatCurrency(value) : value.toLocaleString('pt-BR');
 
   return (
     <article
@@ -42,32 +46,47 @@ export function PerformanceMetricCard({
         </i>
         <span>{label}</span>
         {alert && <em>Alerta ativo</em>}
-        <b>
+        <b data-achieved={attainment !== null && attainment >= 100}>
+          {attainment !== null && (
+            <span
+              className="studio-progress-ring"
+              aria-hidden="true"
+              style={
+                {
+                  '--attainment': `${Math.max(0, Math.min(100, attainment))}%`,
+                } as CSSProperties
+              }
+            />
+          )}
           {attainment === null
             ? '—'
             : `${attainment.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`}
         </b>
       </div>
-      <strong>{format(realized)}</strong>
+      <strong>{realized === null ? '—' : format(realized)}</strong>
       <small>
         {target === null ? 'Meta não definida' : `de ${format(target)} de meta`}
       </small>
-      {target !== null && (
+      {attainment !== null && target !== null && target > 0 && (
         <progress
           className="performance-metric-track"
           aria-label={`Progresso de ${label}`}
           max={100}
-          value={Math.min(100, Math.max(0, attainment || 0))}
+          value={Math.min(100, Math.max(0, attainment))}
         />
       )}
       <p>
         {alert
           ? 'Abaixo do ritmo esperado.'
-          : remaining === null
-            ? 'Defina uma meta para acompanhar o progresso.'
-            : remaining === 0
-              ? 'Meta atingida.'
-              : `Faltam ${format(remaining)}.`}
+          : target === null
+            ? 'O progresso aparece quando houver uma meta.'
+            : remaining === null
+              ? 'Realizado indisponível.'
+              : target === 0
+                ? 'Meta cadastrada em zero, sem percentual de progresso.'
+                : remaining === 0
+                  ? 'Meta atingida.'
+                  : `Faltam ${format(remaining)}.`}
       </p>
       {alert && onRelease && (
         <button

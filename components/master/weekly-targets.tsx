@@ -1,21 +1,87 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { addDays, dateKey, formatCurrency } from '@/lib/domain';
+import { addDays, dateKey, formatCurrency, weekStart as mondayOf } from '@/lib/domain';
 import { api } from './shared';
 import type { WeeklyTargetRow } from '@/lib/server/weekly-targets';
+import { ChevronLeft, ChevronRight, Target, Wallet, FileCheck2 } from 'lucide-react';
+import { PerformanceMetricCard } from './performance-metric-card';
 
 type WeeklyResult = {
   week_start:string;
   rows:WeeklyTargetRow[];
-  realized:{formatura:number;corporate_social:number};
+  realized:{formatura:number;corporate_social:number;formatura_contracts:number};
 };
 type Field = 'adhesions'|'contracts'|'formaturaRevenue'|'corporateRevenue';
 type Values = Record<Field,string>;
 const initial:Values={adhesions:'',contracts:'',formaturaRevenue:'',corporateRevenue:''};
 
-export function mondayOf(value:string){
-  const day=new Date(`${value}T12:00:00-03:00`).getUTCDay();
-  return addDays(value,-((day+6)%7));
+export function PersonalWeeklyTargets({ sellerId }: { sellerId: string }) {
+  const [day, setDay] = useState(dateKey());
+  const weekStart = mondayOf(day);
+  return (
+    <section className="panel weekly-targets-panel" aria-label="Minhas metas semanais">
+      <div className="panel-heading">
+        <div><h2>Minhas metas semanais</h2><p>De {dateLabel(weekStart)} a {dateLabel(addDays(weekStart, 6))}</p></div>
+        <div className="studio-week-navigation">
+          <button className="secondary" type="button" aria-label="Semana anterior"
+            onClick={() => setDay(addDays(weekStart, -7))}><ChevronLeft size={16} /></button>
+          <label>Semana<input type="date" value={day} onChange={event => setDay(event.target.value || dateKey())} /></label>
+          <button className="secondary" type="button" aria-label="Próxima semana"
+            onClick={() => setDay(addDays(weekStart, 7))}><ChevronRight size={16} /></button>
+        </div>
+      </div>
+      <PersonalWeeklyResults key={weekStart} sellerId={sellerId} weekStart={weekStart} />
+    </section>
+  );
+}
+
+function dateLabel(date: string) {
+  return date.split('-').reverse().join('/');
+}
+
+function PersonalWeeklyResults({ sellerId, weekStart }: { sellerId: string; weekStart: string }) {
+  const [data, setData] = useState<WeeklyResult | null>(null);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<WeeklyResult>(`/api/targets/weekly?seller=${encodeURIComponent(sellerId)}&week=${weekStart}`, {
+      signal: controller.signal,
+    }).then(result => {
+      if (!controller.signal.aborted) setData(result);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause.message);
+    });
+    return () => controller.abort();
+  }, [sellerId, weekStart, attempt]);
+
+  if (error) return <p className="alert error" role="alert">{error} <button type="button" onClick={() => {
+    setError('');
+    setAttempt(value => value + 1);
+  }}>Tentar novamente</button></p>;
+  if (!data) return <output className="studio-target-empty">Carregando metas da semana…</output>;
+  const formatura = data.rows.find(row => row.segment === 'FORMATURA');
+  const social = data.rows.find(row => row.segment === 'CORPORATIVO_SOCIAL');
+  const progress = (target: number, realized: number) => ({
+    target, realized, attainment: target > 0 ? realized / target * 100 : null,
+  });
+  return (
+    <div className="studio-weekly-results">
+      {formatura ? <section>
+        <h3>Formatura</h3>
+        <PerformanceMetricCard icon={Wallet} label="Valor ganho" currency
+          progress={progress(formatura.revenue_target, data.realized.formatura)} />
+        <PerformanceMetricCard icon={FileCheck2} label="Contratos"
+          progress={progress(formatura.contracts_target ?? 0, data.realized.formatura_contracts)} />
+        <p className="studio-target-empty">Meta de adesões: <strong>{formatura.adhesions_target}</strong>. Realizado indisponível.</p>
+      </section> : <p className="studio-target-empty"><Target size={16} /> Formatura sem meta nesta semana.</p>}
+      {social ? <section>
+        <h3>Corporativo / Social</h3>
+        <PerformanceMetricCard icon={Wallet} label="Valor ganho" currency
+          progress={progress(social.revenue_target, data.realized.corporate_social)} />
+      </section> : <p className="studio-target-empty"><Target size={16} /> Corporativo / Social sem meta nesta semana.</p>}
+    </div>
+  );
 }
 
 export function WeeklyTargets({sellerId,onMessage}:{

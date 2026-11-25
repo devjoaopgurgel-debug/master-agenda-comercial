@@ -47,6 +47,7 @@ import { Dashboard } from './dashboard';
 import { CalendarView } from './calendar-view';
 import { AppointmentEditor } from './appointment-editor';
 import { OpportunityEditor } from './opportunity-editor';
+import { AppearanceControl } from './appearance';
 import { Funnel } from './funnel';
 import { TeamPerformance } from './team-performance';
 import { AttentionCenter } from './attention-center';
@@ -85,6 +86,13 @@ const sections = [
   { id: 'convites', label: 'Convites', icon: Users },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
 ];
+const mobileLabels: Partial<Record<string, string>> = {
+  painel: 'Início',
+  inicio: 'Início',
+  agenda: 'Agenda',
+  funil: 'Funil',
+  vendas: 'Vendas',
+};
 export function Workspace({
   user,
   section,
@@ -119,8 +127,11 @@ export function Workspace({
   const [toast, setToast] = useState('');
   const [editor, setEditor] = useState<Appointment | 'new' | null>(null);
   const [createAsOpportunity, setCreateAsOpportunity] = useState(false);
+  const [editOpportunity, setEditOpportunity] = useState(false);
   const [linkedOpportunity, setLinkedOpportunity] = useState<Appointment | null>(null);
   const [editDate, setEditDate] = useState(dateKey());
+  const [arrivalNotice, setArrivalNotice] = useState(false);
+  const [notificationFilter, setNotificationFilter] = useState<'all' | 'unread'>('all');
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [attention, setAttention] = useState<AttentionSummary | null>(null);
   const [noticeOpen, setNoticeOpen] = useState(false);
@@ -297,9 +308,14 @@ export function Workspace({
     return () => lifecycle.abort();
   }, []);
   function create(date = dateKey(), opportunity = false) {
+    setEditOpportunity(false);
     setEditDate(date);
     setCreateAsOpportunity(opportunity);
     setEditor('new');
+  }
+  function scheduleOpportunity(opportunity: Appointment) {
+    setLinkedOpportunity(opportunity);
+    create(dateKey());
   }
   const sellerLabels: Record<string, string> = {
     painel: 'Início',
@@ -353,13 +369,34 @@ export function Workspace({
     inicio: 'Carregando visão geral...',
     configuracoes: 'Carregando perfil...',
   };
-  const unread = notifications.filter((n) => !n.read_at).length;
+  const unreadNotifications = notifications.filter(notification => !notification.read_at);
+  const unread = unreadNotifications.length;
+  const visibleNotifications = notificationFilter === 'all' ? notifications : unreadNotifications;
+  const needsAttention = unread > 0 || !!attention?.at_risk_total ||
+    (user.role === 'ADMIN' ? !!attention?.sellers_without_agenda : attention?.weekly_appointments === 0);
+  useEffect(() => {
+    if (!isHome || !needsAttention) return;
+    const key = `master-studio-attention:${user.id}`;
+    const frame = requestAnimationFrame(() => {
+      try {
+        if (sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, 'seen');
+      } catch { return; }
+      setArrivalNotice(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [isHome, needsAttention, user.id]);
+  useEffect(() => {
+    if (!arrivalNotice) return;
+    const timer = setTimeout(() => setArrivalNotice(false), 10000);
+    return () => clearTimeout(timer);
+  }, [arrivalNotice]);
   return (
     <SidebarProvider
       style={{ '--sidebar-width': '216px' } as React.CSSProperties}
       className="master-shell workspace-v3 workspace-v4"
     >
-      <Sidebar className="master-sidebar">
+      <Sidebar className="master-sidebar" collapsible="icon">
         <SidebarHeader className="side-header">
           <Link href={landingFor(user)} className="master-brand-lockup">
             <span className="master-brand-mark"><Brand small /></span>
@@ -375,6 +412,7 @@ export function Workspace({
                   <SidebarMenuItem key={s.id}>
                     <SidebarMenuButton
                       isActive={section === s.id}
+                      tooltip={s.label}
                       render={<NavigationLink href={`/${s.id}`} />}
                       className="side-link"
                     >
@@ -428,14 +466,15 @@ export function Workspace({
         <header className="topbar">
           <div className="breadcrumb">
             <SidebarTrigger
-              aria-label="Abrir menu"
-              className="mobile-trigger"
+              aria-label="Alternar menu lateral"
+              className="studio-sidebar-trigger"
             />
             <span className="workspace-context">Workspace</span>
             <span className="breadcrumb-slash">/</span>
             <strong>{active.label}</strong>
           </div>
           <div className="topbar-right">
+            <AppearanceControl />
             <span className="header-date">
               {dayLabel(new Date(), {
                 day: 'numeric',
@@ -511,10 +550,9 @@ export function Workspace({
               </button>
             )}
           </div>
-          {appointmentContext && (
+          {section === 'agenda' && (
             <section className="v4-filter-surface" aria-label="Pesquisar e filtrar registros">
-              {(user.role === 'ADMIN' || userAreas.length > 1) &&
-                section !== 'funil' && (
+              {(user.role === 'ADMIN' || userAreas.length > 1) && (
                   <nav
                     className="category-tabs"
                     aria-label="Categorias de evento"
@@ -538,7 +576,7 @@ export function Workspace({
                   <Search size={16} />
                   <input
                     aria-label="Buscar compromissos"
-                    placeholder={section==='funil'?'Buscar oportunidade ou cliente…':'Buscar compromisso, cliente ou local…'}
+                    placeholder="Buscar compromisso, cliente ou local…"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -557,7 +595,7 @@ export function Workspace({
                       ]}
                     />
                   )}
-                  {user.role === 'ADMIN' && section === 'agenda' && (
+                  {user.role === 'ADMIN' && (
                     <button
                       className="secondary"
                       onClick={async () => {
@@ -582,8 +620,7 @@ export function Workspace({
                       Excluídos
                     </button>
                   )}
-                  {section !== 'funil' && (
-                    <button
+                  <button
                       aria-expanded={filterOpen}
                       className={`secondary ${filterOpen ? 'filter-active' : ''}`}
                       onClick={() => setFilterOpen(!filterOpen)}
@@ -595,10 +632,9 @@ export function Workspace({
                       )}
                       <ChevronDown size={13} />
                     </button>
-                  )}
                 </div>
               </div>
-              {filterOpen && section !== 'funil' && (
+              {filterOpen && (
                 <div className="extended-filters">
                   <Picker
                     label="Tipo de compromisso"
@@ -715,7 +751,32 @@ export function Workspace({
                 <Funnel
                   appointments={appointments}
                   user={user}
-                  onOpen={a => {setCreateAsOpportunity(true);setEditor(a);}}
+                  activeSearchFilters={Number(!!search.trim()) + Number(!!owner)}
+                  onClearSearch={() => { setSearch(''); setOwner(''); }}
+                  searchControls={<>
+                    <div className="search-field">
+                      <Search size={16} />
+                      <input aria-label="Buscar oportunidades" placeholder="Buscar cliente ou oportunidade…"
+                        value={search} onChange={event => setSearch(event.target.value)} />
+                    </div>
+                    {user.role === 'ADMIN' && <Picker
+                      label="Filtrar por responsável"
+                      value={owner}
+                      onChange={setOwner}
+                      options={[
+                        { value: '', label: 'Toda a equipe' },
+                        ...team.filter(member => member.active || member.id === owner)
+                          .map(member => ({ value: member.id, label: member.name })),
+                      ]}
+                    />}
+                  </>}
+                  team={team}
+                  onOpen={(a, edit = false) => {
+                    setEditOpportunity(edit);
+                    setCreateAsOpportunity(true);
+                    setEditor(a);
+                  }}
+                  onSchedule={scheduleOpportunity}
                   onCreate={() => create(dateKey(), true)}
                   onReload={reload}
                   onMessage={setToast}
@@ -747,7 +808,10 @@ export function Workspace({
                     user={profileUser}
                     onManagePhoto={() => setPhotoOpen(true)}
                   />
-
+                  <section className="panel studio-preferences">
+                    <h2>Aparência</h2>
+                    <AppearanceControl inline />
+                  </section>
                 </>
               )}
             </>
@@ -762,7 +826,7 @@ export function Workspace({
         </main>
         <nav className="mobile-bottom" aria-label="Navegação rápida">
           {nav
-            .filter((item) => ['painel', 'inicio', 'agenda', 'funil', 'vendas'].includes(item.id))
+            .filter(item => mobileLabels[item.id])
             .map((item) => (
               <Link
                 className={section === item.id ? 'active' : ''}
@@ -771,20 +835,29 @@ export function Workspace({
                 aria-current={section === item.id ? 'page' : undefined}
               >
                 <item.icon size={19} />
-                <span>{item.label}</span>
+                <span>{mobileLabels[item.id]}</span>
               </Link>
             ))}
           <MobileMoreTrigger active={Boolean(
-            nav.find(item => item.id === section && !['painel', 'inicio', 'agenda', 'funil', 'vendas'].includes(item.id))
+            nav.find(item => item.id === section && !mobileLabels[item.id])
           )} />
         </nav>
       </div>
       {editor && (createAsOpportunity || (editor !== 'new' && editor.record_kind === 'OPPORTUNITY')) ? (
         <OpportunityEditor user={user} team={team}
+          key={editor === 'new' ? 'new' : editor.id}
           opportunity={editor === 'new' ? undefined : editor}
-          onClose={() => {setEditor(null);setCreateAsOpportunity(false);}}
+          startEditing={editOpportunity}
+          onClose={() => {setEditor(null);setCreateAsOpportunity(false);setEditOpportunity(false);}}
           onSaved={() => {setEditor(null);setCreateAsOpportunity(false);reload();setToast('Oportunidade salva.');}}
-          onSchedule={opportunity => {setLinkedOpportunity(opportunity);setCreateAsOpportunity(false);setEditDate(dateKey());setEditor('new');}}
+          onSchedule={scheduleOpportunity}
+          onDeleted={() => {
+            setEditor(null);
+            setCreateAsOpportunity(false);
+            setEditOpportunity(false);
+            reload();
+            setToast('Oportunidade retirada do Funil. Agenda e histórico preservados.');
+          }}
         />
       ) : editor && (
         <AppointmentEditor
@@ -809,19 +882,25 @@ export function Workspace({
         />
       )}
       <Dialog open={noticeOpen} onOpenChange={setNoticeOpen}>
-        <DialogContent className="master-dialog notification-dialog">
+        <DialogContent className="master-dialog notification-dialog studio-opportunity-panel studio-notification-panel">
           <DialogTitle>Notificações</DialogTitle>
           <DialogDescription>
             Avisos do sistema, negociações paradas e revisão da agenda semanal.
           </DialogDescription>
           <AttentionCenter summary={attention} user={user} compact />
-          {notifications.length === 0 ? (
+          <div className="v4-view-switch" aria-label="Filtrar notificações">
+            <button type="button" aria-pressed={notificationFilter === 'all'}
+              onClick={() => setNotificationFilter('all')}>Todas</button>
+            <button type="button" aria-pressed={notificationFilter === 'unread'}
+              onClick={() => setNotificationFilter('unread')}>Não lidas ({unread})</button>
+          </div>
+          {visibleNotifications.length === 0 ? (
             <p className="muted notification-empty">
-              Nenhum aviso anterior. Suas prioridades atuais estão acima.
+              {notificationFilter === 'unread' ? 'Você leu todos os avisos.' : 'Nenhum aviso recebido.'}
             </p>
           ) : (
             <div className="notification-list">
-              {notifications.map((n) => (
+              {visibleNotifications.map((n) => (
                 <button
                   key={n.id}
                   className={!n.read_at ? 'unread' : ''}
@@ -914,6 +993,14 @@ export function Workspace({
           )}
         </DialogContent>
       </Dialog>
+      {isHome && arrivalNotice && !toast && !noticeOpen && (
+        <aside className="master-toast studio-arrival-notice" aria-label="Atenções de hoje">
+          <Bell size={17} />
+          <output>Você tem avisos para revisar.</output>
+          <button type="button" onClick={() => { setArrivalNotice(false); setNoticeOpen(true); }}>Ver avisos</button>
+          <button type="button" aria-label="Dispensar aviso" onClick={() => setArrivalNotice(false)}>×</button>
+        </aside>
+      )}
       {toast && (
         <output className="master-toast">
           {toast}

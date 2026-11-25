@@ -7,11 +7,12 @@ export const REVIEW_DEMO_EMAILS = {
   VENDEDOR: 'demo.vendedor@example.com',
 } as const;
 export const REVIEW_DEMO_PASSWORD = 'MasterReview#2026';
+export const REVIEW_DEMO_DB_NAME = 'MasterStudioReview20261124';
 
 export function isLocalReviewDemo(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV === 'development' &&
     env.MASTER_REVIEW_DEMO === 'true' &&
     env.DATABASE_URL === '' &&
-    env.PGLITE_PATH?.replaceAll('\\','/').split('/').at(-1) === 'MasterAgendaReview20261123' &&
+    env.PGLITE_PATH?.replaceAll('\\','/').split('/').at(-1) === REVIEW_DEMO_DB_NAME &&
     env.APP_URL === 'http://127.0.0.1:3100';
 }
