@@ -306,7 +306,7 @@ export function Workspace({
     agenda: 'Minha Agenda',
     funil: 'Meu Funil',
     vendas: 'Minhas Vendas',
-    'relatorio-vendas': 'Meus Relatórios',
+    'relatorio-vendas': 'Minhas metas',
     configuracoes: 'Meu Perfil',
   };
   const nav = sections
@@ -326,8 +326,9 @@ export function Workspace({
           },
     );
   const navGroups = [
-    { name: 'VISÃO COMERCIAL', ids: ['painel', 'inicio', 'agenda', 'funil', 'vendas', 'relatorio-vendas'] },
-    { name: 'GESTÃO DA EQUIPE', ids: ['acompanhamento', 'equipe', 'convites'] },
+    { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil'] },
+    { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento'] },
+    { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites'] },
     { name: 'MINHA CONTA', ids: ['configuracoes'] },
   ].map(group => ({
     ...group, items: nav.filter(item => group.ids.includes(item.id)),
@@ -355,15 +356,15 @@ export function Workspace({
   const unread = notifications.filter((n) => !n.read_at).length;
   return (
     <SidebarProvider
-      style={{ '--sidebar-width': '224px' } as React.CSSProperties}
-      className="master-shell workspace-v3"
+      style={{ '--sidebar-width': '216px' } as React.CSSProperties}
+      className="master-shell workspace-v3 workspace-v4"
     >
       <Sidebar className="master-sidebar">
         <SidebarHeader className="side-header">
-          <Link href={landingFor(user)}>
-            <Brand small />
+          <Link href={landingFor(user)} className="master-brand-lockup">
+            <span className="master-brand-mark"><Brand small /></span>
+            <span className="master-brand-text"><strong>Master</strong><small>Agenda comercial</small></span>
           </Link>
-          <span className="side-caption">AGENDA COMERCIAL</span>
         </SidebarHeader>
         <SidebarContent className="side-content">
           {navGroups.map(group => (
@@ -386,19 +387,7 @@ export function Workspace({
               </SidebarMenu>
             </div>
           ))}
-          <div className="side-note">
-            <ShieldCheck size={20} strokeWidth={1.3} />
-            <p>
-              {user.role === 'ADMIN'
-                ? 'Visão de toda a equipe'
-                : 'Sua agenda, seu espaço'}
-            </p>
-            <span>
-              {user.role === 'ADMIN'
-                ? 'Acompanhe cada compromisso do comercial.'
-                : 'Seus compromissos são visíveis apenas a você e à administração.'}
-            </span>
-          </div>
+          <div className="sidebar-access"><ShieldCheck size={15}/><span>{user.role==='ADMIN'?'Acesso administrativo':'Espaço do vendedor'}</span></div>
         </SidebarContent>
         <SidebarFooter className="side-footer">
           <div className="sidebar-user">
@@ -442,7 +431,7 @@ export function Workspace({
               aria-label="Abrir menu"
               className="mobile-trigger"
             />
-            <span>Comercial</span>
+            <span className="workspace-context">Workspace</span>
             <span className="breadcrumb-slash">/</span>
             <strong>{active.label}</strong>
           </div>
@@ -479,22 +468,22 @@ export function Workspace({
             alterações.
           </output>
         )}
-        <main className="workspace-main" aria-busy={loading}>
+        <main className="workspace-main" data-section={section} aria-busy={loading}>
           <div className="page-heading">
             <div>
               <div className="page-eyebrow">
                 {user.role === 'VENDEDOR'
                   ? `Comercial • ${areaLabel}`
                   : isHome
-                    ? 'SEU COMERCIAL EM MOVIMENTO'
+                    ? 'SEU ESPAÇO DE TRABALHO'
                     : 'MASTER · COMERCIAL'}
               </div>
-              <h1>{isHome ? `Olá, ${user.name}.` : active.label}</h1>
+              <h1>{isHome ? `Olá, ${user.name.split(' ')[0]}!` : active.label}</h1>
               <p>
                 {isHome
                   ? user.role === 'ADMIN'
                     ? 'Uma visão clara do dia, para sua equipe ir mais longe.'
-                    : 'Tudo pronto para acompanhar seus próximos compromissos.'
+                    : 'Acompanhe sua agenda, suas negociações e seus objetivos.'
                   : {
                       agenda: 'Cada compromisso, no lugar certo.',
                       acompanhamento:
@@ -508,6 +497,10 @@ export function Workspace({
                     }[section]}
               </p>
             </div>
+            {isHome && <div className="v4-page-actions">
+              <button type="button" className="secondary" onClick={()=>create(dateKey(),true)}><Plus size={16}/> Oportunidade</button>
+              <button type="button" className="primary" onClick={()=>create()}><Plus size={16}/> Compromisso</button>
+            </div>}
             {appointmentContext && (
               <button
                 className="primary new-appointment"
@@ -519,7 +512,7 @@ export function Workspace({
             )}
           </div>
           {appointmentContext && (
-            <>
+            <section className="v4-filter-surface" aria-label="Pesquisar e filtrar registros">
               {(user.role === 'ADMIN' || userAreas.length > 1) &&
                 section !== 'funil' && (
                   <nav
@@ -545,7 +538,7 @@ export function Workspace({
                   <Search size={16} />
                   <input
                     aria-label="Buscar compromissos"
-                    placeholder="Buscar cliente, contato, local..."
+                    placeholder={section==='funil'?'Buscar oportunidade ou cliente…':'Buscar compromisso, cliente ou local…'}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                   />
@@ -661,7 +654,7 @@ export function Workspace({
                   </button>
                 </div>
               )}
-            </>
+            </section>
           )}
           {loading && initialized && (
             <output className="refresh-indicator">
@@ -685,15 +678,11 @@ export function Workspace({
                   <div className="home-view-toolbar">
                     <div className="home-view-tabs" role="tablist" aria-label="Visões da página inicial">
                       <button id="home-day-tab" role="tab" aria-selected={homeView === 'day'}
-                        aria-controls="home-day-panel" onClick={() => setHomeView('day')}>Meu Dia</button>
+                        aria-controls="home-day-panel" onClick={() => setHomeView('day')}>{user.role==='ADMIN'?'Operação diária':'Meu dia'}</button>
                       <button id="home-intelligence-tab" role="tab" aria-selected={homeView === 'intelligence'}
-                        aria-controls="home-intelligence-panel" onClick={() => setHomeView('intelligence')}>Inteligência Comercial</button>
+                        aria-controls="home-intelligence-panel" onClick={() => setHomeView('intelligence')}>Análise comercial</button>
                     </div>
-                    <div className="home-day-shortcuts">
-                      <Link href="/agenda" className="secondary"><CalendarDays size={16} /> Abrir Agenda</Link>
-                      <button className="primary" onClick={() => create()}><Plus size={16} /> Novo compromisso</button>
-                      <button className="secondary" onClick={() => create(dateKey(), true)}><Plus size={16} /> Nova oportunidade</button>
-                    </div>
+                    <span className="home-tab-caption">{homeView==='day'?'Organize o seu trabalho':'Acompanhe os indicadores'}</span>
                   </div>
                   {homeView === 'day' ? (
                     <section id="home-day-panel" role="tabpanel" aria-labelledby="home-day-tab">
