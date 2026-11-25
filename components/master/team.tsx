@@ -75,7 +75,7 @@ export function PersonalProfile({
   onManagePhoto: () => void;
 }) {
   return (
-    <section className="panel member-card">
+    <section className="panel member-card v4-profile-card">
       <div className="personal-profile-heading">
         <ProfileAvatar person={user} className="member-avatar" />
         <span>
@@ -120,7 +120,7 @@ export function Team({
         <div className="v4-directory-list">{visibleTeam.map(person=><article className="v4-directory-row" key={person.id}>
           <ProfileAvatar person={person} className="member-avatar"/>
           <div className="v4-person-info"><strong>{person.name} {person.id===currentUser.id&&<small>(Você)</small>}</strong><span>{person.email}</span></div>
-          <div className="v4-person-area"><strong>{person.role==='ADMIN'?'Administrador':'Vendedor'}</strong><span>{profileAreas(person).map(area=>AREA_LABEL[area]).join(' · ')||'Todas as áreas'}</span></div>
+          <div className="v4-person-area"><strong>{person.role==='ADMIN'?'Administrador':'Vendedor'}</strong><span>{profileAreas(person).map(area=>AREA_LABEL[area]).join(' · ')||(person.role==='ADMIN'?'Todas as áreas':'Aguardando definição')}</span></div>
           <span className="v4-status-pill" data-active={person.active}>{ACCOUNT_LABEL[person.status]}</span>
           <button className="secondary" type="button" onClick={()=>setEditing(person)}>Gerenciar</button>
           <details className="v4-person-details"><summary>Dados e histórico de acesso</summary><ProfileDetails person={person}/></details>
