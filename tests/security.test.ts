@@ -3342,3 +3342,23 @@ void test('Master Studio separa rotinas, relatórios e metas em modos distintos'
   assert.match(reports,/reportView==='records'/);
   assert.match(css,/\.day-hub-grid/);
 });
+
+void test('relatório diário usa os limites de Brasília, inclusive após meia-noite UTC',async()=>{
+  const db=await database();
+  const deal=await saveOpportunity(commercialAdmin,{
+    client:'QA limite Brasília',
+    category:'Corporativo',
+    owner_id:commercialSeller.id,
+    opportunity_value:777,
+  });
+  await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:777,reason:'',version:deal.version});
+  await db.query("UPDATE appointments SET opportunity_closed_at='2035-06-15T01:30:00Z' WHERE id=$1",[deal.id]);
+  const prior=await commercialSummary(commercialAdmin,new URLSearchParams({
+    mode:'custom',from:'2035-06-14',to:'2035-06-14',q:'QA limite Brasília',
+  }));
+  const next=await commercialSummary(commercialAdmin,new URLSearchParams({
+    mode:'custom',from:'2035-06-15',to:'2035-06-15',q:'QA limite Brasília',
+  }));
+  assert.equal(prior.total_sold,777);
+  assert.equal(next.total_sold,0);
+});
