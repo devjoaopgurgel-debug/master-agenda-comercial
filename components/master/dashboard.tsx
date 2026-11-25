@@ -1,368 +1,73 @@
 'use client';
+import { useState } from 'react';
 import Link from 'next/link';
-import {
-  ArrowUpRight,
-  CalendarDays,
-  Check,
-  Clock3,
-  MapPin,
-  Users,
-  Video,
-  CheckSquare,
-  MoreHorizontal,
-} from 'lucide-react';
-import {
-  type Appointment,
-  type Profile,
-  AREAS,
-  AREA_LABEL,
-  dateKey,
-  weekStart,
-  addDays,
-  dayLabel,
-  timeLabel,
-  initials,
-  appointmentEndLabel,
-} from '@/lib/domain';
-import { Empty, StatusBadge, typeIcons, AppointmentCard } from './shared';
+import { ArrowUpRight, CalendarDays, CheckCircle2, Clock3, Plus, Target, ChevronRight } from 'lucide-react';
+import { type Appointment, type Profile, AREAS, AREA_LABEL, dateKey, weekStart, addDays, dayLabel, timeLabel, appointmentEndLabel } from '@/lib/domain';
+import { StatusBadge, typeIcons } from './shared';
 import { AttentionCenter } from './attention-center';
 import type { AttentionSummary } from '@/lib/server/attention';
-export function Dashboard({
-  appointments,
-  user,
-  attention,
-  onOpen,
-  onCreate,
-}: {
-  appointments: Appointment[];
-  user: Profile;
-  attention: AttentionSummary | null;
-  onOpen: (a: Appointment) => void;
-  onCreate: () => void;
-}) {
-  const today = dateKey();
-  const start = weekStart(today);
-  const end = addDays(start, 7);
-  const day = appointments.filter((a) => dateKey(a.starts_at) === today);
-  const week = appointments.filter(
-    (a) => dateKey(a.starts_at) >= start && dateKey(a.starts_at) < end,
-  );
-  const pending = week.filter((a) => a.status === 'PENDENTE');
-  const done = week.filter((a) => a.status === 'REALIZADA');
-  const next = appointments
-    .filter((a) => new Date(a.ends_at) > new Date() && a.status === 'PENDENTE')
-    .slice(0, 3);
-  const rate = week.length ? Math.round((done.length / week.length) * 100) : 0;
-  const areaTotals = AREAS.map((area) => ({
-    label: AREA_LABEL[area],
-    count: appointments.filter((a) => a.category === AREA_LABEL[area]).length,
-  }));
-  const sellerTotals = [
-    ...new Map(appointments.map((a) => [a.owner_id, a.owner_name])).entries(),
-  ]
-    .map(([id, name]) => ({
-      id,
-      name,
-      count: appointments.filter((a) => a.owner_id === id).length,
-    }))
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'pt-BR'));
-  const stats = [
-    {
-      label: 'Compromissos hoje',
-      value: day.length,
-      icon: CalendarDays,
-      note: `${day.filter((a) => a.status === 'PENDENTE').length} aguardando realização`,
-    },
-    {
-      label: 'Nesta semana',
-      value: week.length,
-      icon: Clock3,
-      note: `${dayLabel(start)} – ${dayLabel(addDays(end, -1))}`,
-    },
-    {
-      label: 'Realizados na semana',
-      value: done.length,
-      icon: Check,
-      note: `${rate}% dos compromissos da semana`,
-    },
-    {
-      label: 'Pendentes na semana',
-      value: pending.length,
-      icon: ArrowUpRight,
-      note: 'Acompanhe os próximos passos',
-    },
-  ];
-  return (
-    <div className="dashboard-content">
-      <AttentionCenter summary={attention} user={user} />
-      <div className="stats-grid">
-        {stats.map((s, i) => (
-          <div
-            key={s.label}
-            className={`stat-card ${i === 0 ? 'stat-featured' : ''}`}
-          >
-            <div>
-              <span>{s.label}</span>
-              <s.icon size={18} strokeWidth={1.5} />
-            </div>
-            <strong>{String(s.value).padStart(2, '0')}</strong>
-            <p>
-              {i === 0 && <span className="live-dot" />}
-              {s.note}
-            </p>
-          </div>
-        ))}
-      </div>
-      <div className="dashboard-columns">
-        <section className="panel today-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>
-                {user.role === 'ADMIN'
-                  ? 'Agenda da equipe hoje'
-                  : 'Sua agenda hoje'}
-              </h2>
-              <p>
-                {dayLabel(today, {
-                  weekday: 'long',
-                  day: 'numeric',
-                  month: 'long',
-                })}
-              </p>
-            </div>
-            <Link href="/agenda">
-              Ver agenda <ArrowUpRight size={15} />
-            </Link>
-          </div>
-          {day.length === 0 ? (
-            <Empty action={onCreate} />
-          ) : (
-            <div className="timeline">
-              {day.map((a) => {
-                const Icon = typeIcons[a.type];
-                return (
-                  <button
-                    key={a.id}
-                    className="timeline-row"
-                    onClick={() => onOpen(a)}
-                  >
-                    <div className="timeline-hour">
-                      <strong>{timeLabel(a.starts_at)}</strong>
-                      <span>{appointmentEndLabel(a)}</span>
-                    </div>
-                    <div
-                      className={`timeline-marker ${a.status === 'REALIZADA' ? 'completed' : ''}`}
-                    >
-                      <i />
-                    </div>
-                    <div className="timeline-info">
-                      <div>
-                        <span className="type-label">
-                          <Icon size={13} />
-                          {a.type}
-                        </span>
-                        <span className="category-label">{a.category}</span>
-                      </div>
-                      <h3>{a.client}</h3>
-                      <p>
-                        <span className="avatar-mini">
-                          {initials(a.owner_name)}
-                        </span>
-                        {a.owner_name}
-                        <span>·</span>
-                        {a.location || 'Local a definir'}
-                      </p>
-                    </div>
-                    <div className="timeline-status">
-                      <StatusBadge status={a.status} />
-                      <ArrowUpRight size={15} />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-        <aside className="dashboard-aside">
-          <section className="week-summary panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Ritmo da semana</h2>
-                <p>Compromissos por dia</p>
-              </div>
-              <span className="subtle-icon">
-                <ChartIcon />
-              </span>
-            </div>
-            <div className="week-chart">
-              {Array.from({ length: 7 }, (_, i) => {
-                const key = addDays(start, i);
-                const count = week.filter(
-                  (a) => dateKey(a.starts_at) === key,
-                ).length;
-                const max = Math.max(
-                  1,
-                  ...Array.from(
-                    { length: 7 },
-                    (_, j) =>
-                      week.filter(
-                        (a) => dateKey(a.starts_at) === addDays(start, j),
-                      ).length,
-                  ),
-                );
-                return (
-                  <div
-                    key={key}
-                    className={key === today ? 'chart-current' : ''}
-                  >
-                    <span>{count}</span>
-                    <div className="chart-track">
-                      <div
-                        className="chart-bar"
-                        style={{
-                          height: `${Math.max(4, (count / max) * 100)}%`,
-                        }}
-                      />
-                    </div>
-                    <label>{['S', 'T', 'Q', 'Q', 'S', 'S', 'D'][i]}</label>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="week-total">
-              <span>Taxa de realização</span>
-              <strong>{rate}%</strong>
-            </div>
-            <div className="progress-track">
-              <div style={{ width: rate + '%' }} />
-            </div>
-            <div className="status-summary">
-              <span>
-                <i className="gray-dot" />
-                Não realizadas
-                <strong>
-                  {week.filter((a) => a.status === 'NAO_REALIZADA').length}
-                </strong>
-              </span>
-              <span>
-                <i className="gray-dot light" />
-                Canceladas
-                <strong>
-                  {week.filter((a) => a.status === 'CANCELADA').length}
-                </strong>
-              </span>
-            </div>
-          </section>
-          <section className="panel type-summary">
-            <h2>Compromissos da semana</h2>
-            {[
-              { type: 'Visita', icon: MapPin },
-              { type: 'Reunião', icon: Users },
-              { type: 'Call', icon: Video },
-              { type: 'Tarefa', icon: CheckSquare },
-              { type: 'Outro', icon: MoreHorizontal },
-            ].map((item) => (
-              <div key={item.type}>
-                <span>
-                  <item.icon size={16} />
-                  {item.type}
-                </span>
-                <strong>
-                  {week.filter((a) => a.type === item.type).length}
-                </strong>
-              </div>
-            ))}
-          </section>
-        </aside>
-      </div>
-      {user.role === 'ADMIN' && (
-        <div className="operational-breakdown">
-          <section className="panel summary-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Compromissos por área</h2>
-                <p>Distribuição dos registros com os filtros atuais.</p>
-              </div>
-            </div>
-            <div className="summary-list">
-              {areaTotals.map((item) => (
-                <div key={item.label}>
-                  <span>{item.label}</span>
-                  <strong>{item.count}</strong>
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="panel summary-panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Compromissos por responsável</h2>
-                <p>Volume por pessoa com os filtros atuais.</p>
-              </div>
-            </div>
-            <div className="summary-list">
-              {sellerTotals.length ? (
-                sellerTotals.map((item) => (
-                  <div key={item.id}>
-                    <span>{item.name}</span>
-                    <strong>{item.count}</strong>
-                  </div>
-                ))
-              ) : (
-                <p className="muted summary-empty">
-                  Nenhum compromisso encontrado.
-                </p>
-              )}
-            </div>
-          </section>
+
+export function Dashboard({appointments,user,attention,onOpen,onCreate}:{
+  appointments:Appointment[];user:Profile;attention:AttentionSummary|null;
+  onOpen:(a:Appointment)=>void;onCreate:()=>void;
+}){
+  const [view,setView]=useState<'today'|'upcoming'>('today');
+  const today=dateKey(),start=weekStart(today),end=addDays(start,7);
+  const sorted=[...appointments].sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
+  const day=sorted.filter(a=>dateKey(a.starts_at)===today);
+  const week=sorted.filter(a=>dateKey(a.starts_at)>=start&&dateKey(a.starts_at)<end);
+  const pending=week.filter(a=>a.status==='PENDENTE');
+  const done=week.filter(a=>a.status==='REALIZADA');
+  const upcoming=sorted.filter(a=>a.status==='PENDENTE'&&new Date(a.ends_at)>new Date());
+  const rate=week.length?Math.round(done.length/week.length*100):0;
+  const display=view==='today'?day:upcoming;
+  const isAdmin=user.role==='ADMIN';
+  const areaTotals=AREAS.map(area=>({label:AREA_LABEL[area],count:week.filter(a=>a.category===AREA_LABEL[area]).length}));
+  const sellerTotals=[...new Map(week.map(a=>[a.owner_id,a.owner_name])).entries()].map(([id,name])=>({id,name,count:week.filter(a=>a.owner_id===id).length})).sort((a,b)=>b.count-a.count);
+  return <div className="day-hub">
+    <section className="day-overview" aria-label="Resumo da agenda">
+      <div className="day-overview-main"><span className="day-overview-icon"><CalendarDays size={21}/></span><div>
+        <span>HOJE · {dayLabel(today,{weekday:'long',day:'numeric',month:'short'})}</span>
+        <strong>{day.length} {day.length===1?'compromisso':'compromissos'}</strong>
+        <p>{day.filter(a=>a.status==='PENDENTE').length} pendentes para hoje</p>
+      </div><Link href="/agenda" aria-label="Abrir agenda"><ArrowUpRight size={20}/></Link></div>
+      <div className="day-overview-stat"><span><Clock3 size={15}/> Esta semana</span><strong>{week.length}</strong><small>Compromissos</small></div>
+      <div className="day-overview-stat"><span><CheckCircle2 size={15}/> Realizados</span><strong>{done.length}<small> / {week.length}</small></strong><small>{rate}% concluídos</small></div>
+    </section>
+    <div className="day-hub-grid">
+      <section className="hub-panel hub-schedule">
+        <header className="hub-panel-heading"><div><h2>{isAdmin?'Agenda da equipe':'Minha agenda'}</h2><p>Seus próximos passos, em ordem de horário.</p></div><button type="button" className="secondary" onClick={onCreate}><Plus size={16}/> Agendar</button></header>
+        <div className="hub-tabs" aria-label="Período da agenda">
+          <button type="button" aria-pressed={view==='today'} onClick={()=>setView('today')}>Hoje <span>{day.length}</span></button>
+          <button type="button" aria-pressed={view==='upcoming'} onClick={()=>setView('upcoming')}>Próximos <span>{upcoming.length}</span></button>
         </div>
-      )}
-      <section className="upcoming-section">
-        <div className="section-heading">
-          <div>
-            <h2>Próximos compromissos</h2>
-            <p>O que vem a seguir na sua agenda.</p>
-          </div>
-          <Link href="/funil">
-            Abrir funil <ArrowUpRight size={15} />
-          </Link>
-        </div>
-        {next.length ? (
-          <div className="upcoming-grid">
-            {next.map((a) => (
-              <AppointmentCard
-                key={a.id}
-                appointment={a}
-                onOpen={onOpen}
-                showDate
-              />
-            ))}
-          </div>
-        ) : (
-          <Empty
-            title="Tudo em dia."
-            description="Nenhum compromisso futuro pendente com estes filtros."
-          />
-        )}
+        {display.length?<div className="hub-schedule-list">{display.slice(0,8).map(a=>{
+          const Icon=typeIcons[a.type];
+          return <button type="button" key={a.id} className="hub-appointment" onClick={()=>onOpen(a)}>
+            <div className="hub-time"><strong>{timeLabel(a.starts_at)}</strong><small>{view==='upcoming'?dayLabel(a.starts_at,{day:'2-digit',month:'2-digit'}):appointmentEndLabel(a)}</small></div>
+            <span className="hub-event-icon"><Icon size={18}/></span>
+            <div className="hub-appointment-info"><strong>{a.client}</strong><small>{a.type} · {a.category}{isAdmin?' · '+a.owner_name:''}</small>{a.location&&<small>{a.location}</small>}</div>
+            <StatusBadge status={a.status}/><ChevronRight className="hub-chevron" size={16}/>
+          </button>;
+        })}</div>:<div className="hub-empty"><span><CalendarDays size={25}/></span><h3>{view==='today'?'Nenhum compromisso hoje':'Nenhum compromisso futuro pendente'}</h3><p>Organize o próximo contato ou atendimento.</p><button type="button" className="secondary" onClick={onCreate}><Plus size={16}/> Criar compromisso</button></div>}
+        <Link className="hub-panel-link" href="/agenda">Ver agenda completa <ArrowUpRight size={15}/></Link>
       </section>
+      <aside className="hub-right">
+        <AttentionCenter summary={attention} user={user}/>
+        <section className="hub-panel hub-week">
+          <header className="hub-panel-heading"><div><h2>Minha semana{isAdmin?' · equipe':''}</h2><p>{dayLabel(start,{day:'2-digit',month:'2-digit'})} – {dayLabel(addDays(end,-1),{day:'2-digit',month:'2-digit'})}</p></div><span className="hub-week-percent">{rate}%</span></header>
+          <div className="hub-progress" aria-label={rate+'% dos compromissos realizados'}><i style={{width:rate+'%'}}/></div>
+          <div className="hub-week-count"><span>{done.length} realizados</span><span>{pending.length} pendentes</span></div>
+          <div className="hub-week-days">{Array.from({length:7},(_,i)=>{const date=addDays(start,i),count=week.filter(a=>dateKey(a.starts_at)===date).length;return <div key={date} className={date===today?'current':''}><small>{['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'][i]}</small><strong>{Number(date.slice(-2))}</strong><span>{count}</span></div>})}</div>
+          <Link className="hub-panel-link" href="/agenda">Planejar semana <ChevronRight size={15}/></Link>
+        </section>
+        <Link className="hub-goals-link" href={isAdmin?'/acompanhamento':'/relatorio-vendas'}><span className="hub-event-icon"><Target size={21}/></span><div><strong>{isAdmin?'Metas da equipe':'Minhas metas'}</strong><small>Acompanhar resultados comerciais</small></div><ChevronRight size={18}/></Link>
+      </aside>
     </div>
-  );
-}
-function ChartIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 18 18"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M3 15V9m6 6V3m6 12V6"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
+    <details className="hub-panel hub-detail"><summary>Detalhes das atividades da semana</summary><div className="hub-detail-grid">
+      <section><h3>Por tipo</h3>{['Visita','Reunião','Call','Tarefa','Outro'].map(type=><div key={type}><span>{type}</span><strong>{week.filter(a=>a.type===type).length}</strong></div>)}</section>
+      <section><h3>Situação</h3><div><span>Realizados</span><strong>{done.length}</strong></div><div><span>Pendentes</span><strong>{pending.length}</strong></div><div><span>Não realizados</span><strong>{week.filter(a=>a.status==='NAO_REALIZADA').length}</strong></div><div><span>Cancelados</span><strong>{week.filter(a=>a.status==='CANCELADA').length}</strong></div></section>
+      {isAdmin&&<><section><h3>Por área</h3>{areaTotals.map(a=><div key={a.label}><span>{a.label}</span><strong>{a.count}</strong></div>)}</section><section><h3>Por responsável</h3>{sellerTotals.map(a=><div key={a.id}><span>{a.name}</span><strong>{a.count}</strong></div>)}{!sellerTotals.length&&<p>Nenhum compromisso nesta semana.</p>}</section></>}
+    </div></details>
+  </div>;
 }
