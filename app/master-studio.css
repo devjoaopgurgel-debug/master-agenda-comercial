@@ -326,3 +326,19 @@
   .day-overview-main strong {font-size:18px}
   .workspace-v4 .target-config-toolbar {grid-template-columns:1fr}
 }
+
+.calendar-view-bar {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:0 15px 13px;border-bottom:1px solid #e6e9f1}
+.calendar-view-bar>span {font-size:11px;color:#7b879c}
+.v4-agenda-list {padding:4px 15px 15px}
+.v4-agenda-list>section {min-width:0;padding-top:14px}
+.v4-agenda-list>section>header {display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:8px 0 11px}
+.v4-agenda-list>section>header strong {font-size:13px;color:#2e3b53;text-transform:capitalize}
+.v4-agenda-list>section>header span {font-size:11px;color:#7d899d;flex:1}
+.v4-agenda-list>section>header button {min-height:31px!important;padding:5px 9px!important}
+.v4-agenda-cards {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(235px,100%),1fr));gap:9px;min-width:0}
+.workspace-v4 .v4-secondary-metrics {grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:15px}
+.workspace-v4 .bi-dashboard>.v4-report-nav {margin-top:12px}
+.workspace-v4 .bi-chart-full {grid-column:1/-1}
+.workspace-v4 .recent-sales-panel .recent-sale {min-width:0;padding:11px 17px}
+.workspace-v4 .recent-sale>span {min-width:0;overflow-wrap:anywhere}
+@media(max-width:767px){.calendar-view-bar{padding:0 10px 10px}.v4-agenda-list{padding:4px 10px 12px}.v4-agenda-cards{grid-template-columns:1fr}.workspace-v4 .recent-sales-panel .recent-sale{padding:10px}.workspace-v4 .v4-secondary-metrics{gap:8px}}
