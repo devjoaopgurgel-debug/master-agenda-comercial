@@ -3302,7 +3302,7 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
     NODE_ENV:'development',
     MASTER_REVIEW_DEMO:'true',
     DATABASE_URL:'',
-    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterStudioReview20261124',
+    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterStudioReportsReview20261125',
     APP_URL:'http://127.0.0.1:3100',
   } as NodeJS.ProcessEnv;
   assert.equal(isLocalReviewDemo(env),true);

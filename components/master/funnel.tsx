@@ -19,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { canManageOpportunity, OpportunityDeleteDialog, OpportunityStageDialog, OpportunityStagePicker, updateOpportunityStage } from './opportunity-actions';
+import { ContextHelp } from './context-help';
 import { ProfileAvatar } from './profile-photo';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { filterFunnelByCreatedAt, funnelCreatedRange, type FunnelDatePreset, type FunnelDateRange } from '@/lib/funnel-date-filter';
@@ -191,6 +192,7 @@ export function Funnel({
           <button type="button" className="secondary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
             <SlidersHorizontal size={15} /> Filtros {filterCount > 0 && <span>({filterCount})</span>}
           </button>
+          <ContextHelp title="Oportunidades sem acompanhamento">O sinal indica que uma oportunidade aberta está há pelo menos sete dias sem atualização. É um lembrete de acompanhamento.</ContextHelp>
           {filterCount > 0 && <button type="button" className="text-button" onClick={() => {
             onClearSearch();
             setSelectedAreas([]);
@@ -468,7 +470,7 @@ function Metric({
     <div>
       <span>{label}</span>
       <strong>{value}</strong>
-      {help && <small>{help}</small>}
+      {help && <small className="studio-heading-with-help">{help} <ContextHelp title="Taxa de conversão">Divide os negócios ganhos pela soma de ganhos e perdas que aparecem neste recorte do Funil.</ContextHelp></small>}
     </div>
   );
 }

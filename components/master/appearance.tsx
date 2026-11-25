@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { Columns2, Monitor, Moon, Sun } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -15,10 +15,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-type Appearance = 'light' | 'dark' | 'system';
+type Appearance = 'light' | 'dark' | 'classic' | 'system';
 const choices = [
   { value: 'light', label: 'Claro', icon: Sun },
   { value: 'dark', label: 'Escuro', icon: Moon },
+  { value: 'classic', label: 'Master Clássico', icon: Columns2 },
   { value: 'system', label: 'Automático', icon: Monitor },
 ] as const;
 const storageKey = 'master-studio-appearance';
@@ -37,8 +38,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     const frame = requestAnimationFrame(() => {
       try {
         const saved = localStorage.getItem(storageKey);
-        if (saved === 'light' || saved === 'dark' || saved === 'system')
-          setAppearance(saved);
+        const preference = choices.find(choice => choice.value === saved);
+        if (preference) setAppearance(preference.value);
       } catch {
         /* Keep system appearance when storage is unavailable. */
       }

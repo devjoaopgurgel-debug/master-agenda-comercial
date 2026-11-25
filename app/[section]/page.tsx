@@ -19,6 +19,7 @@ export default async function Section({
       'funil',
       'vendas',
       'relatorio-vendas',
+      'central-relatorios',
       'equipe',
       'configuracoes',
     ].includes(section)

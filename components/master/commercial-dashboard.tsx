@@ -1,4 +1,5 @@
 'use client';
+import { ContextHelp } from './context-help';
 import './commercial-dashboard.css';
 import { useEffect, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -62,7 +63,7 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
       <button type="button" aria-pressed={view==='activity'} onClick={()=>setView('activity')}>Atividades</button>
     </div><button className="secondary" type="button" aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}>{advanced?'Ocultar filtros':'Mais filtros'}{(status||stage)?' · ativos':''}</button></div>
     <section className="bi-filters" aria-label="Filtros do dashboard comercial">
-      <div className="filter-control"><span>Período</span><Picker label="Período do dashboard" value={preset}
+      <div className="filter-control"><span className="studio-heading-with-help">Período <ContextHelp title="Datas dos indicadores">Criação usa o cadastro da oportunidade. Ganhos e perdas usam a data de fechamento. Atividades usam a data de início.</ContextHelp></span><Picker label="Período do dashboard" value={preset}
         onChange={value=>{setPreset(value);if(value!=='custom')setRange(rangeFor(value));}}
         options={[['today','Hoje'],['week','Semana'],['month','Mês'],['quarter','Trimestre'],['year','Ano'],['custom','Personalizado']].map(([value,label])=>({value,label}))}/></div>
       {preset==='custom'&&<><label>Data inicial<input type="date" value={range.from} max={range.to} onChange={e=>setRange(r=>({...r,from:e.target.value}))}/></label>
@@ -97,8 +98,8 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
         <Chart title="Evolução comercial" description="Criações e ganhos por mês — cada série usa a própria data." className="bi-chart-wide">
           <ResponsiveContainer width="100%" height={270}><AreaChart data={data.timeline} margin={{top:12,right:15,left:-20,bottom:0}}>
             <CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Legend/>
-            <Area name="Criadas" dataKey="created" stroke="#252c37" fill="#d4d9e0" fillOpacity={0.65}/>
-            <Area name="Ganhas" dataKey="won" stroke="#25805b" fill="#c3e4d5" fillOpacity={0.4}/>
+            <Area name="Criadas" dataKey="created" stroke="var(--studio-chart-neutral)" fill="var(--studio-chart-fill)" fillOpacity={0.65}/>
+            <Area name="Ganhas" dataKey="won" stroke="var(--studio-success)" fill="var(--studio-accent)" fillOpacity={0.4}/>
           </AreaChart></ResponsiveContainer>
           <details><summary>Ver dados da evolução</summary><DataTable headers={['Mês','Criadas','Ganhas','Atividades']} rows={data.timeline.map(r=>[r.month,r.created,r.won,r.activities])}/></details>
         </Chart>
@@ -106,14 +107,14 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
           {t.target===null?<div className="bi-empty"><Target size={24}/><strong>Meta não disponível neste recorte</strong><p>Consulte um período sem filtro de etapa/situação. Áreas sociais individuais não possuem meta separada.</p></div>:<>
             <div className="bi-goal-number"><strong>{(t.target>0?t.won_value/t.target*100:0).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</strong><span>de {formatCurrency(t.target)} de meta</span></div>
             <ResponsiveContainer width="100%" height={170}><BarChart data={[{name:'Período',meta:t.target,realizado:t.won_value}]}><XAxis dataKey="name"/><YAxis tickFormatter={v=>`${Math.round(Number(v)/1000)} mil`} width={65}/><Tooltip formatter={v=>formatCurrency(Number(v))}/><Legend/>
-              <Bar name="Meta" dataKey="meta" fill="#a6b0be"/><Bar name="Negócios ganhos" dataKey="realizado" fill="#25805b"/>
+              <Bar name="Meta" dataKey="meta" fill="var(--studio-chart-neutral)"/><Bar name="Negócios ganhos" dataKey="realizado" fill="var(--studio-success)"/>
             </BarChart></ResponsiveContainer></>}
         </Chart>
         </>}
         {view==='pipeline'&&<>
         <Chart title="Distribuição da safra" description="Situação atual das oportunidades criadas no período.">
           <ResponsiveContainer width="100%" height={270}><BarChart data={data.distribution} layout="vertical" margin={{left:5,right:20}}>
-            <XAxis type="number" allowDecimals={false}/><YAxis dataKey="status" type="category" width={65}/><Tooltip/><Bar dataKey="count" name="Oportunidades" fill="#475568" radius={[0,5,5,0]}/>
+            <XAxis type="number" allowDecimals={false}/><YAxis dataKey="status" type="category" width={65}/><Tooltip/><Bar dataKey="count" name="Oportunidades" fill="var(--studio-chart-neutral)" radius={[0,5,5,0]}/>
           </BarChart></ResponsiveContainer>
         </Chart>
         <Chart title="Concentração no Funil" description="Clique em uma etapa para explorar as negociações." className="bi-chart-wide">
@@ -124,13 +125,13 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
         {view==='results'&&user.role==='ADMIN'&&<Chart title="Resultados por responsável" description="Inclui administradores com atuação comercial; clique para filtrar." className="bi-chart-wide">
           {data.owners.length?<><ResponsiveContainer width="100%" height={Math.max(240,data.owners.length*36)}><BarChart data={data.owners} layout="vertical" margin={{left:0,right:15}}>
             <XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="name" width={115} tick={{fontSize:11}}/><Tooltip/><Legend/>
-            <Bar dataKey="created" name="Criadas" fill="#364152" onClick={row=>{if(row.id){setOwner(String(row.id));setScope('team');}}}/>
-            <Bar dataKey="won" name="Ganhas" fill="#25805b"/>
+            <Bar dataKey="created" name="Criadas" fill="var(--studio-chart-neutral)" onClick={row=>{if(row.id){setOwner(String(row.id));setScope('team');}}}/>
+            <Bar dataKey="won" name="Ganhas" fill="var(--studio-success)"/>
           </BarChart></ResponsiveContainer><details><summary>Detalhamento por responsável</summary><DataTable headers={['Responsável','Criadas','Ganhas','Perdidas','Valor ganho']} rows={data.owners.map(p=>[p.name,p.created,p.won,p.lost,formatCurrency(p.value)])}/></details></>:<p className="bi-empty">Nenhum resultado neste período.</p>}
         </Chart>}
         {view==='activity'&&<>
         <Chart title="Ritmo das atividades" description="Quantidade de compromissos por data de início." className={user.role==='ADMIN'?'':'bi-chart-full'}>
-          <ResponsiveContainer width="100%" height={235}><BarChart data={data.timeline}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="activities" name="Atividades" fill="#73849a" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer>
+          <ResponsiveContainer width="100%" height={235}><BarChart data={data.timeline}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="activities" name="Atividades" fill="var(--studio-chart-neutral)" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer>
         </Chart>
         </>}
       </section>

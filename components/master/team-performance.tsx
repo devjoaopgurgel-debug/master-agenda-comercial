@@ -24,6 +24,7 @@ import {
 import { api, Empty, Picker } from './shared';
 import { ProfileAvatar } from './profile-photo';
 import { WeeklyTargets } from './weekly-targets';
+import { ContextHelp } from './context-help';
 import { PerformanceMetricCard } from './performance-metric-card';
 import {
   AREA_LABEL,
@@ -371,22 +372,22 @@ export function TeamPerformance({
   return (
     <>
       <nav className="performance-mode-tabs" aria-label="Seções do acompanhamento">
-        {[
-          { id: 'resumo' as const, label: 'Resumo', hint: 'Resultados e equipe' },
-          { id: 'metas' as const, label: 'Definir metas', hint: 'Mensais e semanais' },
-          { id: 'alertas' as const, label: 'Alertas', hint: 'Regras de desempenho' },
-        ].map(item => (
-          <button key={item.id} type="button"
-            aria-current={activeView === item.id ? 'page' : undefined}
-            className={activeView === item.id ? 'active' : ''}
-            onClick={() => {
+        {([
+          { id: 'resumo', label: 'Desempenho', period: null },
+          { id: 'metas', label: 'Metas mensais', period: 'monthly' },
+          { id: 'metas', label: 'Metas semanais', period: 'weekly' },
+          { id: 'alertas', label: 'Configuração de alertas', period: null },
+        ] as const).map(item => {
+          const current = activeView === item.id && (!item.period || item.period === goalPeriod);
+          return <button key={item.label} type="button" aria-current={current ? 'page' : undefined}
+            className={current ? 'active' : ''} onClick={() => {
               setActiveView(item.id);
-              if(item.id === 'metas') setEditingTargets(true);
-            }}>
-            <strong>{item.label}</strong>
-            <small>{item.hint}</small>
-          </button>
-        ))}
+              if (item.period) {
+                setGoalPeriod(item.period);
+                setEditingTargets(true);
+              }
+            }}><strong>{item.label}</strong></button>;
+        })}
       </nav>
       {activeView!=='alertas' && <section className="panel target-selection-panel">
         <div className="target-selection-heading">
@@ -402,7 +403,7 @@ export function TeamPerformance({
               setSelectedSeller(sellerId);
               setEditingTargets(activeView === 'metas');
             }}
-            placeholder="Selecione uma vendedora"
+            placeholder="Selecione um vendedor"
             options={(data?.rows || []).map((row) => ({
               value: row.seller_id,
               label: row.seller_name,
@@ -468,13 +469,6 @@ export function TeamPerformance({
           </div>
         )}
       </section>}
-      {activeView==='metas' && <div className="v4-goal-switch">
-        <div><strong>Qual meta você quer editar?</strong><small>Os períodos são independentes.</small></div>
-        <div className="v4-view-switch" aria-label="Período da meta">
-          <button type="button" aria-pressed={goalPeriod==='monthly'} onClick={()=>setGoalPeriod('monthly')}>Mensal</button>
-          <button type="button" aria-pressed={goalPeriod==='weekly'} onClick={()=>setGoalPeriod('weekly')}>Semanal</button>
-        </div>
-      </div>}
       {error && (
         <p className="alert error" role="alert">
           {error}{' '}
@@ -527,7 +521,7 @@ export function TeamPerformance({
           {activeView === 'metas' && goalPeriod==='monthly' && <section className="panel target-panel segmented-target-panel">
             <div className="panel-heading">
               <div>
-                <h2>Metas comerciais</h2>
+                <h2 className="studio-heading-with-help">Metas mensais <ContextHelp title="Metas mensais">Cada segmento e mês é independente. Selecione apenas os segmentos que deseja editar. Uma meta semanal não muda a mensal.</ContextHelp></h2>
                 <p>
                   {selected
                     ? `${selected.seller_name} · ${monthOptions[data.month - 1]} de ${data.year}`
@@ -1010,12 +1004,16 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
             />
             <span>
               <strong>Sistema de alertas ativo</strong>
-              <small>Quando desativado, a estrutura permanece preservada e nenhum alerta novo deverá ser iniciado.</small>
+              <small>Se desativar, o sistema deixa de iniciar alertas por desempenho abaixo do ritmo.</small>
             </span>
           </label>
+          <div className="studio-alert-step">
+            <h3 className="studio-heading-with-help">Quando avaliar <ContextHelp title="Ritmo e meta">A avaliação vale para o mês atual e compara o percentual atingido com o esperado para o dia. Por exemplo, no dia 15 de um mês de 30 dias, o esperado é 50% da meta.</ContextHelp></h3>
+            <p>A partir do dia escolhido, uma meta com resultado abaixo do limite de ritmo pode acionar um alerta.</p>
+          </div>
           <div className="alert-config-fields">
             <TargetInput
-              label="Começar alertas após o dia"
+              label="Primeiro dia da avaliação"
               value={String(settings.starts_on_day)}
               integer
               onChange={(value) => update({ starts_on_day: Number(value) })}
@@ -1031,7 +1029,15 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
               onChange={(value) => update({ attention_min: Number(value) })}
             />
           </div>
-          <p className="alert-config-help">Abaixo de Atenção, a métrica será considerada Crítica. Estes limites ficam armazenados no sistema e podem ser revisados pela administração.</p>
+          <p className="alert-config-help">No ritmo a partir de {settings.on_track_min}% do esperado.{' '}
+            {settings.attention_min < settings.on_track_min
+              ? `Atenção entre ${settings.attention_min}% e menos de ${settings.on_track_min}%.`
+              : 'Sem faixa intermediária de Atenção.'}{' '}
+            Abaixo de {settings.attention_min}%, o nível é Crítico.</p>
+          <div className="studio-alert-step">
+            <h3>Métricas monitoradas</h3>
+            <p>O vendedor recebe o aviso no sino da própria conta. A administração acompanha o alerta no painel da equipe.</p>
+          </div>
           <div className="alert-monitor-grid">
             <AlertMonitor
               label="Faturamento de Formatura"
@@ -1049,8 +1055,15 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
               onChange={(enabled) => updateMonitor('CORPORATIVO_SOCIAL', 'FATURAMENTO', enabled)}
             />
           </div>
+          <div className="studio-alert-preview">
+            <strong>Prévia no sino do vendedor</strong>
+            <p>{!settings.enabled ? 'Alertas desativados. Nenhum novo aviso abaixo do ritmo será iniciado.' :
+              !settings.monitors.some(monitor => monitor.enabled) ? 'Selecione ao menos uma métrica para monitorar.' :
+              'Seu desempenho está abaixo do ritmo esperado para este mês. O aviso mostra o realizado, a meta e quanto falta.'}</p>
+            <small>Atenção e Crítico podem iniciar avisos. Atingir a meta encerra o alerta e gera um aviso de conclusão. Ler a notificação mantém o alerta no painel.</small>
+          </div>
           <div className="alert-config-actions">
-            <small>Adesões não entram no monitoramento enquanto não houver uma fonte de realizado definida.</small>
+            <small>Adesões permanecem fora do monitoramento.</small>
             <button className="secondary" disabled={saving} onClick={() => void save()}>
               {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
               {saving ? 'Salvando...' : 'Salvar configuração'}

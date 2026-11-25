@@ -143,7 +143,9 @@ for (let index = 0; index < 7; index++) {
     client, category: 'Casamento', owner_id: sellerId, type: index % 2 === 0 ? 'Visita' : 'Reunião',
     starts_at: `${date}T${String(hour).padStart(2,'0')}:00:00-03:00`,
     ends_at: `${date}T${String(hour).padStart(2,'0')}:30:00-03:00`,
-    status: index === 0 ? 'REALIZADA' : 'PENDENTE', override_conflict: true, reminder_minutes: [],
+    status: ['REALIZADA','PENDENTE','CANCELADA','NAO_REALIZADA'][index % 4],
+    reason: index % 4 > 1 ? 'Motivo fictício para a revisão do relatório.' : '',
+    override_conflict: true, reminder_minutes: [],
   });
 }
 const year=Number(today.slice(0,4)),month=Number(today.slice(5,7));
@@ -182,7 +184,7 @@ const { getAttentionSummary }=await import('../lib/server/attention');
 const demoSeller=(await db.query<import('../lib/domain').Profile>(
   'SELECT * FROM profiles WHERE id=$1',[sellerId])).rows[0];
 const attention=await getAttentionSummary(demoSeller);
-if(attention.at_risk_total<1)
+if(!staleExists && attention.at_risk_total<1)
   throw new Error('A DEMO deveria ter uma negociação parada para conferir os avisos.');
 await closeDatabase();
 

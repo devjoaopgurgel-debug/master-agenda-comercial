@@ -7,7 +7,7 @@ export const REVIEW_DEMO_EMAILS = {
   VENDEDOR: 'demo.vendedor@example.com',
 } as const;
 export const REVIEW_DEMO_PASSWORD = 'MasterReview#2026';
-export const REVIEW_DEMO_DB_NAME = 'MasterStudioReview20261124';
+export const REVIEW_DEMO_DB_NAME = 'MasterStudioReportsReview20261125';
 
 export function isLocalReviewDemo(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV === 'development' &&

@@ -7,6 +7,7 @@ import {
   Funnel as FunnelIcon,
   Users,
   ChartNoAxesCombined,
+  FileSpreadsheet,
   BadgeDollarSign,
   Target,
   Settings2,
@@ -53,6 +54,7 @@ import { TeamPerformance } from './team-performance';
 import { AttentionCenter } from './attention-center';
 import type { AttentionSummary } from '@/lib/server/attention';
 import { SalesReport, SalesView } from './sales';
+import { ReportCenter } from './report-center';
 import { Invitations } from './invitations';
 import { Team, PersonalProfile } from './team';
 import { ProfileAvatar, ProfilePhotoDialog } from './profile-photo';
@@ -82,6 +84,7 @@ const sections = [
     label: 'Relatórios',
     icon: ChartNoAxesCombined,
   },
+  { id: 'central-relatorios', label: 'Central de relatórios', icon: FileSpreadsheet },
   { id: 'equipe', label: 'Equipe', icon: Users },
   { id: 'convites', label: 'Convites', icon: Users },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
@@ -338,12 +341,12 @@ export function Workspace({
         : {
             ...s,
             id: s.id === 'painel' ? 'inicio' : s.id,
-            label: sellerLabels[s.id],
+            label: sellerLabels[s.id] ?? s.label,
           },
     );
   const navGroups = [
     { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil'] },
-    { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento'] },
+    { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento', 'central-relatorios'] },
     { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites'] },
     { name: 'MINHA CONTA', ids: ['configuracoes'] },
   ].map(group => ({
@@ -531,6 +534,7 @@ export function Workspace({
                       vendas: 'Contratos ganhos, organizados em um só lugar.',
                       'relatorio-vendas':
                         'Resultados comerciais por período e vendedor.',
+                      'central-relatorios': 'Consulte, confira e exporte dados comerciais em Excel.',
                       equipe: 'As pessoas que fazem a Master acontecer.',
                       configuracoes: 'Seus dados de acesso.',
                     }[section]}
@@ -788,6 +792,7 @@ export function Workspace({
               {section === 'vendas' && (
                 <SalesView user={user} team={team} onOpen={setEditor} />
               )}
+              {section === 'central-relatorios' && <ReportCenter user={user} team={team} />}
               {section === 'relatorio-vendas' && (
                 <SalesReport user={user} team={team} onOpen={setEditor} />
               )}

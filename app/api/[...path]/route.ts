@@ -28,6 +28,7 @@ import { deleteOpportunity, getOpportunity, saveOpportunity } from '@/lib/server
 import { commercialDashboard } from '@/lib/server/business-intelligence';
 import { listWeeklyTargets, saveWeeklyTargets } from '@/lib/server/weekly-targets';
 import { getAttentionSummary } from '@/lib/server/attention';
+import { buildReport } from '@/lib/server/reports';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -224,7 +225,20 @@ async function handler(request: Request, context: Context) {
         result = await commercialDashboard(user, url.searchParams);
       else if (key === 'commercial/report' && method === 'GET')
         result = await commercialSummary(user, url.searchParams);
-      else if (key === 'commercial/csv' && method === 'GET') {
+      else if ((key === 'reports/center' || key === 'reports/xlsx') && method === 'GET') {
+        const report = await buildReport(user, url.searchParams);
+        if (key === 'reports/xlsx') {
+          const { makeReportWorkbook } = await import('@/lib/server/report-workbook');
+          return new Response(await makeReportWorkbook(report), {
+            headers: {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="master-relatorio.xlsx"',
+              'Cache-Control': 'private, no-store',
+            },
+          });
+        }
+        result = { ...report, tables: report.tables.map(table => ({ ...table, count: table.rows.length, rows: table.rows.slice(0, 8) })) };
+      } else if (key === 'commercial/csv' && method === 'GET') {
         const report = await commercialSummary(user, url.searchParams);
         const data = [
           ['Cliente', 'Vendedor', 'Área', 'Evento', 'Valor', 'Data da venda'],

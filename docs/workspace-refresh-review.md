@@ -85,3 +85,16 @@ Referências centrais: [Apple HIG](https://developer.apple.com/design/human-inte
 A DEMO usa uma base PGlite separada das revisões anteriores, iniciada com os perfis fictícios. O roteiro inclui nome longo e valor alto no Funil, compromissos no mesmo dia, metas nos dois segmentos, vendedor sem meta, convite pendente e avisos internos. Os dados e as capturas são locais.
 
 No navegador, o quadro ADMIN e o início VENDEDOR foram medidos em 360, 390, 430, 768, 1024, 1280, 1440 e 1920 px. O documento não rolou na horizontal. A rolagem do quadro entre 768 e 1280 px ficou contida no próprio Kanban. A revisão visual cobriu os fluxos principais, incluindo Agenda, metas, painel lateral, notificações e os temas claro e escuro. O movimento por menu, os fechamentos e as duas entradas da confirmação de exclusão foram exercitados somente em registros fictícios. O gesto nativo de arrastar não foi confirmado no navegador integrado e fica para a revisão manual.
+
+### Central de relatórios e refinamento da aparência
+
+A Central aparece em Resultados para ADMIN e VENDEDOR. A consulta usa a sessão atual e as permissões do banco. ADMIN pode organizar a visão por equipe ou responsável. VENDEDOR tem acesso ao próprio recorte, inclusive na exportação. O relatório comercial anterior continua disponível.
+
+- A Agenda usa o início dos compromissos. O Funil usa a data de cadastro e a etapa atual. Ganhos, perdas e conversão usam a data de fechamento. O relatório de acompanhamento considera oportunidades abertas com sete dias completos sem atualização na data da consulta.
+- Metas mensais e semanais incluem períodos que cruzam o intervalo selecionado. Cada meta é comparada aos ganhos do seu período completo e segmento. As metas mensais legadas aparecem quando ainda são a fonte daquele período. Adesões realizadas e valores recebidos ficam fora dos cálculos.
+- A prévia mostra até oito registros por aba. O Excel inclui registros completos, com limite de 20 mil linhas por consulta de origem e 731 dias por período. Ao ultrapassar o limite, a aplicação pede um recorte menor. Datas seguem Brasília e os valores em reais permanecem numéricos. Texto de cliente ou justificativa permanece uma célula de texto no Excel.
+- Claro, Escuro e Master Clássico estão disponíveis junto com Automático. Master Clássico mantém a barra lateral grafite e o conteúdo claro. A escolha fica registrada no navegador.
+
+O roteiro de desenvolvimento tem uma base PGlite própria para esta etapa. A configuração do deploy e as migrations existentes continuam preservadas.
+
+A validação desta rodada confirmou o arrastar e soltar nativo no Chrome no DEMO, com a etapa preservada após recarregar. As planilhas dos 14 tipos de relatório foram baixadas e reabertas em dois leitores de XLSX.

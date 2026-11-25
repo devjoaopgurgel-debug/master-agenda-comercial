@@ -4,6 +4,7 @@ import { addDays, dateKey, formatCurrency, weekStart as mondayOf } from '@/lib/d
 import { api } from './shared';
 import type { WeeklyTargetRow } from '@/lib/server/weekly-targets';
 import { ChevronLeft, ChevronRight, Target, Wallet, FileCheck2 } from 'lucide-react';
+import { ContextHelp } from './context-help';
 import { PerformanceMetricCard } from './performance-metric-card';
 
 type WeeklyResult = {
@@ -91,7 +92,7 @@ export function WeeklyTargets({sellerId,onMessage}:{
   const weekStart=mondayOf(day);
   return <section className="panel weekly-targets-panel" aria-label="Metas semanais">
     <div className="panel-heading">
-      <div><h2>Metas semanais</h2>
+      <div><h2 className="studio-heading-with-help">Metas semanais <ContextHelp title="Semana da meta">Escolha qualquer data da semana. A meta e o realizado usam o intervalo de segunda a domingo e não mudam as metas mensais.</ContextHelp></h2>
         <p>Independentes das metas mensais. Semana de segunda a domingo.</p></div>
       <label>Escolha uma data da semana
         <input type="date" value={day} onChange={e=>setDay(e.target.value || dateKey())}/>
