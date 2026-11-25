@@ -18,6 +18,8 @@ function rangeFor(preset:string) {
 
 export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profile[];onOpen:(id:string)=>void}) {
   const [preset,setPreset]=useState('month');
+  const [view,setView]=useState<'results'|'pipeline'|'activity'>('results');
+  const [advanced,setAdvanced]=useState(false);
   const [range,setRange]=useState(()=>rangeFor('month'));
   const [scope,setScope]=useState('team');
   const [owner,setOwner]=useState('');
@@ -54,6 +56,11 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
         <button aria-pressed={scope==='personal'} onClick={()=>setScope('personal')}>Meu desempenho</button>
       </nav>}
     </section>
+    <div className="v4-report-nav"><div className="v4-view-switch" aria-label="Análise comercial">
+      <button type="button" aria-pressed={view==='results'} onClick={()=>setView('results')}>Resultados</button>
+      <button type="button" aria-pressed={view==='pipeline'} onClick={()=>setView('pipeline')}>Negociações</button>
+      <button type="button" aria-pressed={view==='activity'} onClick={()=>setView('activity')}>Atividades</button>
+    </div><button className="secondary" type="button" aria-expanded={advanced} onClick={()=>setAdvanced(v=>!v)}>{advanced?'Ocultar filtros':'Mais filtros'}{(status||stage)?' · ativos':''}</button></div>
     <section className="bi-filters" aria-label="Filtros do dashboard comercial">
       <div className="filter-control"><span>Período</span><Picker label="Período do dashboard" value={preset}
         onChange={value=>{setPreset(value);if(value!=='custom')setRange(rangeFor(value));}}
@@ -64,10 +71,12 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
         options={[{value:'',label:'Toda a equipe'},...team.filter(p=>p.active).map(p=>({value:p.id,label:p.name}))]}/></div>}
       <div className="filter-control"><span>Área comercial</span><Picker label="Área no dashboard" value={category} onChange={setCategory}
         options={[{value:'',label:'Todas as áreas'},...areas.map(a=>({value:a,label:a}))]}/></div>
+      {advanced&&<>
       <div className="filter-control"><span>Situação comercial</span><Picker label="Situação no dashboard" value={status} onChange={setStatus}
         options={[{value:'',label:'Todas'}, {value:'OPEN',label:'Abertas'},{value:'WON',label:'Ganhas'},{value:'LOST',label:'Perdidas'}]}/></div>
       <div className="filter-control"><span>Etapa</span><Picker label="Etapa no dashboard" value={stage} onChange={setStage}
         options={[{value:'',label:'Todas as etapas'},...OPPORTUNITY_STAGES.map(s=>({value:s,label:OPPORTUNITY_STAGE_LABEL[s]}))]}/></div>
+      </>}
     </section>
     <div className="bi-period-note"><span>{range.from.split('-').reverse().join('/')} — {range.to.split('-').reverse().join('/')}</span>
       {loading?<span><LoaderCircle size={14} className="spin"/> Atualizando indicadores…</span>:<span>Dados do sistema · horário de Brasília</span>}</div>
@@ -84,6 +93,7 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
         <div><span>Em negociação</span><strong>{formatCurrency(t.pipeline_value)}</strong><small>Valor previsto das oportunidades abertas na safra.</small></div>
         <div><span>Atividades no período</span><strong>{t.activities}</strong><small>Visitas, reuniões e demais compromissos.</small></div></section>
       <section className="bi-charts">
+        {view==='results'&&<>
         <Chart title="Evolução comercial" description="Criações e ganhos por mês — cada série usa a própria data." className="bi-chart-wide">
           <ResponsiveContainer width="100%" height={270}><AreaChart data={data.timeline} margin={{top:12,right:15,left:-20,bottom:0}}>
             <CartesianGrid strokeDasharray="3 3" vertical={false}/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis allowDecimals={false} tick={{fontSize:11}}/><Tooltip/><Legend/>
@@ -92,6 +102,15 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
           </AreaChart></ResponsiveContainer>
           <details><summary>Ver dados da evolução</summary><DataTable headers={['Mês','Criadas','Ganhas','Atividades']} rows={data.timeline.map(r=>[r.month,r.created,r.won,r.activities])}/></details>
         </Chart>
+        <Chart title="Meta × negócios ganhos" description="Meta mensal proporcional ao período; realizado comercial, sem adesões.">
+          {t.target===null?<div className="bi-empty"><Target size={24}/><strong>Meta não disponível neste recorte</strong><p>Consulte um período sem filtro de etapa/situação. Áreas sociais individuais não possuem meta separada.</p></div>:<>
+            <div className="bi-goal-number"><strong>{(t.target>0?t.won_value/t.target*100:0).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</strong><span>de {formatCurrency(t.target)} de meta</span></div>
+            <ResponsiveContainer width="100%" height={170}><BarChart data={[{name:'Período',meta:t.target,realizado:t.won_value}]}><XAxis dataKey="name"/><YAxis tickFormatter={v=>`${Math.round(Number(v)/1000)} mil`} width={65}/><Tooltip formatter={v=>formatCurrency(Number(v))}/><Legend/>
+              <Bar name="Meta" dataKey="meta" fill="#a6b0be"/><Bar name="Negócios ganhos" dataKey="realizado" fill="#25805b"/>
+            </BarChart></ResponsiveContainer></>}
+        </Chart>
+        </>}
+        {view==='pipeline'&&<>
         <Chart title="Distribuição da safra" description="Situação atual das oportunidades criadas no período.">
           <ResponsiveContainer width="100%" height={270}><BarChart data={data.distribution} layout="vertical" margin={{left:5,right:20}}>
             <XAxis type="number" allowDecimals={false}/><YAxis dataKey="status" type="category" width={65}/><Tooltip/><Bar dataKey="count" name="Oportunidades" fill="#475568" radius={[0,5,5,0]}/>
@@ -101,27 +120,23 @@ export function CommercialDashboard({user,team,onOpen}: {user:Profile;team:Profi
           <div className="bi-funnel">{data.stages.map(s=><button key={s.stage} aria-pressed={stage===s.stage} onClick={()=>setStage(stage===s.stage?'':s.stage)}>
             <span>{OPPORTUNITY_STAGE_LABEL[s.stage]}</span><div><i style={{width:`${s.count===0?0:Math.max(2,s.count/Math.max(1,...data.stages.map(v=>v.count))*100)}%`}}/></div><b>{s.count}</b></button>)}</div>
         </Chart>
-        <Chart title="Meta × negócios ganhos" description="Meta mensal proporcional ao período; realizado comercial, sem adesões.">
-          {t.target===null?<div className="bi-empty"><Target size={24}/><strong>Meta não disponível neste recorte</strong><p>Consulte um período sem filtro de etapa/situação. Áreas sociais individuais não possuem meta separada.</p></div>:<>
-            <div className="bi-goal-number"><strong>{(t.target>0?t.won_value/t.target*100:0).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</strong><span>de {formatCurrency(t.target)} de meta</span></div>
-            <ResponsiveContainer width="100%" height={170}><BarChart data={[{name:'Período',meta:t.target,realizado:t.won_value}]}><XAxis dataKey="name"/><YAxis tickFormatter={v=>`${Math.round(Number(v)/1000)} mil`} width={65}/><Tooltip formatter={v=>formatCurrency(Number(v))}/><Legend/>
-              <Bar name="Meta" dataKey="meta" fill="#a6b0be"/><Bar name="Negócios ganhos" dataKey="realizado" fill="#25805b"/>
-            </BarChart></ResponsiveContainer></>}
-        </Chart>
-        {user.role==='ADMIN'&&<Chart title="Resultados por responsável" description="Inclui administradores com atuação comercial; clique para filtrar." className="bi-chart-wide">
+        </>}
+        {view==='results'&&user.role==='ADMIN'&&<Chart title="Resultados por responsável" description="Inclui administradores com atuação comercial; clique para filtrar." className="bi-chart-wide">
           {data.owners.length?<><ResponsiveContainer width="100%" height={Math.max(240,data.owners.length*36)}><BarChart data={data.owners} layout="vertical" margin={{left:0,right:15}}>
             <XAxis type="number" allowDecimals={false}/><YAxis type="category" dataKey="name" width={115} tick={{fontSize:11}}/><Tooltip/><Legend/>
             <Bar dataKey="created" name="Criadas" fill="#364152" onClick={row=>{if(row.id){setOwner(String(row.id));setScope('team');}}}/>
             <Bar dataKey="won" name="Ganhas" fill="#25805b"/>
           </BarChart></ResponsiveContainer><details><summary>Detalhamento por responsável</summary><DataTable headers={['Responsável','Criadas','Ganhas','Perdidas','Valor ganho']} rows={data.owners.map(p=>[p.name,p.created,p.won,p.lost,formatCurrency(p.value)])}/></details></>:<p className="bi-empty">Nenhum resultado neste período.</p>}
         </Chart>}
+        {view==='activity'&&<>
         <Chart title="Ritmo das atividades" description="Quantidade de compromissos por data de início." className={user.role==='ADMIN'?'':'bi-chart-full'}>
           <ResponsiveContainer width="100%" height={235}><BarChart data={data.timeline}><CartesianGrid vertical={false} strokeDasharray="3 3"/><XAxis dataKey="month" tick={{fontSize:11}}/><YAxis allowDecimals={false}/><Tooltip/><Bar dataKey="activities" name="Atividades" fill="#73849a" radius={[4,4,0,0]}/></BarChart></ResponsiveContainer>
         </Chart>
+        </>}
       </section>
-      <section className="bi-followup"><div><span className="bi-eyebrow">PRÓXIMOS PASSOS</span><h3>Negociações que pedem acompanhamento</h3><p>Sem atualização há pelo menos 14 dias. Use o Funil para revisar.</p></div>
+      {view==='pipeline'&&<section className="bi-followup"><div><span className="bi-eyebrow">PRÓXIMOS PASSOS</span><h3>Negociações que pedem acompanhamento</h3><p>Sem atualização há pelo menos 14 dias. Use o Funil para revisar.</p></div>
         {data.stale.length?<div className="bi-stale-list">{data.stale.map(d=><button key={d.id} onClick={()=>onOpen(d.id)}><span><strong>{d.client}</strong><small>{d.owner} · {OPPORTUNITY_STAGE_LABEL[d.stage!]}</small></span><ArrowUpRight size={18}/></button>)}</div>:<div className="bi-empty-inline"><CalendarDays size={20}/> Nenhuma negociação parada neste recorte.</div>}
-      </section>
+      </section>}
       <details className="bi-methodology"><summary>Como os indicadores são calculados</summary>{Object.entries(data.rules).map(([key,text])=><p key={key}>{text}</p>)}<p>Adesões realizadas e faturamento financeiro: dados ainda não disponíveis.</p></details>
     </div>}
   </div>;
