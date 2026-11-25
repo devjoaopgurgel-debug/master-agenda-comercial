@@ -3348,7 +3348,7 @@ void test('relatório diário usa os limites de Brasília, inclusive após meia-
   const deal=await saveOpportunity(commercialAdmin,{
     client:'QA limite Brasília',
     category:'Corporativo',
-    owner_id:commercialSeller.id,
+    owner_id:commercialAdmin.id,
     opportunity_value:777,
   });
   await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:777,reason:'',version:deal.version});
