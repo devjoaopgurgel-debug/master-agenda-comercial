@@ -52,3 +52,21 @@ npx.cmd --yes pnpm@10 exec tsx scripts/review-local.ts
 Endereço: http://127.0.0.1:3100 — **Entrar como ADMIN DEMO** ou **VENDEDOR DEMO**.
 
 O banco de revisão é local e separado do Supabase. Os testes automáticos não substituem a revisão visual pelo responsável.
+
+
+## Master Studio — revisão de 24/11/2026
+
+Nova estrutura de interface, sem alterar modelo de dados, regras comerciais ou permissões.
+
+- Menu claro com grupos **Meu trabalho**, **Resultados**, **Administração**, **Minha conta**. Os vendedores têm acesso direto a **Minhas metas** (relatório mensal existente).
+- Início reconstruído: agenda Hoje/Próximos, ritmo da semana, prioridades e acesso às metas. Detalhamento por tipo, situação, área e responsável fica recolhido.
+- Agenda: Calendário/Lista com Dia, Semana, Mês.
+- Funil: Quadro/Lista, áreas multisseleção recolhíveis, filtro de criação preservado. Ambas as visualizações usam as mesmas operações de mudança de etapa e exclusão segura.
+- Metas e desempenho: navegação antes de filtros; formulário mensal e semanal em modos independentes; alertas separados.
+- Relatórios: Resultados/Contratos; sem indicadores duplicados. Vendedor abre o segmento compatível com suas áreas, com opção de trocar.
+- Análise comercial: Resultados/Negociações/Atividades, filtros avançados opcionais.
+- Identidade Master Studio: superfícies claras, índigo, tipografia consistente, menus e controles compactos. Sem alteração do logo original.
+
+Referências: [HubSpot Sales Workspace](https://knowledge.hubspot.com/prospecting/review-sales-activity-in-the-sales-workspace), [Salesforce Kanban](https://trailhead.salesforce.com/content/learn/modules/leads_opportunities_lightning_experience/visualize-success-with-path-and-kanban), [Linear design refresh](https://linear.app/now/behind-the-latest-design-refresh).
+
+Validação visual necessária: ADMIN e VENDEDOR, desktop 1440/1024, celular 390/360. Verificar cada alternância e formulário, inclusive abrir e salvar um compromisso e avançar oportunidade. Não publicar antes da aprovação.
