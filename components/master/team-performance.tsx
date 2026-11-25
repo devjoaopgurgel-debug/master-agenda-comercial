@@ -124,6 +124,7 @@ export function TeamPerformance({
     useState<TargetPerformanceScope>('GERAL');
   const [editingTargets, setEditingTargets] = useState(false);
   const [activeView, setActiveView] = useState<'resumo' | 'metas' | 'alertas'>('resumo');
+  const [goalPeriod,setGoalPeriod]=useState<'monthly'|'weekly'>('monthly');
   const [alertToRelease, setAlertToRelease] =
     useState<PerformanceMetricAlert | null>(null);
   const [releasingAlert, setReleasingAlert] = useState(false);
@@ -369,10 +370,27 @@ export function TeamPerformance({
 
   return (
     <>
-      <section className="panel target-selection-panel">
+      <nav className="performance-mode-tabs" aria-label="Seções do acompanhamento">
+        {[
+          { id: 'resumo' as const, label: 'Resumo', hint: 'Resultados e equipe' },
+          { id: 'metas' as const, label: 'Definir metas', hint: 'Mensais e semanais' },
+          { id: 'alertas' as const, label: 'Alertas', hint: 'Regras de desempenho' },
+        ].map(item => (
+          <button key={item.id} type="button"
+            aria-current={activeView === item.id ? 'page' : undefined}
+            className={activeView === item.id ? 'active' : ''}
+            onClick={() => {
+              setActiveView(item.id);
+              if(item.id === 'metas') setEditingTargets(true);
+            }}>
+            <strong>{item.label}</strong>
+            <small>{item.hint}</small>
+          </button>
+        ))}
+      </nav>
+      {activeView!=='alertas' && <section className="panel target-selection-panel">
         <div className="target-selection-heading">
-          <span>Configuração mensal</span>
-          <p>Selecione a vendedora e o período para consultar ou editar metas.</p>
+          <span>{activeView==='resumo'?'Consultar desempenho':'Escolher responsável'}</span>
         </div>
         <div className="commercial-toolbar target-config-toolbar">
         <div className="filter-control">
@@ -391,6 +409,7 @@ export function TeamPerformance({
             }))}
           />
         </div>
+        {(activeView==='resumo'||goalPeriod==='monthly') && <>
         <div className="filter-control">
           <span>Mês</span>
           <Picker
@@ -423,6 +442,7 @@ export function TeamPerformance({
         {data?.closed && (
           <span className="period-badge">Período encerrado</span>
         )}
+        </>}
         </div>
         {data && activeView === 'resumo' && (
           <div className="team-performance-filter">
@@ -447,25 +467,14 @@ export function TeamPerformance({
             </nav>
           </div>
         )}
-      </section>
-      <nav className="performance-mode-tabs" aria-label="Seções do acompanhamento">
-        {[
-          { id: 'resumo' as const, label: 'Resumo', hint: 'Resultados e equipe' },
-          { id: 'metas' as const, label: 'Definir metas', hint: 'Mensais e semanais' },
-          { id: 'alertas' as const, label: 'Alertas', hint: 'Regras de desempenho' },
-        ].map(item => (
-          <button key={item.id} type="button"
-            aria-current={activeView === item.id ? 'page' : undefined}
-            className={activeView === item.id ? 'active' : ''}
-            onClick={() => {
-              setActiveView(item.id);
-              if(item.id === 'metas') setEditingTargets(true);
-            }}>
-            <strong>{item.label}</strong>
-            <small>{item.hint}</small>
-          </button>
-        ))}
-      </nav>
+      </section>}
+      {activeView==='metas' && <div className="v4-goal-switch">
+        <div><strong>Qual meta você quer editar?</strong><small>Os períodos são independentes.</small></div>
+        <div className="v4-view-switch" aria-label="Período da meta">
+          <button type="button" aria-pressed={goalPeriod==='monthly'} onClick={()=>setGoalPeriod('monthly')}>Mensal</button>
+          <button type="button" aria-pressed={goalPeriod==='weekly'} onClick={()=>setGoalPeriod('weekly')}>Semanal</button>
+        </div>
+      </div>}
       {error && (
         <p className="alert error" role="alert">
           {error}{' '}
@@ -515,7 +524,7 @@ export function TeamPerformance({
               onReactivateAlert={setAlertToReactivate}
             />
           )}
-          {activeView === 'metas' && <section className="panel target-panel segmented-target-panel">
+          {activeView === 'metas' && goalPeriod==='monthly' && <section className="panel target-panel segmented-target-panel">
             <div className="panel-heading">
               <div>
                 <h2>Metas comerciais</h2>
@@ -539,7 +548,7 @@ export function TeamPerformance({
                     onClick={() => setEditingTargets((open) => !open)}
                   >
                     <Pencil size={16} />
-                    {editingTargets ? 'Fechar edição' : 'Editar metas'}
+                    {editingTargets ? 'Ocultar formulário' : 'Editar metas'}
                   </button>
                 </div>
               )}
@@ -688,7 +697,7 @@ export function TeamPerformance({
                         disabled={saving || archiving}
                         onClick={() => setConfirmArchive(true)}
                       >
-                        <Trash2 size={17} /> EXCLUIR METAS DO MÊS
+                        <Trash2 size={17} /> Excluir metas do mês
                       </button>
                     )}
                     <button
@@ -704,16 +713,16 @@ export function TeamPerformance({
                       {saving
                         ? 'Salvando...'
                         : hasActiveTargets
-                          ? 'SALVAR ALTERAÇÕES'
-                          : 'SALVAR METAS'}
+                          ? 'Salvar alterações'
+                          : 'Salvar metas'}
                     </button>
                   </div>
                 </div>
               </>
             )}
           </section>}
-          {activeView === 'metas' && selected &&
-            <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} />}
+          {activeView === 'metas' && goalPeriod==='weekly' &&
+            (selected ? <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} /> : <section className="panel"><Empty title="Escolha um vendedor" description="Selecione o responsável para cadastrar as metas semanais."/></section>)}
           {activeView === 'alertas' && <AlertConfiguration onMessage={onMessage} />}
           {!selected && activeView === 'resumo' && <div className="team-performance-grid">
             <section className="panel">
