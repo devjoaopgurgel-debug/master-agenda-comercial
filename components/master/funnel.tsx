@@ -8,6 +8,7 @@ import {
   GripVertical,
   HeartHandshake,
   LayoutGrid,
+  List,
   LoaderCircle,
   Plus,
   Trash2,
@@ -62,6 +63,8 @@ export function Funnel({
   const [customDates, setCustomDates] = useState<FunnelDateRange>({ from: '', to: '' });
   const allRows = appointments.filter((appointment) => appointment.is_opportunity);
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
+  const [view, setView] = useState<'board'|'list'>('board');
+  const [areaOpen,setAreaOpen] = useState(false);
   const rows = filterFunnelByAreas(filterFunnelByCreatedAt(allRows, datePreset, customDates), selectedAreas);
   const selectedRange = funnelCreatedRange(datePreset, customDates);
   const invalidRange = !!selectedRange.from && !!selectedRange.to &&
@@ -146,7 +149,15 @@ export function Funnel({
 
   return (
     <>
-      <div className="funnel-toolbar">
+      <div className="v4-funnel-controls">
+        <div className="v4-funnel-top">
+          <div className="v4-view-switch" aria-label="Visualização do funil">
+            <button type="button" aria-pressed={view==='board'} onClick={()=>setView('board')}><LayoutGrid size={15}/> Quadro</button>
+            <button type="button" aria-pressed={view==='list'} onClick={()=>setView('list')}><List size={16}/> Lista</button>
+          </div>
+          <button type="button" className="secondary" aria-expanded={areaOpen} onClick={()=>setAreaOpen(v=>!v)}>Áreas {selectedAreas.length?('('+selectedAreas.length+')'):'· Todas'}</button>
+        </div>
+      {areaOpen && <div className="funnel-toolbar">
         <fieldset className="funnel-area-checks" aria-label="Filtrar funil por áreas comerciais">
           <legend>Áreas comerciais</legend>
           <button type="button" className="funnel-area-all"
@@ -171,10 +182,7 @@ export function Funnel({
             );
           })}
         </fieldset>
-        <p className="funnel-help">
-          Arraste os cartões ou use o seletor para avançar cada negociação.
-        </p>
-      </div>
+      </div>}
 
       <section className="funnel-date-filters" aria-label="Filtrar oportunidades por data de criação">
         <label>
@@ -221,6 +229,7 @@ export function Funnel({
             : `${rows.length} de ${allRows.length} oportunidades · data de cadastro, horário de Brasília`}
         </p>
       </section>
+      </div>
 
       <section className="commercial-kpis" aria-label="Resumo do funil">
         <Metric label="Total de oportunidades" value={String(metrics.total)} />
@@ -236,6 +245,7 @@ export function Funnel({
         />
       </section>
 
+      {view==='board' ? <>
       <div className="pipeline-mobile-tabs" aria-label="Etapas do funil">
         {OPPORTUNITY_STAGES.map((stage) => (
           <button
@@ -391,6 +401,18 @@ export function Funnel({
           );
         })}
       </div>
+      </> : <section className="panel v4-deals-list">
+        <header className="hub-panel-heading"><div><h2>Oportunidades</h2><p>{rows.length} registros no filtro atual</p></div><button className="secondary" type="button" onClick={onCreate}><Plus size={16}/> Adicionar</button></header>
+        {rows.length ? <div className="v4-table-scroll"><table><thead><tr><th>Cliente / Evento</th><th>Responsável</th><th>Valor</th><th>Etapa</th><th>Ações</th></tr></thead><tbody>
+          {rows.map(appointment=><tr key={appointment.id}>
+            <td><button className="table-link" type="button" onClick={()=>onOpen(appointment)}>{appointment.client}</button><small>{appointment.category}</small></td>
+            <td>{appointment.owner_name}</td><td><strong>{formatCurrency(appointment.opportunity_value)}</strong></td>
+            <td><Picker label={`Alterar etapa de ${appointment.client}`} value={appointment.opportunity_stage||'PROSPECCAO'} onChange={value=>void move(appointment,value as OpportunityStage)} options={OPPORTUNITY_STAGES.map(value=>({value,label:OPPORTUNITY_STAGE_LABEL[value]}))}/></td>
+            <td><div className="v4-row-actions"><button className="secondary" type="button" onClick={()=>onOpen(appointment)}>Abrir</button>
+            {(user.role==='ADMIN'||(appointment.owner_id===user.id&&!['GANHO','PERDA'].includes(appointment.opportunity_stage||'')))&&<button type="button" className="v4-delete" aria-label={`Excluir oportunidade de ${appointment.client}`} onClick={()=>{setDeleteChoice(appointment);setDeleteReason('');setDeleteError('');}}><Trash2 size={15}/></button>}</div></td>
+          </tr>)}
+        </tbody></table></div> : <div className="hub-empty"><h3>Nenhuma oportunidade neste recorte</h3><p>Altere os filtros ou adicione um cliente.</p></div>}
+      </section>}
       {deleteChoice && (
         <Dialog open onOpenChange={(open) => !open && !deleting && setDeleteChoice(null)}>
           <DialogContent className="master-dialog reason-dialog">
