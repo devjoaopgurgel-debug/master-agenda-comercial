@@ -104,40 +104,30 @@ export function Team({
 }) {
   const [editing, setEditing] = useState<Profile | null>(null);
   const activeCount = team.filter((person) => person.active).length;
+  const [teamSearch,setTeamSearch]=useState('');
+  const [teamScope,setTeamScope]=useState<'all'|'active'|'inactive'>('all');
+  const visibleTeam=team.filter(person=>(teamScope==='all'||person.active===(teamScope==='active'))&&
+    (person.name+' '+person.email).toLocaleLowerCase('pt-BR').includes(teamSearch.trim().toLocaleLowerCase('pt-BR')));
   return (
     <>
-      <div className="team-toolbar">
-        <span className="muted">
-          {activeCount} {activeCount === 1 ? 'pessoa ativa' : 'pessoas ativas'}{' '}
-          na equipe
-        </span>
-        <Link className="primary" href="/convites">
-          Convidar pessoa
-        </Link>
-      </div>
-      <div className="team-grid">
-        {team.map((person) => (
-          <section
-            className={`panel member-card ${!person.active ? 'inactive-member' : ''}`}
-            key={person.id}
-          >
-            <div className="member-card-top">
-              <ProfileAvatar person={person} className="member-avatar" />
-              <span className="member-state">
-                {ACCOUNT_LABEL[person.status]}
-              </span>
-            </div>
-            <h2>
-              {person.name}
-              {person.id === currentUser.id && <span>Você</span>}
-            </h2>
-            <ProfileDetails person={person} />
-            <button className="secondary" onClick={() => setEditing(person)}>
-              Gerenciar acesso
-            </button>
-          </section>
-        ))}
-      </div>
+      <section className="panel v4-directory">
+        <header className="hub-panel-heading"><div><h2>Pessoas da equipe</h2><p>{activeCount} ativas · {team.length} cadastradas</p></div><Link className="primary" href="/convites">Convidar pessoa</Link></header>
+        <div className="v4-directory-tools"><div className="v4-view-switch" aria-label="Situação das pessoas">
+          <button type="button" aria-pressed={teamScope==='all'} onClick={()=>setTeamScope('all')}>Todas</button>
+          <button type="button" aria-pressed={teamScope==='active'} onClick={()=>setTeamScope('active')}>Ativas</button>
+          <button type="button" aria-pressed={teamScope==='inactive'} onClick={()=>setTeamScope('inactive')}>Inativas</button>
+        </div><input type="search" aria-label="Pesquisar equipe" placeholder="Buscar por nome ou e-mail" value={teamSearch} onChange={event=>setTeamSearch(event.target.value)}/></div>
+        <div className="v4-directory-list">{visibleTeam.map(person=><article className="v4-directory-row" key={person.id}>
+          <ProfileAvatar person={person} className="member-avatar"/>
+          <div className="v4-person-info"><strong>{person.name} {person.id===currentUser.id&&<small>(Você)</small>}</strong><span>{person.email}</span></div>
+          <div className="v4-person-area"><strong>{person.role==='ADMIN'?'Administrador':'Vendedor'}</strong><span>{profileAreas(person).map(area=>AREA_LABEL[area]).join(' · ')||'Todas as áreas'}</span></div>
+          <span className="v4-status-pill" data-active={person.active}>{ACCOUNT_LABEL[person.status]}</span>
+          <button className="secondary" type="button" onClick={()=>setEditing(person)}>Gerenciar</button>
+          <details className="v4-person-details"><summary>Dados e histórico de acesso</summary><ProfileDetails person={person}/></details>
+        </article>)}
+        {!visibleTeam.length&&<div className="hub-empty"><h3>Nenhuma pessoa encontrada</h3><p>Altere a busca ou o filtro de situação.</p></div>}
+        </div>
+      </section>
       {editing && (
         <MemberEditor
           member={editing}
