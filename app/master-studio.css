@@ -342,3 +342,27 @@
 .workspace-v4 .recent-sales-panel .recent-sale {min-width:0;padding:11px 17px}
 .workspace-v4 .recent-sale>span {min-width:0;overflow-wrap:anywhere}
 @media(max-width:767px){.calendar-view-bar{padding:0 10px 10px}.v4-agenda-list{padding:4px 10px 12px}.v4-agenda-cards{grid-template-columns:1fr}.workspace-v4 .recent-sales-panel .recent-sale{padding:10px}.workspace-v4 .v4-secondary-metrics{gap:8px}}
+
+.v4-directory-tools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;padding:0 17px 14px;border-bottom:1px solid #e6e9f1}
+.v4-directory-tools>input{width:min(100%,290px);min-width:0;height:39px;padding:9px 12px;border:1px solid #e0e4ee;border-radius:9px;color:#344158;font-size:12px;background:#fff}
+.v4-directory-tools>span,.v4-directory-loading{font-size:12px;color:#78849a}.v4-directory-loading{padding:20px}
+.v4-directory-list{padding:0 15px}
+.v4-directory-row{display:grid;grid-template-columns:40px minmax(0,1.3fr) minmax(0,1fr) minmax(76px,auto) auto;align-items:center;gap:9px 12px;padding:14px 3px;border-bottom:1px solid #edf0f5;min-width:0}
+.v4-directory-row:last-child{border:0}
+.v4-directory-row .member-avatar{width:38px!important;height:38px!important;min-width:38px;font-size:12px!important;margin:0!important}
+.v4-person-info,.v4-person-area{display:grid;min-width:0;gap:4px}
+.v4-person-info>strong,.v4-person-area>strong{font-size:12px;font-weight:700;color:#2b3850;overflow-wrap:anywhere}
+.v4-person-info>span,.v4-person-area>span,.v4-person-info small{font-size:11px;color:#7e899d;overflow-wrap:anywhere}
+.v4-status-pill{display:inline-flex;justify-self:start;align-items:center;border-radius:7px;padding:5px 8px;background:#f3f2f7;color:#667289;font-size:10px;font-weight:700;white-space:nowrap}
+.v4-status-pill[data-active=true]{background:#e8f5ed;color:#27794d}
+.v4-directory-row>.secondary,.v4-directory-row .v4-row-actions>.secondary{min-height:33px!important;padding:6px 10px!important}
+.v4-directory-row .v4-row-actions{flex-wrap:wrap;justify-content:flex-end}
+.v4-person-details{grid-column:2/-1;min-width:0}
+.v4-person-details summary{font-size:11px;font-weight:600;color:#5755b9;cursor:pointer;padding:2px 0}
+.v4-person-details .profile-details{display:grid;grid-template-columns:minmax(100px,auto) minmax(0,1fr);gap:8px 10px;margin-top:10px;padding:12px;border-radius:9px;background:#f8f9fc}
+.v4-person-details .profile-details dd{overflow-wrap:anywhere;text-align:left}
+.v4-profile-card{max-width:720px}
+.workspace-v4 .v4-profile-card .profile-details{margin-top:15px;gap:10px;min-width:0}
+.workspace-v4 .v4-profile-card .profile-details dd{overflow-wrap:anywhere}
+@media(max-width:1000px){.v4-directory-row{grid-template-columns:40px minmax(0,1fr) minmax(0,1fr) auto}.v4-directory-row>.v4-status-pill{grid-column:4;grid-row:1}.v4-directory-row>.secondary,.v4-directory-row>.v4-row-actions{grid-column:4;grid-row:2}.v4-person-details{grid-column:2/4;grid-row:2}}
+@media(max-width:767px){.hub-right{display:contents}.hub-right .attention-center{grid-row:1;grid-column:1}.hub-schedule{grid-row:2}.hub-right .hub-week{grid-row:3}.hub-goals-link{grid-row:4}.v4-directory-tools{padding:0 12px 11px}.v4-directory-tools>input{width:100%}.v4-directory-list{padding:0 11px}.v4-directory-row{grid-template-columns:35px minmax(0,1fr) auto;gap:8px}.v4-directory-row .member-avatar{width:34px!important;height:34px!important;min-width:34px}.v4-directory-row>.v4-person-area{grid-row:2;grid-column:2/-1}.v4-directory-row>.v4-status-pill{grid-column:3;grid-row:1}.v4-directory-row>.secondary,.v4-directory-row>.v4-row-actions{grid-column:2/-1;grid-row:3;justify-self:start}.v4-person-details{grid-column:2/-1;grid-row:4}.v4-person-details .profile-details{grid-template-columns:1fr;gap:5px}}
