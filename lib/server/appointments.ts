@@ -206,6 +206,16 @@ export async function saveAppointment(
           'Este vendedor já possui um compromisso neste horário.',
           { code: 'TIME_CONFLICT', canOverride: user.role === 'ADMIN' },
         );
+      if (statusData && previous) {
+        const updated = await tx.query<Appointment>(
+          `UPDATE appointments SET status=$2, reason=$3, version=version+1, updated_at=now()
+           WHERE id=$1 AND agenda_archived_at IS NULL RETURNING ${appointmentColumns}`,
+          [previous.id, statusData.status, statusData.reason],
+        );
+        if (!updated.rows[0]) throw new HttpError(404, 'Compromisso indisponível na Agenda.');
+        return { ...updated.rows[0], owner_name: owner.name,
+          opportunity_value: previous.opportunity_value == null ? null : Number(previous.opportunity_value) };
+      }
       if (data.is_opportunity && data.opportunity_id)
         throw new HttpError(400, 'Escolha criar ou vincular uma oportunidade, não ambos.');
       if (previous?.is_opportunity && !data.is_opportunity)

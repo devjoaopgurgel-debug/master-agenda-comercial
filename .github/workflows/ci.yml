@@ -26,6 +26,8 @@ jobs:
         run: npx --yes pnpm@10 install --frozen-lockfile
       - name: Testar
         run: npx --yes pnpm@10 test
+      - name: Validar ambiente isolado de revisão
+        run: npx --yes pnpm@10 exec tsx scripts/review-local.ts --setup-only
       - name: Lint
         run: npx --yes pnpm@10 lint
       - name: Typecheck

@@ -19,6 +19,8 @@ import { api, Picker } from './shared';
 import { Confirm } from './confirm';
 export function Invitations() {
   const [rows, setRows] = useState<Invitation[]>([]);
+  const [inviteScope,setInviteScope]=useState<'all'|'pending'|'closed'>('all');
+  const visibleRows=rows.filter(i=>inviteScope==='all'||(inviteScope==='pending'?!['ACEITO','CANCELADO'].includes(i.state):['ACEITO','CANCELADO'].includes(i.state)));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [create, setCreate] = useState(false);
@@ -47,74 +49,26 @@ export function Invitations() {
   }, []);
   return (
     <>
-      <div className="team-toolbar">
-        <p className="muted">
-          Somente pessoas convidadas podem ativar uma conta.
-        </p>
-        <button className="primary" onClick={() => setCreate(true)}>
-          Criar convite
-        </button>
-      </div>
-      {error && (
-        <p className="alert error" role="alert">
-          {error} <button onClick={() => void load()}>Tentar novamente</button>
-        </p>
-      )}
-      {loading ? (
-        <output>Carregando convites…</output>
-      ) : rows.length === 0 ? (
-        <section className="panel empty-state">
-          <h2>Nenhum convite criado</h2>
-          <p>Convide uma pessoa e defina seu acesso à Master.</p>
-        </section>
-      ) : (
-        <div className="team-grid">
-          {rows.map((i) => (
-            <section className="panel member-card" key={i.id}>
-              <span className="state-pill">{i.state}</span>
-              <h2>{i.name}</h2>
-              <p className="member-email">{i.email}</p>
-              <p>{i.phone}</p>
-              <p>
-                {i.role === 'ADMIN'
-                  ? 'Administração'
-                  : `Comercial • ${(i.commercial_areas?.length ? i.commercial_areas : i.commercial_area ? [i.commercial_area] : []).map((area) => AREA_LABEL[area]).join(', ')}`}
-              </p>
-              <p className="field-help">
-                Criado por {i.creator_name} em {dayLabel(i.created_at)}
-                <br />
-                Última emissão: {dayLabel(i.sent_at)}
-                <br />
-                Expira:{' '}
-                {dayLabel(i.expires_at, {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </p>
-              {i.state !== 'ACEITO' && (
-                <div className="invite-actions">
-                  <button
-                    className="secondary"
-                    onClick={() => setAction({ id: i.id, type: 'resend' })}
-                  >
-                    Reenviar convite
-                  </button>
-                  {i.state !== 'CANCELADO' && (
-                    <button
-                      className="text-button"
-                      onClick={() => setAction({ id: i.id, type: 'cancel' })}
-                    >
-                      Cancelar convite
-                    </button>
-                  )}
-                </div>
-              )}
-            </section>
-          ))}
-        </div>
-      )}
+      <section className="panel v4-directory">
+        <header className="hub-panel-heading"><div><h2>Convites de acesso</h2><p>Crie e acompanhe convites para a equipe.</p></div><button className="primary" type="button" onClick={()=>setCreate(true)}>Criar convite</button></header>
+        <div className="v4-directory-tools"><div className="v4-view-switch" aria-label="Situação dos convites">
+          <button type="button" aria-pressed={inviteScope==='all'} onClick={()=>setInviteScope('all')}>Todos</button>
+          <button type="button" aria-pressed={inviteScope==='pending'} onClick={()=>setInviteScope('pending')}>Pendentes e expirados</button>
+          <button type="button" aria-pressed={inviteScope==='closed'} onClick={()=>setInviteScope('closed')}>Encerrados</button>
+        </div><span>{visibleRows.length} registros</span></div>
+        {error&&<p className="alert error" role="alert">{error} <button onClick={()=>void load()}>Tentar novamente</button></p>}
+        {loading?<p className="v4-directory-loading">Carregando convites…</p>:<div className="v4-directory-list">
+          {visibleRows.map(i=><article className="v4-directory-row v4-invite-row" key={i.id}>
+            <span className="hub-event-icon">{i.name.slice(0,1).toUpperCase()}</span>
+            <div className="v4-person-info"><strong>{i.name}</strong><span>{i.email}</span></div>
+            <div className="v4-person-area"><strong>{i.role==='ADMIN'?'Administrador':'Vendedor'}</strong><span>{i.role==='ADMIN'?'Todas as áreas':(i.commercial_areas?.length?i.commercial_areas:i.commercial_area?[i.commercial_area]:[]).map(area=>AREA_LABEL[area]).join(' · ')}</span></div>
+            <span className="v4-status-pill" data-active={i.state==='ACEITO'}>{i.state}</span>
+            {i.state!=='ACEITO'&&<div className="v4-row-actions"><button className="secondary" type="button" onClick={()=>setAction({id:i.id,type:'resend'})}>Novo link</button>{i.state!=='CANCELADO'&&<button className="text-button" type="button" onClick={()=>setAction({id:i.id,type:'cancel'})}>Cancelar</button>}</div>}
+            <details className="v4-person-details"><summary>Detalhes do convite</summary><dl className="profile-details"><dt>Telefone</dt><dd>{i.phone}</dd><dt>Criado por</dt><dd>{i.creator_name} · {dayLabel(i.created_at)}</dd><dt>Última emissão</dt><dd>{dayLabel(i.sent_at)}</dd><dt>Expira em</dt><dd>{dayLabel(i.expires_at,{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}</dd></dl></details>
+          </article>)}
+          {!visibleRows.length&&<div className="hub-empty"><h3>Nenhum convite neste grupo</h3><p>Escolha outro filtro ou crie um convite de acesso.</p></div>}
+        </div>}
+      </section>
       {create && (
         <InvitationForm
           onClose={() => setCreate(false)}

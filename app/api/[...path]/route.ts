@@ -1,3 +1,4 @@
+import { previewPage } from '@/lib/report-catalog';
 import { z } from 'zod';
 import {
   login,
@@ -7,6 +8,7 @@ import {
   requireUser,
 } from '@/lib/server/auth';
 import { HttpError, requireOrigin } from '@/lib/server/security';
+import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
 import {
   listAppointments,
   getAppointment,
@@ -25,6 +27,9 @@ import {
 import { asUser } from '@/lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '@/lib/server/opportunities';
 import { commercialDashboard } from '@/lib/server/business-intelligence';
+import { listWeeklyTargets, saveWeeklyTargets } from '@/lib/server/weekly-targets';
+import { getAttentionSummary } from '@/lib/server/attention';
+import { buildReport } from '@/lib/server/reports';
 import { csvCell, STATUS_LABEL, type Notification } from '@/lib/domain';
 import { processJobs, materializeReminders } from '@/lib/server/jobs';
 import {
@@ -88,7 +93,17 @@ async function handler(request: Request, context: Context) {
       return (await request.formData()).get('photo');
     }
     let result: unknown;
-    if (key === 'auth/login' && method === 'POST')
+    if (key === 'auth/demo' && method === 'POST') {
+      if (!isLocalReviewDemo())
+        throw new HttpError(404, 'A demonstração está disponível somente no ambiente local de revisão.');
+      const input = z.object({ role: z.enum(['ADMIN', 'VENDEDOR']) }).strict().parse(await body());
+      result = await login({
+        email: REVIEW_DEMO_EMAILS[input.role],
+        password: REVIEW_DEMO_PASSWORD,
+        remember: false,
+      });
+    }
+    else if (key === 'auth/login' && method === 'POST')
       result = await login(await body());
     else if (key === 'auth/invitation' && method === 'POST')
       result = await validateInvitation(await body());
@@ -103,6 +118,7 @@ async function handler(request: Request, context: Context) {
     else {
       const user = await requireUser();
       if (key === 'auth/me' && method === 'GET') result = user;
+      else if (key === 'attention' && method === 'GET') result = await getAttentionSummary(user);
       else if (
         path[0] === 'profile-photo' &&
         path.length === 2 &&
@@ -159,7 +175,14 @@ async function handler(request: Request, context: Context) {
         result = await saveOpportunity(user, await body(), path[1]);
       else if (path[0] === 'opportunities' && path.length === 2 && method === 'DELETE')
         result = await deleteOpportunity(user, path[1], await body());
-      else if (key === 'targets' && method === 'GET')
+      else if (key === 'targets/weekly' && method === 'GET')
+         result = await listWeeklyTargets(
+           user, url.searchParams.get('seller') || '', url.searchParams.get('week') || '',
+         );
+       else if (path[0] === 'targets' && path[1] === 'weekly' &&
+                path.length === 3 && method === 'PUT')
+         result = await saveWeeklyTargets(user, path[2], await body());
+       else if (key === 'targets' && method === 'GET')
         result = await listTargets(
           user,
           url.searchParams.get('year'),
@@ -203,7 +226,24 @@ async function handler(request: Request, context: Context) {
         result = await commercialDashboard(user, url.searchParams);
       else if (key === 'commercial/report' && method === 'GET')
         result = await commercialSummary(user, url.searchParams);
-      else if (key === 'commercial/csv' && method === 'GET') {
+      else if ((key === 'reports/center' || key === 'reports/xlsx') && method === 'GET') {
+        const report = await buildReport(user, url.searchParams);
+        if (key === 'reports/xlsx') {
+          const { makeReportWorkbook } = await import('@/lib/server/report-workbook');
+          return new Response(await makeReportWorkbook(report), {
+            headers: {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="master-relatorio.xlsx"',
+              'Cache-Control': 'private, no-store',
+            },
+          });
+        }
+        const page = Number(url.searchParams.get('page') ?? 1);
+        const table = Number(url.searchParams.get('table') ?? 0);
+        if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(table) || table < 0 || table >= report.tables.length)
+          throw new HttpError(400, 'Página ou tabela inválida.');
+        result = previewPage(report, table, page);
+      } else if (key === 'commercial/csv' && method === 'GET') {
         const report = await commercialSummary(user, url.searchParams);
         const data = [
           ['Cliente', 'Vendedor', 'Área', 'Evento', 'Valor', 'Data da venda'],

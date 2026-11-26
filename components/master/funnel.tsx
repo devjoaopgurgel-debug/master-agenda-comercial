@@ -1,37 +1,44 @@
 'use client';
-import { useState } from 'react';
+import { ExportReport } from './report-center';
+import { useState, type ReactNode } from 'react';
 import {
   Baby,
   BriefcaseBusiness,
   CakeSlice,
   GraduationCap,
-  GripVertical,
+  Ellipsis,
+  ArrowUpRight,
+  Pencil,
+  ArrowRightLeft,
+  CalendarPlus,
+  Clock3,
   HeartHandshake,
   LayoutGrid,
-  LoaderCircle,
+  List,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Picker, api } from './shared';
+import { canManageOpportunity, OpportunityDeleteDialog, OpportunityStageDialog, OpportunityStagePicker, updateOpportunityStage } from './opportunity-actions';
+import { ContextHelp } from './context-help';
+import { ProfileAvatar } from './profile-photo';
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { filterFunnelByCreatedAt, funnelCreatedRange, type FunnelDatePreset, type FunnelDateRange } from '@/lib/funnel-date-filter';
+import { filterFunnelByAreas } from '@/lib/funnel-area-filter';
 import {
   AREA_LABEL,
   OPPORTUNITY_STAGES,
   OPPORTUNITY_STAGE_LABEL,
   dayLabel,
   formatCurrency,
-  initials,
+  dateKey,
   profileAreas,
   type Appointment,
   type OpportunityStage,
   type Profile,
 } from '@/lib/domain';
+
+const opportunityDragType = 'application/x-master-opportunity';
 
 const areaFilters = [
   { value: '', label: 'Geral', icon: LayoutGrid },
@@ -45,18 +52,24 @@ const areaFilters = [
 export function Funnel({
   appointments,
   user,
-  category,
-  onCategory,
   onOpen,
+  onSchedule,
+  team,
+  searchControls,
+  activeSearchFilters, ownerFilter, searchFilter,
+  onClearSearch,
   onCreate,
   onReload,
   onMessage,
 }: {
   appointments: Appointment[];
   user: Profile;
-  category: string;
-  onCategory: (category: string) => void;
-  onOpen: (appointment: Appointment) => void;
+  onOpen: (appointment: Appointment, edit?: boolean) => void;
+  onSchedule: (appointment: Appointment) => void;
+  team: Profile[];
+  searchControls: ReactNode;
+  activeSearchFilters: number; ownerFilter:string; searchFilter:string;
+  onClearSearch: () => void;
   onCreate: () => void;
   onReload: () => void;
   onMessage: (message: string) => void;
@@ -64,7 +77,11 @@ export function Funnel({
   const [datePreset, setDatePreset] = useState<FunnelDatePreset>('all');
   const [customDates, setCustomDates] = useState<FunnelDateRange>({ from: '', to: '' });
   const allRows = appointments.filter((appointment) => appointment.is_opportunity);
-  const rows = filterFunnelByCreatedAt(allRows, datePreset, customDates);
+  const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
+  const [view, setView] = useState<'board'|'list'>('board');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = activeSearchFilters + selectedAreas.length + Number(datePreset !== 'all');
+  const rows = filterFunnelByAreas(filterFunnelByCreatedAt(allRows, datePreset, customDates), selectedAreas);
   const selectedRange = funnelCreatedRange(datePreset, customDates);
   const invalidRange = !!selectedRange.from && !!selectedRange.to &&
     selectedRange.from > selectedRange.to;
@@ -87,9 +104,9 @@ export function Funnel({
     stage: 'GANHO' | 'PERDA';
   } | null>(null);
   const [deleteChoice, setDeleteChoice] = useState<Appointment | null>(null);
-  const [deleteReason, setDeleteReason] = useState('');
-  const [deleteError, setDeleteError] = useState('');
-  const [deleting, setDeleting] = useState(false);
+  const [stageChoice, setStageChoice] = useState<Appointment | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const now = new Date();
   const won = rows.filter((row) => row.opportunity_stage === 'GANHO');
   const lost = rows.filter((row) => row.opportunity_stage === 'PERDA');
   const negotiating = rows.filter((row) =>
@@ -109,7 +126,7 @@ export function Funnel({
   };
 
   async function move(appointment: Appointment, stage: OpportunityStage) {
-    if (appointment.opportunity_stage === stage) return;
+    if (movingId || appointment.opportunity_stage === stage) return;
     if (
       user.role !== 'ADMIN' &&
       ['GANHO', 'PERDA'].includes(appointment.opportunity_stage || '')
@@ -123,16 +140,9 @@ export function Funnel({
       setPending({ appointment, stage });
       return;
     }
+    setMovingId(appointment.id);
     try {
-      await api(`/api/opportunities/${appointment.id}/stage`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          stage,
-          value: appointment.opportunity_value,
-          reason: '',
-          version: appointment.version,
-        }),
-      });
+      await updateOpportunityStage(appointment, stage, appointment.opportunity_value, '');
       onReload();
       onMessage(
         `${appointment.client} avançou para ${OPPORTUNITY_STAGE_LABEL[stage]}.`,
@@ -143,37 +153,81 @@ export function Funnel({
           ? error.message
           : 'Não foi possível atualizar a oportunidade.',
       );
+    } finally {
+      setMovingId(null);
     }
+  }
+
+  function actions(appointment: Appointment) {
+    const manage = canManageOpportunity(user, appointment);
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger className="studio-deal-menu-trigger" aria-label={`Ações de ${appointment.client}`}>
+          <Ellipsis size={19} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="studio-deal-menu">
+          <DropdownMenuItem onClick={() => onOpen(appointment)}><ArrowUpRight /> Abrir oportunidade</DropdownMenuItem>
+          {manage && <>
+            <DropdownMenuItem onClick={() => onOpen(appointment, true)}><Pencil /> Editar oportunidade</DropdownMenuItem>
+            <DropdownMenuItem disabled={!!movingId} onClick={() => setStageChoice(appointment)}><ArrowRightLeft /> Alterar etapa</DropdownMenuItem>
+          </>}
+          <DropdownMenuItem onClick={() => onSchedule(appointment)}><CalendarPlus /> Agendar atividade</DropdownMenuItem>
+          {manage && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={() => setDeleteChoice(appointment)}><Trash2 /> Excluir oportunidade</DropdownMenuItem>
+          </>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
   }
 
   return (
     <>
+      <div className="v4-funnel-controls">
+        <div className="v4-funnel-top">
+          <div className="v4-view-switch" aria-label="Visualização do funil">
+            <button type="button" aria-pressed={view==='board'} onClick={()=>setView('board')}><LayoutGrid size={15}/> Quadro</button>
+            <button type="button" aria-pressed={view==='list'} onClick={()=>setView('list')}><List size={16}/> Lista</button>
+          </div>
+          {searchControls}
+          <ExportReport module="funil" defaults={{...selectedRange,owner:ownerFilter,areas:selectedAreas,q:searchFilter}}/>
+          <button type="button" className="secondary" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>
+            <SlidersHorizontal size={15} /> Filtros {filterCount > 0 && <span>({filterCount})</span>}
+          </button>
+          <ContextHelp title="Oportunidades sem acompanhamento">O sinal indica que uma oportunidade aberta está há pelo menos sete dias sem atualização. É um lembrete de acompanhamento.</ContextHelp>
+          {filterCount > 0 && <button type="button" className="text-button" onClick={() => {
+            onClearSearch();
+            setSelectedAreas([]);
+            setDatePreset('all');
+            setCustomDates({ from: '', to: '' });
+          }}>Limpar filtros</button>}
+        </div>
+      {filtersOpen && <>
       <div className="funnel-toolbar">
-        {(user.role === 'ADMIN' || profileAreas(user).length > 1) && (
-          <fieldset
-            className="area-icon-filters"
-            aria-label="Filtrar funil por área comercial"
-          >
-            {visibleAreaFilters.map((filter) => {
-              const Icon = filter.icon;
-              return (
-                <button
-                  type="button"
-                  key={filter.label}
-                  aria-label={`Filtrar por ${filter.label}`}
-                  aria-pressed={category === filter.value}
-                  title={filter.label}
-                  onClick={() => onCategory(filter.value)}
-                >
-                  <Icon size={21} />
-                </button>
-              );
-            })}
-          </fieldset>
-        )}
-        <p className="funnel-help">
-          Arraste os cartões ou use o seletor para avançar cada negociação.
-        </p>
+        <fieldset className="funnel-area-checks" aria-label="Filtrar funil por áreas comerciais">
+          <legend>Áreas comerciais</legend>
+          <button type="button" className="funnel-area-all"
+            aria-pressed={selectedAreas.length === 0}
+            onClick={() => setSelectedAreas([])}>
+            Todas
+          </button>
+          {visibleAreaFilters.filter(filter => filter.value).map(filter => {
+            const Icon = filter.icon;
+            const selected = selectedAreas.includes(filter.value);
+            return (
+              <label key={filter.value} className={selected ? 'selected' : ''}>
+                <input type="checkbox" checked={selected}
+                  aria-label={`Incluir ${filter.label} no Funil`}
+                  onChange={event => setSelectedAreas(previous =>
+                    event.target.checked
+                      ? [...previous, filter.value]
+                      : previous.filter(area => area !== filter.value))}/>
+                <Icon size={16} aria-hidden />
+                {filter.label}
+              </label>
+            );
+          })}
+        </fieldset>
       </div>
 
       <section className="funnel-date-filters" aria-label="Filtrar oportunidades por data de criação">
@@ -221,6 +275,8 @@ export function Funnel({
             : `${rows.length} de ${allRows.length} oportunidades · data de cadastro, horário de Brasília`}
         </p>
       </section>
+      </>}
+      </div>
 
       <section className="commercial-kpis" aria-label="Resumo do funil">
         <Metric label="Total de oportunidades" value={String(metrics.total)} />
@@ -236,6 +292,7 @@ export function Funnel({
         />
       </section>
 
+      {view==='board' ? <>
       <div className="pipeline-mobile-tabs" aria-label="Etapas do funil">
         {OPPORTUNITY_STAGES.map((stage) => (
           <button
@@ -268,13 +325,16 @@ export function Funnel({
                 over === stage ? 'drag-over' : ''
               } ${mobileStage === stage ? 'mobile-selected' : ''}`}
               onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes(opportunityDragType)) return;
                 event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
                 setOver(stage);
               }}
               onDragLeave={() => setOver(null)}
               onDrop={(event) => {
                 event.preventDefault();
-                const appointment = rows.find((row) => row.id === dragging);
+                const id = event.dataTransfer.getData(opportunityDragType);
+                const appointment = rows.find((row) => row.id === id && canManageOpportunity(user, row));
                 setDragging(null);
                 setOver(null);
                 if (appointment) void move(appointment, stage);
@@ -310,16 +370,13 @@ export function Funnel({
                   >
                     <button
                       type="button"
-                      draggable={
-                        user.role === 'ADMIN' ||
-                        !['GANHO', 'PERDA'].includes(stage)
-                      }
+                      draggable={!movingId && canManageOpportunity(user, appointment)}
                       className="opportunity-card-main"
                       onClick={() => onOpen(appointment)}
                       onDragStart={(event) => {
                         setDragging(appointment.id);
                         event.dataTransfer.setData(
-                          'text/plain',
+                          opportunityDragType,
                           appointment.id,
                         );
                         event.dataTransfer.effectAllowed = 'move';
@@ -329,56 +386,23 @@ export function Funnel({
                         setOver(null);
                       }}
                     >
-                      <span className="opportunity-card-top">
-                        <span>{appointment.type}</span>
-                        <GripVertical size={15} aria-hidden />
-                      </span>
                       <strong>{appointment.client}</strong>
                       <small>{appointment.category}</small>
-                      <b>{formatCurrency(appointment.opportunity_value)}</b>
-                      <span className="opportunity-date">
-                        {appointment.record_kind === 'OPPORTUNITY' ? 'Sem agendamento obrigatório' :
-                        dayLabel(appointment.starts_at, {
-                          day: '2-digit',
-                          month: '2-digit',
-                          year: 'numeric',
-                        })}
-                      </span>
+                      <b>{appointment.opportunity_value == null ? 'Valor a definir' : formatCurrency(appointment.opportunity_value)}</b>
                       <span className="opportunity-owner">
-                        <i>{initials(appointment.owner_name)}</i>
-                        {appointment.owner_name}
+                        <ProfileAvatar person={{ id: appointment.owner_id, name: appointment.owner_name,
+                          avatar_updated_at: team.find(person => person.id === appointment.owner_id)?.avatar_updated_at }} />
+                        <span>{appointment.owner_name}<small>
+                          {dateKey(appointment.updated_at) === dateKey(now)
+                            ? 'Atualizado hoje' : `Atualizado em ${dayLabel(appointment.updated_at)}`}
+                        </small></span>
                       </span>
-                      {stage === 'PERDA' && (
-                        <em>{appointment.opportunity_loss_reason}</em>
-                      )}
+                      {stage !== 'GANHO' && stage !== 'PERDA' &&
+                        now.getTime() - new Date(appointment.updated_at).getTime() >= 7 * 86400000 &&
+                        <span className="studio-deal-attention"><Clock3 size={13} /> Sem atualização há 7 dias ou mais</span>}
+                      {movingId === appointment.id && <span className="studio-deal-attention">Movendo…</span>}
                     </button>
-                    <Picker
-                      label={`Alterar etapa de ${appointment.client}`}
-                      value={stage}
-                      onChange={(value) =>
-                        void move(appointment, value as OpportunityStage)
-                      }
-                      options={OPPORTUNITY_STAGES.map((value) => ({
-                        value,
-                        label: OPPORTUNITY_STAGE_LABEL[value],
-                      }))}
-                      className="stage-picker"
-                    />
-                    {(user.role === 'ADMIN' ||
-                      (appointment.owner_id === user.id && !['GANHO', 'PERDA'].includes(stage))) && (
-                      <button
-                        type="button"
-                        className="text-button danger-text"
-                        aria-label={`Excluir oportunidade de ${appointment.client}`}
-                        onClick={() => {
-                          setDeleteChoice(appointment);
-                          setDeleteReason('');
-                          setDeleteError('');
-                        }}
-                      >
-                        <Trash2 size={15} /> Excluir
-                      </button>
-                    )}
+                    {actions(appointment)}
                   </article>
                 ))}
                 {!stageRows.length && (
@@ -391,68 +415,30 @@ export function Funnel({
           );
         })}
       </div>
-      {deleteChoice && (
-        <Dialog open onOpenChange={(open) => !open && !deleting && setDeleteChoice(null)}>
-          <DialogContent className="master-dialog reason-dialog">
-            <DialogTitle>Excluir oportunidade do Funil?</DialogTitle>
-            <DialogDescription>
-              {deleteChoice.client} · {deleteChoice.category}. O registro sairá do Funil,
-              mas o histórico será preservado. Compromissos vinculados continuam na Agenda,
-              apenas sem o vínculo comercial.
-              {deleteChoice.record_kind === 'APPOINTMENT' &&
-                ' Este registro antigo continuará aparecendo na Agenda.'}
-            </DialogDescription>
-            <form onSubmit={async (event) => {
-              event.preventDefault();
-              if (deleteChoice.opportunity_stage === 'GANHO' && deleteReason.trim().length < 3) {
-                setDeleteError('Informe uma justificativa para excluir uma venda ganha.');
-                return;
-              }
-              setDeleting(true);
-              setDeleteError('');
-              try {
-                await api(`/api/opportunities/${deleteChoice.id}`, {
-                  method: 'DELETE',
-                  body: JSON.stringify({
-                    confirmed: true,
-                    version: deleteChoice.version,
-                    reason: deleteReason.trim(),
-                  }),
-                });
-                setDeleteChoice(null);
-                onReload();
-                onMessage('Oportunidade retirada do Funil. Histórico e Agenda preservados.');
-              } catch (error) {
-                setDeleteError(error instanceof Error ? error.message : 'Não foi possível excluir.');
-              } finally {
-                setDeleting(false);
-              }
-            }}>
-              <label>
-                Justificativa {deleteChoice.opportunity_stage === 'GANHO' ? '*' : '(opcional)'}
-                <textarea
-                  value={deleteReason}
-                  onChange={(event) => setDeleteReason(event.target.value)}
-                  required={deleteChoice.opportunity_stage === 'GANHO'}
-                  minLength={deleteChoice.opportunity_stage === 'GANHO' ? 3 : undefined}
-                  maxLength={2000}
-                  rows={3}
-                  placeholder="Motivo da exclusão"
-                />
-              </label>
-              {deleteError && <p className="alert error" role="alert">{deleteError}</p>}
-              <div className="editor-actions">
-                <button className="secondary" type="button" disabled={deleting}
-                  onClick={() => setDeleteChoice(null)}>Cancelar</button>
-                <button className="danger-button" disabled={deleting ||
-                  (deleteChoice.opportunity_stage === 'GANHO' && deleteReason.trim().length < 3)}>
-                  {deleting ? 'Excluindo…' : 'Confirmar exclusão'}
-                </button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
-      )}
+      </> : <section className="panel v4-deals-list">
+        <header className="hub-panel-heading"><div><h2>Oportunidades</h2><p>{rows.length} registros no filtro atual</p></div><button className="secondary" type="button" onClick={onCreate}><Plus size={16}/> Adicionar</button></header>
+        {rows.length ? <div className="v4-table-scroll"><table><thead><tr><th>Cliente / Evento</th><th>Responsável</th><th>Valor</th><th>Etapa</th><th>Ações</th></tr></thead><tbody>
+          {rows.map(appointment=><tr key={appointment.id}>
+            <td><button className="table-link" type="button" onClick={()=>onOpen(appointment)}>{appointment.client}</button><small>{appointment.category}</small></td>
+            <td>{appointment.owner_name}</td><td><strong>{appointment.opportunity_value == null ? 'Valor a definir' : formatCurrency(appointment.opportunity_value)}</strong></td>
+            <td>{OPPORTUNITY_STAGE_LABEL[appointment.opportunity_stage || 'PROSPECCAO']}</td>
+            <td>{actions(appointment)}</td>
+          </tr>)}
+        </tbody></table></div> : <div className="hub-empty"><h3>Nenhuma oportunidade neste recorte</h3><p>Altere os filtros ou adicione um cliente.</p></div>}
+      </section>}
+      {deleteChoice && <OpportunityDeleteDialog appointment={deleteChoice}
+        onClose={() => setDeleteChoice(null)}
+        onSaved={() => {
+          setDeleteChoice(null);
+          onReload();
+          onMessage('Oportunidade retirada do Funil. Histórico e Agenda preservados.');
+        }} />}
+      {stageChoice && <OpportunityStagePicker appointment={stageChoice}
+        onClose={() => setStageChoice(null)}
+        onSelect={stage => {
+          setStageChoice(null);
+          void move(stageChoice, stage);
+        }} />}
       {pending && (
         <OpportunityStageDialog
           appointment={pending.appointment}
@@ -486,119 +472,7 @@ function Metric({
     <div>
       <span>{label}</span>
       <strong>{value}</strong>
-      {help && <small>{help}</small>}
+      {help && <small className="studio-heading-with-help">{help} <ContextHelp title="Taxa de conversão">Divide os negócios ganhos pela soma de ganhos e perdas que aparecem neste recorte do Funil.</ContextHelp></small>}
     </div>
-  );
-}
-
-function OpportunityStageDialog({
-  appointment,
-  stage,
-  onClose,
-  onSaved,
-}: {
-  appointment: Appointment;
-  stage: 'GANHO' | 'PERDA';
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [value, setValue] = useState(
-    appointment.opportunity_value == null
-      ? ''
-      : String(appointment.opportunity_value),
-  );
-  const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  return (
-    <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="master-dialog opportunity-stage-dialog">
-        <DialogTitle>
-          {stage === 'GANHO' ? 'Concluir venda' : 'Registrar perda'}
-        </DialogTitle>
-        <DialogDescription>
-          {appointment.client} · {appointment.category}. Esta alteração ficará
-          registrada no histórico.
-        </DialogDescription>
-        <form
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (stage === 'GANHO' && Number(value) <= 0) {
-              setError(
-                'Informe um valor maior que zero para concluir a venda.',
-              );
-              return;
-            }
-            if (stage === 'PERDA' && !reason.trim()) {
-              setError('Informe a justificativa da perda.');
-              return;
-            }
-            setBusy(true);
-            setError('');
-            try {
-              await api(`/api/opportunities/${appointment.id}/stage`, {
-                method: 'PATCH',
-                body: JSON.stringify({
-                  stage,
-                  value: value === '' ? null : Number(value),
-                  reason,
-                  version: appointment.version,
-                }),
-              });
-              onSaved();
-            } catch (cause) {
-              setError(
-                cause instanceof Error
-                  ? cause.message
-                  : 'Não foi possível atualizar a oportunidade.',
-              );
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <label>
-            Valor da oportunidade {stage === 'GANHO' ? '*' : ''}
-            <input
-              type="number"
-              inputMode="decimal"
-              min="0"
-              step="0.01"
-              required={stage === 'GANHO'}
-              value={value}
-              onChange={(event) => setValue(event.target.value)}
-              placeholder="0,00"
-            />
-          </label>
-          {stage === 'PERDA' && (
-            <label>
-              Justificativa da perda *
-              <textarea
-                required
-                maxLength={2000}
-                rows={4}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                placeholder="Informe por que a oportunidade foi perdida."
-              />
-            </label>
-          )}
-          {error && (
-            <p className="alert error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="editor-actions">
-            <button type="button" className="secondary" onClick={onClose}>
-              Voltar
-            </button>
-            <button className="primary" disabled={busy}>
-              {busy && <LoaderCircle className="spin" size={16} />}
-              Confirmar
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

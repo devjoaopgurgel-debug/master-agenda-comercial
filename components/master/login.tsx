@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useState } from 'react';
 import {
   ArrowRight,
@@ -7,10 +8,9 @@ import {
   EyeOff,
   LockKeyhole,
   LoaderCircle,
-  CalendarDays,
 } from 'lucide-react';
-import { Brand } from './brand';
-export function Login() {
+
+export function Login({ reviewDemo }: { reviewDemo: boolean }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -19,6 +19,25 @@ export function Login() {
   const [error, setError] = useState('');
   const [recover, setRecover] = useState(false);
   const [message, setMessage] = useState('');
+  async function enterDemo(role: 'ADMIN' | 'VENDEDOR') {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/auth/demo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role }),
+      });
+      const data = await response.json();
+      if (!response.ok)
+        throw new Error(data.error || 'Não foi possível abrir o acesso DEMO.');
+      window.location.assign(data.redirect);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verifique sua conexão.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: React.SyntheticEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -47,43 +66,18 @@ export function Login() {
     }
   }
   return (
-    <main className="login-page">
-      <section className="login-brand-panel">
-        <Brand />
-        <span className="eyebrow login-edition">AGENDA COMERCIAL · MASTER</span>
-        <div className="login-statement">
-          <span className="small-line" />
-          <h1>
-            Grandes eventos.
-            <br />
-            <span>
-              Cada detalhe
-              <br />
-              no seu tempo.
-            </span>
-          </h1>
-          <p>
-            Uma agenda que acompanha o ritmo
-            <br />
-            de quem faz acontecer.
-          </p>
-        </div>
-        <div className="login-panel-footer">
-          <span>PRODUÇÕES & EVENTOS</span>
-          <span>ORGANIZAR. CONECTAR. REALIZAR.</span>
+    <main className="studio-login">
+      <section className="studio-login-brand" aria-label="Master Produções e Eventos">
+        <div className="studio-login-signature">
+          <div className="studio-login-mark">
+            <Image src="/master-logo.png" alt="Master Produções e Eventos" width={484} height={413} preload unoptimized />
+          </div>
+          <p>Agenda Comercial</p>
         </div>
       </section>
-      <section className="login-form-panel">
-        <div className="login-top-note">
-          <CalendarDays size={17} />
-          <span>Seu comercial, em sintonia.</span>
-        </div>
-        <div className="login-form-wrap">
-          <div className="login-symbol">
-            <LockKeyhole size={23} strokeWidth={1.5} />
-          </div>
-          <span className="eyebrow">BEM-VINDO À MASTER</span>
-          <h2>{recover ? 'Recuperar acesso' : 'Seu dia começa aqui.'}</h2>
+      <section className="studio-login-access">
+        <div className="studio-login-form-wrap">
+          <h1>{recover ? 'Recuperar acesso' : 'Acesse sua agenda'}</h1>
           <p className="muted">
             {recover
               ? 'Informe o e-mail cadastrado na sua equipe.'
@@ -174,11 +168,24 @@ export function Login() {
               </button>
             )}
           </form>
-          <Link className="secondary" href="/ativar">
-            Criar / definir senha
-          </Link>
+          {reviewDemo && !recover && (
+            <section className="review-demo-entry" aria-label="Acesso de demonstração local">
+              <strong>Versão DEMO para revisão</strong>
+              <p>Use dados fictícios. Seu login oficial não funciona nesta cópia isolada.</p>
+              <button type="button" className="primary"
+                onClick={() => void enterDemo('ADMIN')} disabled={busy}>
+                Entrar como ADMIN DEMO
+              </button>
+              <button type="button" className="secondary"
+                onClick={() => void enterDemo('VENDEDOR')} disabled={busy}>
+                Entrar como VENDEDOR DEMO
+              </button>
+              <small>Apenas neste computador. Nenhuma alteração será enviada para a produção.</small>
+            </section>
+          )}
+          <Link className="studio-login-invite" href="/ativar">Criar senha de acesso</Link>
         </div>
-        <footer className="login-footer">
+        <footer className="studio-login-footer">
           <LockKeyhole size={13} />
           <span>Acesso exclusivo à equipe Master.</span>
           <span>© {new Date().getFullYear()} Master</span>

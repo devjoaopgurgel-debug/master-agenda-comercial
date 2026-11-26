@@ -1,4 +1,7 @@
 'use client';
+import { lastDayOfMonth } from '@/lib/report-catalog';
+import { ExportReport } from './report-center';
+import { PersonalWeeklyTargets } from './weekly-targets';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -442,6 +445,7 @@ export function SalesView({
   const { data, loading, error, retry } = useCommercialReport(query);
   return (
     <>
+      <ExportReport module="vendas" defaults={{from,to,owner,area:category,q:search}}/>
       <div className="commercial-filters sales-filters">
         {user.role === 'ADMIN' && (
           <div className="filter-control">
@@ -566,14 +570,25 @@ export function SalesView({
   );
 }
 
+export function SalesWorkspace({user,team,onOpen,initialView}:{
+  user:Profile; team:Profile[]; onOpen:(appointment:Appointment)=>void; initialView:'records'|'results';
+}) {
+  const [reportView,setReportView]=useState(initialView);
+  return <>
+    {user.role==='ADMIN' && <nav className="v4-view-switch" aria-label="Vendas">
+      <button aria-pressed={reportView==='records'} onClick={()=>setReportView('records')}>Registros de vendas</button>
+      <button aria-pressed={reportView==='results'} onClick={()=>setReportView('results')}>Resultados do período</button>
+    </nav>}
+    {reportView==='records' || user.role!=='ADMIN' ? <SalesView user={user} team={team} onOpen={onOpen}/>:<SalesReport user={user} team={team}/>}
+  </>;
+}
+
 export function SalesReport({
   user,
   team,
-  onOpen,
 }: {
   user: Profile;
   team: Profile[];
-  onOpen: (appointment: Appointment) => void;
 }) {
   const today = dateKey();
   const [mode, setMode] = useState<'year' | 'month' | 'custom'>('month');
@@ -584,8 +599,9 @@ export function SalesReport({
   const [owner, setOwner] = useState('');
   const [reportScope, setReportScope] =
     useState<TargetPerformanceScope>(
-      user.role === 'VENDEDOR' ? 'FORMATURA' : 'GERAL',
+      user.role === 'VENDEDOR' ? (profileAreas(user).includes('FORMATURA') ? 'FORMATURA' : 'CORPORATIVO_SOCIAL') : 'GERAL',
     );
+  const [reportView,setReportView]=useState<'overview'|'weekly'>('overview');
   const valid = mode !== 'custom' || (!!from && !!to && from <= to);
   const query = useMemo(() => {
     const params = new URLSearchParams({ mode });
@@ -636,6 +652,16 @@ export function SalesReport({
       : REPORT_AREA_OPTIONS;
   return (
     <>
+      {reportView!=='weekly' && <ExportReport module={user.role==='ADMIN'?'vendas':'desempenho'} defaults={{owner,segment:reportScope,kind:user.role==='ADMIN'?'vendas':'metas-mensais',from:mode==='custom'?from:year+'-'+(mode==='year'?'01':month.padStart(2,'0'))+'-01',to:mode==='custom'?to:lastDayOfMonth(Number(year),mode==='year'?12:Number(month))}}/>}
+      {user.role==='VENDEDOR' && <div className="v4-report-nav">
+        <div className="v4-view-switch" aria-label="Conteúdo do relatório">
+          <button type="button" aria-pressed={reportView==='overview'} onClick={()=>setReportView('overview')}>Minhas metas</button>
+          {user.role==='VENDEDOR' && <button type="button" aria-pressed={reportView==='weekly'} onClick={()=>setReportView('weekly')}>Metas semanais</button>}
+        </div>
+        <span>Escolha o que deseja acompanhar</span>
+      </div>
+      }
+      {reportView === 'weekly' && user.role === 'VENDEDOR' ? <PersonalWeeklyTargets sellerId={user.id} /> : <>
       <section className="panel report-filter-panel">
         <div className="report-filter-heading">
           <div>
@@ -771,7 +797,7 @@ export function SalesReport({
       )}
       {data && valid && (
         <>
-          {user.role === 'ADMIN' && <section
+          {reportView==='overview' && user.role === 'ADMIN' && <section
             className="commercial-kpis report-summary"
             aria-label="Indicadores de vendas"
           >
@@ -808,43 +834,21 @@ export function SalesReport({
             />
           </section>}
 
-          {user.role === 'ADMIN' && <div className="sales-section-heading">
+          {reportView==='overview' && user.role === 'ADMIN' && <div className="sales-section-heading">
             <div>
-              <h2>
-                Gestão de vendas
-              </h2>
+              <h2>Contexto da equipe</h2>
               <p>
-                {`Visão de ${scopeLabel} no período selecionado.`}
+                {`Informações complementares · ${scopeLabel}.`}
               </p>
             </div>
           </div>}
-          {user.role === 'ADMIN' && (
-            <section className="management-cards">
+          {reportView==='overview' && user.role === 'ADMIN' && (
+            <section className="management-cards v4-secondary-metrics">
               <SummaryMetric
                 icon={Users}
                 label="Equipe"
                 value={String(data.active_sellers)}
                 help="vendedores ativos"
-              />
-              <SummaryMetric
-                icon={WalletCards}
-                label="Vendido pela equipe"
-                value={formatCurrency(data.total_sold)}
-                help={data.period.label}
-              />
-              <SummaryMetric
-                icon={Target}
-                label="Meta da equipe"
-                value={
-                  data.target_defined
-                    ? formatCurrency(data.team_target)
-                    : 'Não definida'
-                }
-                help={
-                  attainment === null
-                    ? 'Sem meta no período'
-                    : `${Math.round(attainment)}% de atingimento`
-                }
               />
               <SummaryMetric
                 icon={TrendingUp}
@@ -865,7 +869,7 @@ export function SalesReport({
             </section>
           )}
 
-          {data.monthly_targets &&
+          {reportView==='overview' && data.monthly_targets &&
             (user.role === 'VENDEDOR' ? (
               <SellerMonthlyPerformance
                 targets={data.monthly_targets}
@@ -886,7 +890,7 @@ export function SalesReport({
                 : 'sales-report-grid'
             }
           >
-            {user.role === 'ADMIN' && (
+            {reportView==='overview' && user.role === 'ADMIN' && (
               <section className="panel ranking-panel">
                 <div className="panel-heading">
                   <div>
@@ -964,50 +968,11 @@ export function SalesReport({
                 )}
               </section>
             )}
-            <section className="panel recent-sales-panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>
-                    {user.role === 'ADMIN'
-                      ? 'Contratos fechados'
-                      : 'Minhas vendas'}
-                  </h2>
-                  <p>Vendas mais recentes do período.</p>
-                </div>
-              </div>
-              {data.sales.length ? (
-                data.sales.slice(0, 8).map((sale) => (
-                  <button
-                    className="recent-sale"
-                    onClick={() => onOpen(sale)}
-                    key={sale.id}
-                  >
-                    <span>
-                      <strong>{sale.client}</strong>
-                      <small>
-                        {sale.owner_name} · {sale.category}
-                      </small>
-                    </span>
-                    <span>
-                      <b>{formatCurrency(sale.opportunity_value)}</b>
-                      <small>
-                        {sale.opportunity_closed_at
-                          ? dayLabel(sale.opportunity_closed_at)
-                          : '—'}
-                      </small>
-                    </span>
-                    <ArrowUpRight size={15} />
-                  </button>
-                ))
-              ) : (
-                <p className="muted empty-inline">
-                  Nenhum contrato fechado neste período.
-                </p>
-              )}
-            </section>
+
           </div>
         </>
       )}
+      </>}
     </>
   );
 }

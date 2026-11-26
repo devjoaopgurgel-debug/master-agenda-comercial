@@ -1,4 +1,7 @@
 'use client';
+import { paceLevel } from '@/lib/performance-pace';
+import { lastDayOfMonth } from '@/lib/report-catalog';
+import { ExportReport } from './report-center';
 import { useEffect, useState } from 'react';
 import {
   BellRing,
@@ -23,6 +26,8 @@ import {
 } from '@/components/ui/dialog';
 import { api, Empty, Picker } from './shared';
 import { ProfileAvatar } from './profile-photo';
+import { WeeklyTargets } from './weekly-targets';
+import { ContextHelp } from './context-help';
 import { PerformanceMetricCard } from './performance-metric-card';
 import {
   AREA_LABEL,
@@ -111,6 +116,7 @@ export function TeamPerformance({
     key: string;
     values: FormValues;
   } | null>(null);
+  const [segments, setSegments] = useState<{key:string; formatura:boolean; corporateSocial:boolean}|null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -121,6 +127,8 @@ export function TeamPerformance({
   const [performanceScope, setPerformanceScope] =
     useState<TargetPerformanceScope>('GERAL');
   const [editingTargets, setEditingTargets] = useState(false);
+  const [activeView, setActiveView] = useState<'resumo' | 'metas' | 'alertas'>('resumo');
+  const [goalPeriod,setGoalPeriod]=useState<'monthly'|'weekly'>('monthly');
   const [alertToRelease, setAlertToRelease] =
     useState<PerformanceMetricAlert | null>(null);
   const [releasingAlert, setReleasingAlert] = useState(false);
@@ -162,6 +170,15 @@ export function TeamPerformance({
   );
   const draftKey = `${period}:${selectedSeller}`;
   const values = draft?.key === draftKey ? draft.values : valuesFor(selected);
+  const selectedSegments = segments?.key === draftKey
+    ? segments
+    : {
+        key: draftKey,
+        formatura: Boolean(selected?.targets?.formatura.id),
+        corporateSocial: Boolean(selected?.targets?.corporate_social.id),
+      };
+  const toggleSegment = (name: 'formatura' | 'corporateSocial', checked: boolean) =>
+    setSegments({ ...selectedSegments, [name]: checked });
   const updateValues = (change: Partial<FormValues>) =>
     setDraft({
       key: draftKey,
@@ -219,22 +236,17 @@ export function TeamPerformance({
 
   async function save() {
     if (!selected?.targets || !data) return;
-    const adhesions = numericValue(values.adhesions, true);
-    const contracts = numericValue(values.contracts, true);
-    const formaturaRevenue = numericValue(values.formaturaRevenue, false);
-    const corporateSocialRevenue = numericValue(
-      values.corporateSocialRevenue,
-      false,
-    );
-    if (
-      adhesions === null ||
-      contracts === null ||
-      formaturaRevenue === null ||
-      corporateSocialRevenue === null
-    ) {
-      onMessage(
-        'Preencha todas as metas com valores válidos. Adesões e contratos devem ser números inteiros iguais ou maiores que zero.',
-      );
+    if (!selectedSegments.formatura && !selectedSegments.corporateSocial) {
+      onMessage('Marque Formatura, Corporativo / Social ou ambos para salvar.');
+      return;
+    }
+    const adhesions = selectedSegments.formatura ? numericValue(values.adhesions, true) : null;
+    const contracts = selectedSegments.formatura ? numericValue(values.contracts, true) : null;
+    const formaturaRevenue = selectedSegments.formatura ? numericValue(values.formaturaRevenue, false) : null;
+    const corporateSocialRevenue = selectedSegments.corporateSocial ? numericValue(values.corporateSocialRevenue, false) : null;
+    if ((selectedSegments.formatura && (adhesions === null || contracts === null || formaturaRevenue === null)) ||
+        (selectedSegments.corporateSocial && corporateSocialRevenue === null)) {
+      onMessage('Preencha apenas os campos das áreas marcadas com valores válidos. Utilize 0 somente quando a meta for realmente zero.');
       return;
     }
     setSaving(true);
@@ -244,26 +256,29 @@ export function TeamPerformance({
         body: JSON.stringify({
           year: data.year,
           month: data.month,
-          formatura: {
-            adhesions_target: adhesions,
-            contracts_target: contracts,
-            revenue_target: formaturaRevenue,
-            version: selected.targets.formatura.version,
-          },
-          corporate_social: {
-            revenue_target: corporateSocialRevenue,
-            version: selected.targets.corporate_social.version,
-          },
+          ...(selectedSegments.formatura ? {
+            formatura: {
+              adhesions_target: adhesions,
+              contracts_target: contracts,
+              revenue_target: formaturaRevenue,
+              version: selected.targets.formatura.version,
+            },
+          } : {}),
+          ...(selectedSegments.corporateSocial ? {
+            corporate_social: {
+              revenue_target: corporateSocialRevenue,
+              version: selected.targets.corporate_social.version,
+            },
+          } : {}),
         }),
       });
       onMessage(`Metas de ${selected.seller_name} salvas com sucesso.`);
       setDraft(null);
+      setSegments(null);
       setRevision((value) => value + 1);
     } catch (cause) {
       onMessage(
-        cause instanceof Error
-          ? cause.message
-          : 'Não foi possível salvar as metas.',
+        cause instanceof Error ? cause.message : 'Não foi possível salvar as metas.',
       );
     } finally {
       setSaving(false);
@@ -274,7 +289,8 @@ export function TeamPerformance({
     if (!selected?.targets || !data || !hasActiveTargets) return;
     const formaturaVersion = selected.targets.formatura.version;
     const corporateSocialVersion = selected.targets.corporate_social.version;
-    if (formaturaVersion === null || corporateSocialVersion === null) {
+    if ((selected.targets.formatura.id && formaturaVersion === null) ||
+        (selected.targets.corporate_social.id && corporateSocialVersion === null)) {
       onMessage('Atualize a página antes de excluir estas metas.');
       return;
     }
@@ -286,8 +302,8 @@ export function TeamPerformance({
           year: data.year,
           month: data.month,
           versions: {
-            formatura: formaturaVersion,
-            corporate_social: corporateSocialVersion,
+            ...(formaturaVersion !== null ? { formatura: formaturaVersion } : {}),
+            ...(corporateSocialVersion !== null ? { corporate_social: corporateSocialVersion } : {}),
           },
         }),
       });
@@ -358,10 +374,28 @@ export function TeamPerformance({
 
   return (
     <>
-      <section className="panel target-selection-panel">
+      <nav className="performance-mode-tabs" aria-label="Seções do acompanhamento">
+        {([
+          { id: 'resumo', label: 'Desempenho', period: null },
+          { id: 'metas', label: 'Metas mensais', period: 'monthly' },
+          { id: 'metas', label: 'Metas semanais', period: 'weekly' },
+          { id: 'alertas', label: 'Configuração de alertas', period: null },
+        ] as const).map(item => {
+          const current = activeView === item.id && (!item.period || item.period === goalPeriod);
+          return <button key={item.label} type="button" aria-current={current ? 'page' : undefined}
+            className={current ? 'active' : ''} onClick={() => {
+              setActiveView(item.id);
+              if (item.period) {
+                setGoalPeriod(item.period);
+                setEditingTargets(true);
+              }
+            }}><strong>{item.label}</strong></button>;
+        })}
+      </nav>
+      {activeView!=='alertas' && !(activeView==='metas' && goalPeriod==='weekly' && selected) && <ExportReport module="desempenho" defaults={{owner:selectedSeller,segment:performanceScope,from:period+'-01',to:lastDayOfMonth(Number(period.slice(0,4)),Number(period.slice(5))),kind:activeView==='metas' && goalPeriod==='weekly'?'metas-semanais':'metas-mensais'}}/>}
+      {activeView!=='alertas' && <section className="panel target-selection-panel">
         <div className="target-selection-heading">
-          <span>Configuração mensal</span>
-          <p>Selecione a vendedora e o período para consultar ou editar metas.</p>
+          <span>{activeView==='resumo'?'Consultar desempenho':'Escolher responsável'}</span>
         </div>
         <div className="commercial-toolbar target-config-toolbar">
         <div className="filter-control">
@@ -371,15 +405,16 @@ export function TeamPerformance({
             value={selectedSeller}
             onChange={(sellerId) => {
               setSelectedSeller(sellerId);
-              setEditingTargets(false);
+              setEditingTargets(activeView === 'metas');
             }}
-            placeholder="Selecione uma vendedora"
+            placeholder="Selecione um vendedor"
             options={(data?.rows || []).map((row) => ({
               value: row.seller_id,
               label: row.seller_name,
             }))}
           />
         </div>
+        {(activeView==='resumo'||goalPeriod==='monthly') && <>
         <div className="filter-control">
           <span>Mês</span>
           <Picker
@@ -412,8 +447,9 @@ export function TeamPerformance({
         {data?.closed && (
           <span className="period-badge">Período encerrado</span>
         )}
+        </>}
         </div>
-        {data && (
+        {data && activeView === 'resumo' && (
           <div className="team-performance-filter">
             <span>Segmento comercial</span>
             <nav aria-label="Grupo comercial do desempenho">
@@ -436,7 +472,7 @@ export function TeamPerformance({
             </nav>
           </div>
         )}
-      </section>
+      </section>}
       {error && (
         <p className="alert error" role="alert">
           {error}{' '}
@@ -447,7 +483,7 @@ export function TeamPerformance({
       )}
       {data && (
         <>
-          {!selected && <section
+          {!selected && activeView === 'resumo' && <section
             className="commercial-kpis team-kpis"
             aria-label="Indicadores da equipe"
           >
@@ -477,7 +513,7 @@ export function TeamPerformance({
               help="Ganhos ÷ (ganhos + perdas)"
             />
           </section>}
-          {selected && (
+          {selected && activeView === 'resumo' && (
             <SellerPerformanceDashboard
               seller={selected}
               scope={performanceScope}
@@ -486,10 +522,10 @@ export function TeamPerformance({
               onReactivateAlert={setAlertToReactivate}
             />
           )}
-          <section className="panel target-panel segmented-target-panel">
+          {activeView === 'metas' && goalPeriod==='monthly' && <section className="panel target-panel segmented-target-panel">
             <div className="panel-heading">
               <div>
-                <h2>Metas comerciais</h2>
+                <h2 className="studio-heading-with-help">Metas mensais <ContextHelp title="Metas mensais">Cada segmento e mês é independente. Selecione apenas os segmentos que deseja editar. Uma meta semanal não muda a mensal.</ContextHelp></h2>
                 <p>
                   {selected
                     ? `${selected.seller_name} · ${monthOptions[data.month - 1]} de ${data.year}`
@@ -510,7 +546,7 @@ export function TeamPerformance({
                     onClick={() => setEditingTargets((open) => !open)}
                   >
                     <Pencil size={16} />
-                    {editingTargets ? 'Fechar edição' : 'Editar metas'}
+                    {editingTargets ? 'Ocultar formulário' : 'Editar metas'}
                   </button>
                 </div>
               )}
@@ -560,7 +596,17 @@ export function TeamPerformance({
                       orientar o acompanhamento deste mês.
                     </p>
                   )}
+                <div className="target-segment-options">
+                  <label><input type="checkbox" checked={selectedSegments.formatura}
+                    onChange={event => toggleSegment('formatura',event.target.checked)}/>
+                    <span>Formatura</span></label>
+                  <label><input type="checkbox" checked={selectedSegments.corporateSocial}
+                    onChange={event => toggleSegment('corporateSocial',event.target.checked)}/>
+                    <span>Corporativo / Social</span></label>
+                  <small>Escolha uma ou as duas áreas. Desmarcar não exclui metas já salvas.</small>
+                </div>
                 <div className="segmented-target-grid">
+                  {selectedSegments.formatura && (
                   <TargetBlock
                     title="Formatura"
                     description="Adesões, contratos e faturamento da área de Formatura."
@@ -605,6 +651,8 @@ export function TeamPerformance({
                       />
                     </div>
                   </TargetBlock>
+                  )}
+                  {selectedSegments.corporateSocial && (
                   <TargetBlock
                     title="Corporativo / Social"
                     description="Faturamento de Corporativo, Casamento, Batizado e Aniversário."
@@ -628,14 +676,15 @@ export function TeamPerformance({
                       />
                     </div>
                   </TargetBlock>
+                  )}
                 </div>
                 <div className="target-save-row">
                   <span>
                     Meta total de faturamento:{' '}
                     <strong>
                       {formatCurrency(
-                        (Number(values.formaturaRevenue) || 0) +
-                          (Number(values.corporateSocialRevenue) || 0),
+                        (selectedSegments.formatura ? Number(values.formaturaRevenue) || 0 : 0) +
+                          (selectedSegments.corporateSocial ? Number(values.corporateSocialRevenue) || 0 : 0),
                       )}
                     </strong>
                   </span>
@@ -646,7 +695,7 @@ export function TeamPerformance({
                         disabled={saving || archiving}
                         onClick={() => setConfirmArchive(true)}
                       >
-                        <Trash2 size={17} /> EXCLUIR METAS DO MÊS
+                        <Trash2 size={17} /> Excluir metas do mês
                       </button>
                     )}
                     <button
@@ -662,16 +711,18 @@ export function TeamPerformance({
                       {saving
                         ? 'Salvando...'
                         : hasActiveTargets
-                          ? 'SALVAR ALTERAÇÕES'
-                          : 'SALVAR METAS'}
+                          ? 'Salvar alterações'
+                          : 'Salvar metas'}
                     </button>
                   </div>
                 </div>
               </>
             )}
-          </section>
-          <AlertConfiguration onMessage={onMessage} />
-          {!selected && <div className="team-performance-grid">
+          </section>}
+          {activeView === 'metas' && goalPeriod==='weekly' &&
+            (selected ? <WeeklyTargets sellerId={selected.seller_id} onMessage={onMessage} /> : <section className="panel"><Empty title="Escolha um vendedor" description="Selecione o responsável para cadastrar as metas semanais."/></section>)}
+          {activeView === 'alertas' && <AlertConfiguration onMessage={onMessage} />}
+          {!selected && activeView === 'resumo' && <div className="team-performance-grid">
             <section className="panel">
               <div className="panel-heading">
                 <div>
@@ -859,6 +910,10 @@ export function TeamPerformance({
 
 function AlertConfiguration({ onMessage }: { onMessage: (message: string) => void }) {
   const [settings, setSettings] = useState<PerformanceAlertSettings | null>(null);
+  const [baseline,setBaseline]=useState('');
+  const [expected,setExpected]=useState('100');
+  const [actual,setActual]=useState('80');
+  const [simMetric,setSimMetric]=useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -866,7 +921,7 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
   useEffect(() => {
     let current = true;
     api<PerformanceAlertSettings>('/api/performance-alerts/settings')
-      .then((value) => current && setSettings(value))
+      .then(value=>{if(current){setSettings(value);setBaseline(JSON.stringify(value));}})
       .catch((cause) => current && setError(cause.message || 'Não foi possível carregar a configuração de alertas.'))
       .finally(() => current && setLoading(false));
     return () => {
@@ -916,7 +971,8 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
         },
       );
       setSettings(saved);
-      onMessage('Configuração de alertas salva. Nenhuma notificação será disparada nesta etapa.');
+      setBaseline(JSON.stringify(saved));
+      onMessage('Configuração de alertas salva.');
     } catch (cause) {
       onMessage(cause instanceof Error ? cause.message : 'Não foi possível salvar a configuração de alertas.');
     } finally {
@@ -929,8 +985,16 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
     metric: PerformanceAlertMonitor['metric'],
   ) => settings?.monitors.find((item) => item.segment === segment && item.metric === metric)?.enabled || false;
 
+  const dirty=!!settings && JSON.stringify(settings)!==baseline;
+  const valid=!!settings && settings.starts_on_day>=1 && settings.starts_on_day<=31 && Number.isInteger(settings.starts_on_day) &&
+    settings.attention_min>=0 && settings.attention_min<=settings.on_track_min && settings.on_track_min<=100;
+  const pace=expected!=='' && actual!=='' && Number(expected)>0 && Number(actual)>=0 ? Number(actual)*100/Number(expected):null;
+  const level=settings && pace!==null && valid ? paceLevel(pace,settings):null;
+  const levels={NO_RITMO:'No ritmo',ATENCAO:'Atenção',CRITICO:'Crítico'};
+  const metrics:string[]=settings?.monitors.filter(m=>m.enabled).map(m=>m.metric==='CONTRATOS'?'Contratos de Formatura':m.segment==='FORMATURA'?'Faturamento de Formatura':'Faturamento Corporativo / Social') ?? [];
+  const selectedMetric=metrics.includes(simMetric)?simMetric:metrics[0];
   return (
-    <details className="panel alert-configuration-panel">
+    <details className="panel alert-configuration-panel" open>
       <summary className="alert-configuration-summary">
         <span className="alert-configuration-title">
           <i><BellRing size={18} /></i>
@@ -947,7 +1011,7 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
       ) : error ? (
         <p className="alert error" role="alert">{error}</p>
       ) : settings ? (
-        <div className="alert-config-content">
+        <fieldset disabled={saving} className="alert-config-content">
           <label className="alert-master-switch">
             <input
               type="checkbox"
@@ -957,28 +1021,13 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
             />
             <span>
               <strong>Sistema de alertas ativo</strong>
-              <small>Quando desativado, a estrutura permanece preservada e nenhum alerta novo deverá ser iniciado.</small>
+              <small>Se desativar, o sistema deixa de iniciar alertas por desempenho abaixo do ritmo.</small>
             </span>
           </label>
-          <div className="alert-config-fields">
-            <TargetInput
-              label="Começar alertas após o dia"
-              value={String(settings.starts_on_day)}
-              integer
-              onChange={(value) => update({ starts_on_day: Number(value) })}
-            />
-            <TargetInput
-              label="No ritmo (mínimo %)"
-              value={String(settings.on_track_min)}
-              onChange={(value) => update({ on_track_min: Number(value) })}
-            />
-            <TargetInput
-              label="Atenção (mínimo %)"
-              value={String(settings.attention_min)}
-              onChange={(value) => update({ attention_min: Number(value) })}
-            />
+          <div className="studio-alert-step">
+            <h3>Métricas monitoradas</h3>
+            <p>O vendedor recebe o aviso no sino da própria conta. A administração acompanha o alerta no painel da equipe.</p>
           </div>
-          <p className="alert-config-help">Abaixo de Atenção, a métrica será considerada Crítica. Estes limites ficam armazenados no sistema e podem ser revisados pela administração.</p>
           <div className="alert-monitor-grid">
             <AlertMonitor
               label="Faturamento de Formatura"
@@ -996,14 +1045,54 @@ function AlertConfiguration({ onMessage }: { onMessage: (message: string) => voi
               onChange={(enabled) => updateMonitor('CORPORATIVO_SOCIAL', 'FATURAMENTO', enabled)}
             />
           </div>
+          <section className="studio-alert-step"><h3 className="studio-heading-with-help">Sensibilidade dos alertas <ContextHelp title="Ritmo esperado">Na metade do mês, o esperado é metade da meta. Se o esperado hoje for R$ 10 mil e a venda for R$ 8 mil, o ritmo é 80%.</ContextHelp></h3>
+          <p>Compare o realizado com a parte da meta esperada até hoje.</p>
+          <div className="pace-scale" aria-hidden><i style={{flex:settings.attention_min}}/><i style={{flex:Math.max(0,settings.on_track_min-settings.attention_min)}}/><i style={{flex:Math.max(0,100-settings.on_track_min)}}/></div>
+          <p className="alert-config-help">No ritmo a partir de {settings.on_track_min}% do esperado.{' '}
+            {settings.attention_min < settings.on_track_min
+              ? `Atenção entre ${settings.attention_min}% e menos de ${settings.on_track_min}%.`
+              : 'Sem faixa intermediária de Atenção.'}{' '}
+            Abaixo de {settings.attention_min}%, o nível é Crítico.</p>
+          <details className="pace-advanced"><summary>Ajustar dia de início e limites</summary>
+          <div className="alert-config-fields">
+            <TargetInput
+              label="Primeiro dia da avaliação"
+              value={String(settings.starts_on_day)}
+              integer
+              onChange={(value) => update({ starts_on_day: Number(value) })}
+            />
+            <TargetInput
+              label="No ritmo (mínimo %)"
+              value={String(settings.on_track_min)}
+              onChange={(value) => update({ on_track_min: Number(value) })}
+            />
+            <TargetInput
+              label="Atenção (mínimo %)"
+              value={String(settings.attention_min)}
+              onChange={(value) => update({ attention_min: Number(value) })}
+            />
+          </div>
+          </details></section>
+          <section className="studio-alert-step"><h3>Simular um resultado</h3>
+            <p>Use a mesma unidade nos dois campos. A simulação compara o ritmo de hoje e não grava dados.</p>
+            <div className="pace-inputs"><label>Esperado até hoje<input type="number" min="0.01" step="any" value={expected} onChange={e=>setExpected(e.target.value)}/></label>
+              <label>Realizado até hoje<input type="number" min="0" step="any" value={actual} onChange={e=>setActual(e.target.value)}/></label>
+              {metrics.length>0 && <label>Métrica da prévia<select value={selectedMetric} onChange={e=>setSimMetric(e.target.value)}>{metrics.map(m=><option key={m}>{m}</option>)}</select></label>}</div>
+            <output>{level && pace!==null ? levels[level]+' · '+pace.toLocaleString('pt-BR',{maximumFractionDigits:1})+'% do esperado':'Confira os limites e informe um valor esperado positivo.'}</output>
+          </section>
+          <div className="studio-alert-preview" aria-live="polite"><strong>Prévia do aviso</strong>
+            <p>{!settings.enabled?'Alertas desativados.':!selectedMetric?'Nenhuma métrica selecionada.':!level?'Confira os valores da simulação.':level==='NO_RITMO'?selectedMetric+' está no ritmo. Nenhum novo aviso.':levels[level]+' · '+selectedMetric+' está abaixo do ritmo esperado neste mês.'}</p>
+            <small>A simulação considera a avaliação a partir do dia {settings.starts_on_day}, com meta em aberto. Um alerta já ativo continua até atingir a meta ou ser liberado pela administração.</small>
+          </div>
+          <details className="pace-advanced"><summary>Outros avisos internos</summary><p><strong>Agenda semanal.</strong> No domingo, o aviso considera a próxima semana. Nos demais dias, considera a semana atual.</p><p><strong>Oportunidades paradas.</strong> Negociações abertas há sete dias ou mais sem atualização aparecem na central de atenção.</p></details>
           <div className="alert-config-actions">
-            <small>Adesões não entram no monitoramento enquanto não houver uma fonte de realizado definida.</small>
-            <button className="secondary" disabled={saving} onClick={() => void save()}>
+            <output>{!valid?'Confira o dia (1 a 31) e os limites (0 a 100, Atenção até No ritmo).':dirty?'Alterações não salvas':'Configuração salva'}</output>
+            <button className="secondary" disabled={saving || !dirty || !valid} onClick={() => void save()}>
               {saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}
               {saving ? 'Salvando...' : 'Salvar configuração'}
             </button>
           </div>
-        </div>
+        </fieldset>
       ) : null}
       </div>
     </details>

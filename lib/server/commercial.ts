@@ -1,3 +1,4 @@
+import { paceLevel } from '../performance-pace';
 import { z } from 'zod';
 import { asUser, type Db } from './db';
 import { requireAdmin } from './auth';
@@ -55,15 +56,18 @@ const targetSchema = z
         revenue_target: z.number().min(0).max(999999999999.99),
         version: z.number().int().positive().nullable().optional(),
       })
-      .strict(),
+      .strict()
+      .optional(),
     corporate_social: z
       .object({
         revenue_target: z.number().min(0).max(999999999999.99),
         version: z.number().int().positive().nullable().optional(),
       })
-      .strict(),
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine(value => Boolean(value.formatura || value.corporate_social), 'Selecione pelo menos uma área para cadastrar metas.');
 
 const archiveTargetSchema = z
   .object({
@@ -71,8 +75,8 @@ const archiveTargetSchema = z
     month: z.number().int().min(1).max(12),
     versions: z
       .object({
-        formatura: z.number().int().positive(),
-        corporate_social: z.number().int().positive(),
+        formatura: z.number().int().positive().optional(),
+        corporate_social: z.number().int().positive().optional(),
       })
       .strict(),
   })
@@ -444,8 +448,8 @@ export async function listTargets(
          FROM appointments a JOIN profiles p ON p.id=a.owner_id AND p.role IN ('VENDEDOR','ADMIN')
          WHERE a.deleted_at IS NULL AND a.is_opportunity
            AND a.opportunity_stage IN ('GANHO','PERDA')
-           AND opportunity_closed_at >= $1::date
-           AND opportunity_closed_at < $2::date
+           AND opportunity_closed_at >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+           AND opportunity_closed_at < ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
            AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
          GROUP BY a.owner_id,
                   CASE WHEN a.category='Formatura' THEN 'FORMATURA'
@@ -602,21 +606,22 @@ export async function saveTarget(
       )
     ).rows;
     const bySegment = new Map(previous.map((row) => [row.segment, row]));
+    // Atualiza somente as áreas enviadas; nunca altera a meta da outra área.
     const submitted = [
-      {
+      ...(data.formatura ? [{
         segment: 'FORMATURA' as const,
         revenueTarget: data.formatura.revenue_target,
         adhesionsTarget: data.formatura.adhesions_target,
         contractsTarget: data.formatura.contracts_target,
         version: data.formatura.version,
-      },
-      {
+      }] : []),
+      ...(data.corporate_social ? [{
         segment: 'CORPORATIVO_SOCIAL' as const,
         revenueTarget: data.corporate_social.revenue_target,
         adhesionsTarget: null,
         contractsTarget: null,
         version: data.corporate_social.version,
-      },
+      }] : []),
     ];
     for (const target of submitted) {
       const existing = bySegment.get(target.segment);
@@ -705,12 +710,6 @@ export async function archiveTargets(
     ).rows;
     if (!rows.length)
       throw new HttpError(404, 'Não há metas ativas neste período.');
-    if (rows.length !== 2)
-      throw new HttpError(
-        409,
-        'As metas deste período estão incompletas. Atualize a página.',
-        { code: 'INCOMPLETE_TARGETS' },
-      );
     const expected = {
       FORMATURA: data.versions.formatura,
       CORPORATIVO_SOCIAL: data.versions.corporate_social,
@@ -848,12 +847,7 @@ function classifyPerformance(
       rhythm_percent: null,
     };
   const rhythmPercent = (candidate.attainment / expectedAttainment) * 100;
-  const status: PerformanceStatus =
-    rhythmPercent >= settings.on_track_min
-      ? 'NO_RITMO'
-      : rhythmPercent >= settings.attention_min
-        ? 'ATENCAO'
-        : 'CRITICO';
+  const status: PerformanceStatus = paceLevel(rhythmPercent, settings);
   return {
     ...candidate,
     status,
@@ -1213,8 +1207,8 @@ export async function commercialSummary(
       'a.deleted_at IS NULL',
       "p.role IN ('VENDEDOR','ADMIN')",
       "a.opportunity_stage IN ('GANHO','PERDA')",
-      'a.opportunity_closed_at >= $1::date',
-      'a.opportunity_closed_at < $2::date',
+      "a.opportunity_closed_at >= ($1::date::timestamp AT TIME ZONE 'America/Sao_Paulo')",
+      "a.opportunity_closed_at < ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')",
     ];
     const values: unknown[] = [period.from, period.to];
     const add = (condition: string, value: unknown) => {
@@ -1456,8 +1450,8 @@ export async function commercialSummary(
            FROM appointments a
            WHERE a.owner_id=$1 AND a.deleted_at IS NULL AND a.is_opportunity
              AND a.opportunity_stage='GANHO'
-             AND a.opportunity_closed_at >= $2::date
-             AND a.opportunity_closed_at < $3::date
+             AND a.opportunity_closed_at >= ($2::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
+             AND a.opportunity_closed_at < ($3::date::timestamp AT TIME ZONE 'America/Sao_Paulo')
              AND a.category IN ('Formatura','Corporativo','Casamento','Batizado','Aniversário')
            GROUP BY a.owner_id,
                     CASE WHEN a.category='Formatura' THEN 'FORMATURA'

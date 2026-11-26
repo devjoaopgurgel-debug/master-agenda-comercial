@@ -1,0 +1,363 @@
+/*
+ * Master Agenda · Simplificação de experiência
+ * Ordem: prioridades -> contexto -> ação. Opções secundárias ficam nas abas certas.
+ * Não altera dados, segurança ou regras de permissão.
+ */
+
+/* Central de atenção: uma leitura rápida ao entrar, sem pop-up obrigatório. */
+:is(.workspace-v3, .notification-dialog) .attention-center {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 15px;
+  border: 1px solid #dce8e4;
+  border-radius: 12px;
+  padding: 14px;
+  background: #f7fbf9;
+}
+:is(.workspace-v3, .notification-dialog) .attention-center-heading {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 5px 12px;
+}
+:is(.workspace-v3, .notification-dialog) .attention-center-heading span {
+  color: #56816e;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+:is(.workspace-v3, .notification-dialog) .attention-center-heading h2 {
+  color: #193b2d;
+  font-size: 14px;
+  font-weight: 750;
+  margin-top: 2px;
+}
+:is(.workspace-v3, .notification-dialog) .attention-center-heading > small,
+:is(.workspace-v3, .notification-dialog) .attention-center-note {
+  font-size: 10px;
+  color: #698174;
+}
+:is(.workspace-v3, .notification-dialog) .attention-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  min-width: 0;
+}
+:is(.workspace-v3, .notification-dialog) .attention-items:has(> :only-child) { grid-template-columns: minmax(0, 1fr); }
+:is(.workspace-v3, .notification-dialog) .attention-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0,1fr);
+  gap: 9px;
+  align-items: start;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid #e3eae7;
+  border-radius: 9px;
+  background: #fff;
+}
+:is(.workspace-v3, .notification-dialog) .attention-item-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  background: #eaf4ee;
+  border-radius: 7px;
+  color: #317858;
+}
+:is(.workspace-v3, .notification-dialog) .attention-risk .attention-item-icon {
+  color: #a66a24;
+  background: #fff3df;
+}
+:is(.workspace-v3, .notification-dialog) .attention-weekly .attention-item-icon {
+  color: #3566a4;
+  background: #ebf3ff;
+}
+:is(.workspace-v3, .notification-dialog) .attention-item > div { min-width: 0; }
+:is(.workspace-v3, .notification-dialog) .attention-item strong {
+  display: block;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.35;
+  color: #273744;
+}
+:is(.workspace-v3, .notification-dialog) .attention-item p {
+  margin-top: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+  color: #637280;
+}
+:is(.workspace-v3, .notification-dialog) .attention-item small {
+  display: block;
+  font-size: 10px;
+  color: #7a8691;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+:is(.workspace-v3, .notification-dialog) .attention-action {
+  grid-column: 2;
+  width: max-content;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 750;
+  color: #1b6950;
+  text-decoration: none;
+  border-radius: 5px;
+  padding: 5px 0;
+}
+:is(.workspace-v3, .notification-dialog) .attention-action:hover { text-decoration: underline; }
+:is(.workspace-v3, .notification-dialog) .attention-action:focus-visible {
+  outline: 2px solid #287c5c;
+  outline-offset: 2px;
+}
+:is(.workspace-v3, .notification-dialog) .attention-compact {
+  margin: 4px 0 12px;
+  padding: 8px;
+}
+:is(.workspace-v3, .notification-dialog) .attention-compact .attention-items { grid-template-columns: 1fr; }
+:is(.workspace-v3, .notification-dialog) .attention-compact .attention-item { padding: 9px; }
+.notification-dialog { width: min(590px, calc(100vw - 24px)) !important; }
+.notification-dialog .attention-center { margin-block: 8px 14px; }
+.notification-dialog .attention-items { grid-template-columns: 1fr; }
+
+/* Acompanhamento: 3 opções que substituem o longo formulário único. */
+.workspace-v3 .target-selection-panel {
+  padding: 15px 17px;
+  margin-bottom: 10px;
+}
+.workspace-v3 .target-selection-heading {
+  margin-bottom: 10px;
+}
+.workspace-v3 .target-selection-heading > span { font-size: 11px; }
+.workspace-v3 .target-selection-heading p {
+  font-size: 11px;
+  line-height: 1.4;
+  margin-top: 3px;
+}
+.workspace-v3 .target-config-toolbar {
+  grid-template-columns: minmax(210px, 1.5fr) repeat(2, minmax(116px, .6fr)) auto;
+  gap: 9px;
+}
+.workspace-v3 .target-config-toolbar .filter-control { gap: 5px; }
+.workspace-v3 .target-config-toolbar .master-select {
+  min-height: 38px !important;
+}
+.workspace-v3 .team-performance-filter {
+  margin: 10px 0 0;
+  padding-top: 10px;
+}
+.workspace-v3 .team-performance-filter nav { gap: 3px; }
+.workspace-v3 .team-performance-filter button {
+  min-height: 33px;
+  font-size: 11px;
+}
+.workspace-v3 .performance-mode-tabs {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 13px;
+}
+.workspace-v3 .performance-mode-tabs > button {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  min-height: 53px;
+  padding: 10px 13px;
+  border: 1px solid #dfe6ed;
+  background: white;
+  border-radius: 9px;
+  text-align: left;
+  cursor: pointer;
+}
+.workspace-v3 .performance-mode-tabs strong {
+  font-size: 12px;
+  color: #344356;
+  font-weight: 750;
+}
+.workspace-v3 .performance-mode-tabs small {
+  font-size: 10px;
+  color: #7b8797;
+  line-height: 1.25;
+}
+.workspace-v3 .performance-mode-tabs > button.active {
+  border-color: #99cfb1;
+  background: #ebf7f0;
+  box-shadow: inset 0 2px 0 #318568;
+}
+.workspace-v3 .performance-mode-tabs > button.active strong { color: #17553b; }
+.workspace-v3 .performance-mode-tabs > button:hover { border-color: #a9c8b8; }
+.workspace-v3 .target-panel {
+  margin-bottom: 12px;
+  padding: 15px;
+}
+.workspace-v3 .target-panel > .panel-heading {
+  padding: 0 0 13px;
+  gap: 10px;
+}
+.workspace-v3 .target-panel-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.workspace-v3 .target-seller-summary {
+  margin-bottom: 11px;
+}
+.workspace-v3 .target-segment-options {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 9px;
+  margin: 0 0 11px;
+  background: #f5f7f9;
+  border: 1px solid #e7ebef;
+  border-radius: 9px;
+}
+.workspace-v3 .target-segment-options label {
+  width: auto !important;
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 7px !important;
+  padding: 9px 11px !important;
+  border: 1px solid #dfe5ea;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.workspace-v3 .target-segment-options label:has(input:checked) {
+  background: #e8f5ee;
+  border-color: #94c9ac;
+  color: #21583f;
+}
+.workspace-v3 .target-segment-options input[type='checkbox'] {
+  width: 17px !important;
+  height: 17px !important;
+  min-width: 17px;
+  margin: 0 !important;
+  flex: 0 0 17px;
+}
+.workspace-v3 .target-segment-options label span {
+  display: inline !important;
+  flex: 0 1 auto;
+  width: auto !important;
+  white-space: normal;
+}
+.workspace-v3 .target-segment-options small {
+  margin: 0;
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 1.4;
+  flex-basis: 100%;
+}
+.workspace-v3 .segmented-target-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.workspace-v3 .segmented-target-grid > * { min-width: 0; }
+.workspace-v3 .segmented-target-grid .target-block { min-width: 0; }
+.workspace-v3 .segmented-target-grid .target-realized-list {
+  /* Em edição, o acompanhamento completo fica no modo "Resumo". */
+  display: none;
+}
+.workspace-v3 .segmented-target-grid .target-fields { gap: 10px; }
+.workspace-v3 .segmented-target-grid .target-field input { min-height: 39px; }
+.workspace-v3 .target-save-row {
+  margin-top: 12px;
+  padding-top: 11px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.workspace-v3 .target-save-actions { flex-wrap: wrap; gap: 8px; }
+.workspace-v3 .target-save-actions .primary { min-height: 40px; }
+.workspace-v3 .weekly-targets-panel { margin-top: 11px; }
+.workspace-v3 .weekly-targets-panel .panel-heading { padding: 11px 14px; }
+.workspace-v3 .weekly-targets-grid fieldset {
+  min-width: 0;
+  padding: 12px;
+}
+.workspace-v3 .weekly-targets-grid { margin: 10px 0; }
+.workspace-v3 .alert-configuration-panel { margin-bottom: 12px; }
+
+/* Itens e relatórios: mais espaço para tarefas e menos para ornamento. */
+.workspace-v3 .dashboard-columns { gap: 12px; }
+.workspace-v3 .today-panel .timeline-row { padding-block: 12px; }
+.workspace-v3 .upcoming-grid { gap: 10px; }
+.workspace-v3 .appointment-card { padding: 12px; }
+.workspace-v3 .calendar-toolbar { padding: 12px 15px; }
+.workspace-v3 .calendar-toolbar h2 { font-size: 17px; }
+.workspace-v3 .calendar-controls { gap: 7px; }
+.workspace-v3 .team-toolbar { margin-top: 12px; }
+.workspace-v3 .reports-toolbar { margin: 0 0 12px; }
+.workspace-v3 .report-filter-panel,
+.workspace-v3 .report-filter-grid { margin-bottom: 12px; }
+.workspace-v3 .commercial-filters { margin-bottom: 13px; }
+.workspace-v3 .report-kpis > div { padding: 13px; min-width: 0; }
+.workspace-v3 .sales-report-grid,
+.workspace-v3 .team-performance-grid { gap: 12px; }
+.workspace-v3 .member-card { padding: 15px; }
+.workspace-v3 .member-card h2 { font-size: 16px; }
+.workspace-v3 .notification-list > button {
+  padding: 11px 8px;
+  gap: 9px;
+}
+.workspace-v3 .notification-list strong { font-size: 12px; }
+.workspace-v3 .notification-list p { font-size: 11px; }
+.workspace-v3 .workspace-footer { margin-top: 18px; }
+
+@media (max-width: 960px) {
+  .workspace-v3 .target-config-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace-v3 .target-config-toolbar .filter-control:first-child { grid-column: 1 / -1; }
+  :is(.workspace-v3, .notification-dialog) .attention-items { grid-template-columns: 1fr; }
+}
+@media (max-width: 767px) {
+  .workspace-v3 .target-selection-panel { padding: 12px; }
+  .workspace-v3 .target-config-toolbar { gap: 7px; }
+  .workspace-v3 .target-selection-heading p { font-size: 10px; }
+  .workspace-v3 .performance-mode-tabs { gap: 5px; }
+  .workspace-v3 .performance-mode-tabs > button {
+    min-height: 48px;
+    padding: 9px 8px;
+  }
+  .workspace-v3 .performance-mode-tabs strong { font-size: 11px; }
+  .workspace-v3 .performance-mode-tabs small { display: none; }
+  .workspace-v3 .target-panel { padding: 12px; }
+  .workspace-v3 .target-segment-options { gap: 6px; padding: 7px; }
+  .workspace-v3 .target-segment-options label {
+    padding: 8px !important;
+    font-size: 11px;
+  }
+  :is(.workspace-v3, .notification-dialog) .attention-center { padding: 11px; }
+  :is(.workspace-v3, .notification-dialog) .attention-item { padding: 10px; }
+  :is(.workspace-v3, .notification-dialog) .attention-center-heading > small { display: none; }
+  .workspace-v3 .target-save-actions { width: 100%; }
+  .workspace-v3 .target-save-actions .primary { flex: 1 1 auto; }
+}
+@media (max-width: 385px) {
+  .workspace-v3 .target-config-toolbar { grid-template-columns: 1fr; }
+  .workspace-v3 .target-config-toolbar .filter-control:first-child { grid-column: auto; }
+  .workspace-v3 .performance-mode-tabs strong { font-size: 10px; }
+  :is(.workspace-v3, .notification-dialog) .attention-item {
+    grid-template-columns: 24px minmax(0,1fr);
+    gap: 7px;
+  }
+}

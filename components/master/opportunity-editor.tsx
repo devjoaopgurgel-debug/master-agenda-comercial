@@ -1,12 +1,15 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import { AREA_LABEL, CATEGORIES, OPPORTUNITY_STAGE_LABEL, dayLabel, profileAreas, type Appointment, type History, type Profile } from '@/lib/domain';
+import { AREA_LABEL, CATEGORIES, OPPORTUNITY_STAGE_LABEL, formatCurrency, dayLabel, profileAreas, type Appointment, type OpportunityStage, type History, type Profile } from '@/lib/domain';
 import { api, Picker } from './shared';
+import { canManageOpportunity, OpportunityDeleteDialog, OpportunityStageDialog, OpportunityStagePicker, updateOpportunityStage } from './opportunity-actions';
 
-export function OpportunityEditor({ user, team, opportunity, onClose, onSaved, onSchedule }: {
+export function OpportunityEditor({ user, team, opportunity, startEditing, onClose, onSaved, onSchedule, onDeleted }: {
   user:Profile; team:Profile[]; opportunity?:Appointment; onClose:()=>void; onSaved:()=>void;
   onSchedule:(opportunity:Appointment)=>void;
+  startEditing?: boolean;
+  onDeleted: () => void;
 }) {
   const [client,setClient]=useState(opportunity?.client || '');
   const [owner,setOwner]=useState(opportunity?.owner_id || user.id);
@@ -17,18 +20,38 @@ export function OpportunityEditor({ user, team, opportunity, onClose, onSaved, o
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [detail,setDetail]=useState<{history:History[];activities:Appointment[]}|null>(null);
-  const locked=user.role!=='ADMIN' && ['GANHO','PERDA'].includes(opportunity?.opportunity_stage || '');
+  const locked = opportunity ? !canManageOpportunity(user, opportunity) : false;
+  const [editing, setEditing] = useState(!opportunity || !!startEditing);
+  const [action, setAction] = useState<'delete' | 'stage' | 'GANHO' | 'PERDA' | null>(null);
+  async function selectStage(stage: OpportunityStage) {
+    if (!opportunity || locked || busy) return;
+    if (stage === 'GANHO' || stage === 'PERDA') {
+      setAction(stage);
+      return;
+    }
+    setAction(null);
+    setBusy(true);
+    setError('');
+    try {
+      await updateOpportunityStage(opportunity, stage, opportunity.opportunity_value, '');
+      onSaved();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Não foi possível alterar a etapa.');
+    } finally {
+      setBusy(false);
+    }
+  }
   const person=team.find(p=>p.id===owner) || user;
   const areas=person.role==='ADMIN'?CATEGORIES:profileAreas(person).map(area=>AREA_LABEL[area]);
   useEffect(()=>{
     if(opportunity) api<{history:History[];activities:Appointment[]}>(`/api/opportunities/${opportunity.id}`)
       .then(setDetail).catch(e=>setError(e.message));
   },[opportunity]);
-  return <Dialog open onOpenChange={open=>!open&&!busy&&onClose()}>
-    <DialogContent className="master-dialog opportunity-stage-dialog">
-      <DialogTitle>{opportunity?'Oportunidade comercial':'Nova oportunidade'}</DialogTitle>
-      <DialogDescription>Negociação independente da Agenda. Agende atividades quando precisar.</DialogDescription>
-      <form onSubmit={async event=>{
+  return <><Dialog open onOpenChange={open=>!open&&!busy&&onClose()}>
+    <DialogContent className="master-dialog opportunity-stage-dialog studio-opportunity-panel">
+      <DialogTitle>{opportunity?.client || 'Nova oportunidade'}</DialogTitle>
+      <DialogDescription>{opportunity ? OPPORTUNITY_STAGE_LABEL[opportunity.opportunity_stage!] : 'Cadastre os dados comerciais do cliente.'}</DialogDescription>
+      {editing && !locked ? <form onSubmit={async event=>{
         event.preventDefault(); setBusy(true); setError('');
         try { await api(opportunity?`/api/opportunities/${opportunity.id}`:'/api/opportunities',{
           method:opportunity?'PUT':'POST', body:JSON.stringify({client,phone,category,owner_id:owner,notes,
@@ -49,15 +72,41 @@ export function OpportunityEditor({ user, team, opportunity, onClose, onSaved, o
         {opportunity && <p className="field-help">Etapa: {OPPORTUNITY_STAGE_LABEL[opportunity.opportunity_stage!]}. Altere a etapa pelo Funil.</p>}
         {error && <p className="alert error" role="alert">{error}</p>}
         <div className="editor-actions"><button type="button" className="secondary" onClick={onClose}>Fechar</button>
-          {!locked && <button className="primary" disabled={busy}>{busy?'Salvando…':'Salvar oportunidade'}</button>}
+          <button className="primary" disabled={busy}>{busy?'Salvando…':'Salvar oportunidade'}</button>
         </div>
-      </form>
-      {opportunity && <section><h3>Atividades vinculadas</h3>
-        <button className="secondary" onClick={()=>onSchedule(opportunity)}>Agendar atividade</button>
-        {detail?.activities.map(a=><p key={a.id}>{a.type} · {dayLabel(a.starts_at)} · {a.client}</p>)}
-        {detail?.activities.length===0 && <p className="muted">Nenhuma atividade agendada.</p>}
-        <details><summary>Histórico comercial</summary>{detail?.history.map(h=><p key={h.id}>{h.actor_name} · {h.action} · {dayLabel(h.created_at)}</p>)}</details>
+      </form> : opportunity && <section className="studio-deal-summary" aria-label="Visão geral da oportunidade">
+        <dl>
+          <div><dt>Área comercial</dt><dd>{opportunity.category}</dd></div>
+          <div><dt>Responsável</dt><dd>{opportunity.owner_name}</dd></div>
+          <div><dt>Valor</dt><dd>{opportunity.opportunity_value == null ? 'A definir' : formatCurrency(opportunity.opportunity_value)}</dd></div>
+          <div><dt>Contato</dt><dd>{opportunity.phone || 'Não informado'}</dd></div>
+        </dl>
+        {opportunity.notes && <div><h3>Observações</h3><p>{opportunity.notes}</p></div>}
+        {opportunity.opportunity_loss_reason && <div><h3>Justificativa da perda</h3><p>{opportunity.opportunity_loss_reason}</p></div>}
+        {error && <p className="alert error" role="alert">{error}</p>}
+        {!locked && <div className="studio-detail-actions">
+          <button type="button" className="primary" disabled={busy} onClick={() => setEditing(true)}>Editar</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setAction('stage')}>{busy ? 'Movendo…' : 'Alterar etapa'}</button>
+          <button type="button" className="text-button danger-text" disabled={busy} onClick={() => setAction('delete')}>Excluir oportunidade</button>
+        </div>}
+      </section>}
+      {opportunity && <section className="studio-deal-activities">
+        <header><h3>Atividades vinculadas</h3>
+          <button type="button" className="secondary" disabled={busy} onClick={() => onSchedule(opportunity)}>Agendar atividade</button>
+        </header>
+        {detail?.activities.map(a => <p key={a.id}>{a.type} · {dayLabel(a.starts_at)} · {a.client}</p>)}
+        {detail?.activities.length === 0 && <p className="muted">Nenhuma atividade agendada.</p>}
+        {detail && <details><summary>Histórico comercial</summary>
+          {detail.history.map(h => <p key={h.id}>{h.actor_name} · {h.action} · {dayLabel(h.created_at)}</p>)}
+        </details>}
       </section>}
     </DialogContent>
-  </Dialog>;
+  </Dialog>
+  {opportunity && !locked && action === 'stage' &&
+    <OpportunityStagePicker appointment={opportunity} onClose={() => setAction(null)} onSelect={stage => void selectStage(stage)} />}
+  {opportunity && !locked && (action === 'GANHO' || action === 'PERDA') &&
+    <OpportunityStageDialog appointment={opportunity} stage={action} onClose={() => setAction(null)} onSaved={onSaved} />}
+  {opportunity && !locked && action === 'delete' &&
+    <OpportunityDeleteDialog appointment={opportunity} onClose={() => setAction(null)} onSaved={onDeleted} />}
+  </>;
 }

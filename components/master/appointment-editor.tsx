@@ -1,4 +1,5 @@
 'use client';
+import { QuickStatus } from './quick-status';
 import { useEffect, useState } from 'react';
 import {
   CalendarDays,
@@ -273,10 +274,11 @@ export function AppointmentEditor({
               </DialogDescription>
             </div>
           </div>
+          {a && <QuickStatus appointment={a} disabled={dirty}/>}
           <div className="editor-columns">
             <form className="appointment-form" onSubmit={submit}>
               <div className="form-section-title">
-                01 <span>CLIENTE E EVENTO</span>
+                <span>CLIENTE E EVENTO</span>
               </div>
               <div className="form-grid">
                 <label className="span-2">
@@ -367,7 +369,7 @@ export function AppointmentEditor({
                 </div>
               </div>
               <div className="form-section-title">
-                02 <span>DATA E LOCAL</span>
+                <span>DATA E LOCAL</span>
               </div>
               <div className="form-grid">
                 <label className="span-2">
@@ -452,7 +454,7 @@ export function AppointmentEditor({
                 </label>
               </div>
               <div className="form-section-title">
-                03 <span>ACOMPANHAMENTO</span>
+                <span>ACOMPANHAMENTO</span>
               </div>
               <div className="form-grid">
                 <div className="form-label span-2">

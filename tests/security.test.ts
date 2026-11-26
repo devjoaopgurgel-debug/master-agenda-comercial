@@ -5,6 +5,10 @@ import { database, asUser, closeDatabase } from '../lib/server/db';
 import { deleteOpportunity, getOpportunity, saveOpportunity } from '../lib/server/opportunities';
 import { commercialDashboard } from '../lib/server/business-intelligence';
 import { filterFunnelByCreatedAt, funnelCreatedRange } from '../lib/funnel-date-filter';
+import { filterFunnelByAreas } from '../lib/funnel-area-filter';
+import { isLocalReviewDemo } from '../lib/review-demo';
+import { attentionWeek, inactiveOpportunityDays, getAttentionSummary } from '../lib/server/attention';
+import { listWeeklyTargets, saveWeeklyTargets } from '../lib/server/weekly-targets';
 import {
   saveAppointment,
   listAppointments,
@@ -2944,6 +2948,16 @@ void test('independent opportunity supports multiple optional activities without
   assert.equal((await getOpportunity(commercialAdmin,deal.id)).activities.length,2);
   const won = await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:1200,version:deal.version});
   assert.equal((await getAppointment(commercialAdmin,activity.id)).appointment.status,'PENDENTE');
+  const beforeQuick=(await getAppointment(commercialAdmin,activity.id)).appointment;
+  const quick={status:'CANCELADA',version:beforeQuick.version,reason:'Cliente remarcou'};
+  await assert.rejects(saveAppointment(commercialAdmin,{...quick,reason:''},activity.id,true));
+  const updated=await saveAppointment(commercialAdmin,quick,activity.id,true);
+  await assert.rejects(saveAppointment(commercialAdmin,quick,activity.id,true),{status:409});
+  assert.equal(updated.opportunity_id,deal.id);
+  assert.equal(updated.client,beforeQuick.client);
+  assert.equal(updated.notes,beforeQuick.notes);
+  assert.equal((await getOpportunity(commercialAdmin,deal.id)).opportunity.version,won.version);
+  assert.equal((await getAppointment(commercialAdmin,activity.id)).history[0].changes.status.after,'CANCELADA');
   await deleteAppointment(commercialAdmin,second.id,{confirmed:true});
   assert.equal((await getOpportunity(commercialAdmin,deal.id)).opportunity.opportunity_stage,'GANHO');
   const report = await commercialSummary(commercialAdmin,new URLSearchParams({mode:'year',year:dateKey().slice(0,4),owner:commercialAdmin.id}));
@@ -3182,4 +3196,214 @@ void test('filtro do Funil usa data de criação em Brasília e limites inclusiv
     { from: '2026-11-16', to: '2026-11-22' });
   assert.deepEqual(funnelCreatedRange('month', undefined, '2026-12-01'),
     { from: '2026-12-01', to: '2026-12-31' });
+});
+
+void test('metas mensais permitem só Corporativo, só Formatura e edições independentes',async()=>{
+  const db=await database();
+  const person=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Metas independentes QA','targets-independent@test.local','not-a-login','VENDEDOR','CASAMENTO')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await saveTarget(commercialAdmin,person.id,{year:2034,month:3,corporate_social:{revenue_target:15000,version:null}});
+  let row=(await listTargets(commercialAdmin,'2034','3')).rows.find(r=>r.seller_id===person.id)!;
+  assert.equal(row.targets!.formatura.revenue.target,null);
+  assert.equal(row.targets!.corporate_social.revenue.target,15000);
+  await saveTarget(commercialAdmin,person.id,{year:2034,month:3,formatura:{
+    adhesions_target:5,contracts_target:2,revenue_target:2000,version:null,
+  }});
+  row=(await listTargets(commercialAdmin,'2034','3')).rows.find(r=>r.seller_id===person.id)!;
+  assert.equal(row.targets!.corporate_social.revenue.target,15000);
+  assert.equal(row.targets!.formatura.revenue.target,2000);
+  await assert.rejects(saveTarget(commercialAdmin,person.id,{year:2034,month:3}),/Selecione/);
+  await assert.rejects(saveTarget(person,person.id,{year:2034,month:3,corporate_social:{revenue_target:10}}),{status:403});
+
+  const only=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Formatura única QA','targets-form-only@test.local','not-a-login','VENDEDOR','FORMATURA')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await saveTarget(commercialAdmin,only.id,{year:2034,month:4,
+    formatura:{adhesions_target:1,contracts_target:2,revenue_target:3}});
+  const onlyRow=(await listTargets(commercialAdmin,'2034','4')).rows.find(r=>r.seller_id===only.id)!;
+  assert.equal(onlyRow.targets!.corporate_social.revenue.target,null);
+  assert.equal((await archiveTargets(commercialAdmin,only.id,{year:2034,month:4,
+    versions:{formatura:onlyRow.targets!.formatura.version!}})).archived,1);
+});
+
+void test('filtro de categorias aceita várias e combina com intervalo sem mudar permissão',()=>{
+  const rows=[
+    {category:'Casamento',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Corporativo',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Formatura',created_at:'2026-11-18T09:00:00Z'},
+    {category:'Casamento',created_at:'2026-10-18T09:00:00Z'},
+  ];
+  const period=filterFunnelByCreatedAt(rows,'month',undefined,'2026-11-18');
+  assert.equal(filterFunnelByAreas(period,[]).length,3);
+  assert.deepEqual(filterFunnelByAreas(period,['Casamento','Corporativo']).map(x=>x.category),
+    ['Casamento','Corporativo']);
+  assert.equal(filterFunnelByAreas(period,['Formatura']).length,1);
+  assert.equal(filterFunnelByAreas(period,['Batizado']).length,0);
+});
+
+void test('metas semanais são auditadas, editadas por ADMIN e lidas apenas no escopo autorizado',async()=>{
+  const db=await database();
+  const person=(await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Semana QA','weekly-goals@test.local','not-a-login','VENDEDOR','CASAMENTO')
+     RETURNING id,name,role,active,status,commercial_area`)).rows[0];
+  await assert.rejects(saveWeeklyTargets(person,person.id,{week_start:'2032-06-07',corporate_social:{revenue_target:5}}),{status:403});
+  await assert.rejects(saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-08',corporate_social:{revenue_target:5}}));
+  await saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',corporate_social:{revenue_target:5000}});
+  let actual=await listWeeklyTargets(commercialAdmin,person.id,'2032-06-07');
+  assert.equal(actual.rows.length,1);
+  assert.equal(actual.rows[0].revenue_target,5000);
+  assert.equal(actual.realized.corporate_social,0);
+  await saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',formatura:{
+    adhesions_target:2,contracts_target:1,revenue_target:3000,
+  }});
+  actual=await listWeeklyTargets(commercialAdmin,person.id,'2032-06-07');
+  assert.equal(actual.rows.length,2);
+  assert.equal(actual.rows.find(x=>x.segment==='CORPORATIVO_SOCIAL')!.revenue_target,5000);
+  const corporate=actual.rows.find(x=>x.segment==='CORPORATIVO_SOCIAL')!;
+  await assert.rejects(saveWeeklyTargets(commercialAdmin,person.id,{week_start:'2032-06-07',
+    corporate_social:{revenue_target:100,version:corporate.version+1}}),{status:409});
+  const audit=(await db.query<{id:string}>(
+    'SELECT id FROM sales_target_week_history WHERE seller_id=$1',[person.id])).rows;
+  assert(audit.length>=2);
+  assert.deepEqual(await listWeeklyTargets(person,person.id,'2032-06-07'),actual);
+  await assert.rejects(listWeeklyTargets(person,seller.id,'2032-06-07'),{status:403});
+});
+
+void test('realizado semanal do vendedor agrupa ganhos pela data de fechamento em Brasília', async () => {
+  const db = await database();
+  const manager = (await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role)
+     VALUES('Admin de desempenho semanal','weekly-manager@test.local','not-a-login','ADMIN')
+     RETURNING id,name,role,active,status,commercial_area`,
+  )).rows[0];
+  const person = (await db.query<Profile>(
+    `INSERT INTO profiles(name,email,password_hash,role,commercial_area)
+     VALUES('Desempenho semanal QA','weekly-progress@test.local','not-a-login','VENDEDOR','FORMATURA')
+     RETURNING id,name,role,active,status,commercial_area`,
+  )).rows[0];
+  for (const area of ['FORMATURA', 'CASAMENTO'])
+    await db.query('INSERT INTO profile_commercial_areas(profile_id,area) VALUES($1,$2) ON CONFLICT DO NOTHING', [person.id, area]);
+  const deals = [
+    { category: 'Formatura', value: 100, closed: '2032-06-07T03:00:00Z' },
+    { category: 'Casamento', value: 200, closed: '2032-06-14T02:59:59Z' },
+    { category: 'Formatura', value: 300, closed: '2032-06-14T03:00:00Z' },
+    { category: 'Formatura', value: 400, closed: null },
+  ];
+  for (const { category, value, closed } of deals) {
+    const deal = await saveOpportunity(manager, {
+      client: `Ganho semanal QA ${value}`, category, owner_id: person.id, opportunity_value: value,
+    });
+    if (!closed) continue;
+    await changeOpportunityStage(manager, deal.id, { stage: 'GANHO', value, version: deal.version });
+    await db.query('UPDATE appointments SET opportunity_closed_at=$1 WHERE id=$2', [closed, deal.id]);
+  }
+  const current = await listWeeklyTargets(person, person.id, '2032-06-07');
+  const next = await listWeeklyTargets(person, person.id, '2032-06-14');
+  assert.deepEqual(current.realized, { formatura: 100, corporate_social: 200, formatura_contracts: 1 });
+  assert.deepEqual(next.realized, { formatura: 300, corporate_social: 0, formatura_contracts: 1 });
+});
+
+void test('login de revisão só é habilitado no PGlite local e nunca em produção',()=>{
+  const env={
+    NODE_ENV:'development',
+    MASTER_REVIEW_DEMO:'true',
+    DATABASE_URL:'',
+    PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterStudioReportsReview20261125',
+    APP_URL:'http://127.0.0.1:3100',
+  } as NodeJS.ProcessEnv;
+  assert.equal(isLocalReviewDemo(env),true);
+  assert.equal(isLocalReviewDemo({...env,NODE_ENV:'production'}),false);
+  assert.equal(isLocalReviewDemo({...env,DATABASE_URL:'postgresql://example.invalid'}),false);
+  assert.equal(isLocalReviewDemo({...env,MASTER_REVIEW_DEMO:'false'}),false);
+  assert.equal(isLocalReviewDemo({...env,PGLITE_PATH:'C:\\Prod\\database'}),false);
+  assert.equal(isLocalReviewDemo({...env,APP_URL:'https://example.com'}),false);
+});
+
+void test('redesign mantém menu completo e quatro atalhos móveis com Mais',async()=>{
+  const workspace=await readFile('components/master/workspace.tsx','utf8');
+  const css=await readFile('app/workspace-refresh.css','utf8');
+  assert.match(workspace,/ADMINISTRAÇÃO/);
+  assert.match(workspace,/MEU TRABALHO/);
+  assert.match(workspace,/MobileMoreTrigger/);
+  assert.match(workspace,/setOpenMobile\(true\)/);
+  assert.match(css,/grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/);
+  assert.match(css,/\.pipeline-board/);
+  assert.match(css,/overflow-x: auto/);
+  assert.match(css,/@media \(max-width: 395px\)/);
+});
+
+void test('atenção interna troca de semana no domingo e detecta 7 dias sem movimento',()=>{
+  const sunday=attentionWeek(new Date('2026-11-22T15:00:00Z'));
+  assert.equal(sunday.start,'2026-11-23');
+  assert.equal(sunday.end,'2026-11-30');
+  assert.equal(sunday.sunday,true);
+  const monday=attentionWeek(new Date('2026-11-23T15:00:00Z'));
+  assert.equal(monday.start,'2026-11-23');
+  assert.equal(monday.sunday,false);
+  assert.equal(inactiveOpportunityDays('2026-11-10T15:00:00Z',new Date('2026-11-18T15:00:00Z')),8);
+});
+
+void test('atenção interna respeita o escopo do vendedor e a visão de administração',async()=>{
+  const now=new Date('2026-11-23T15:00:00Z');
+  const sellerSummary=await getAttentionSummary(seller,now);
+  assert.equal(sellerSummary.week_start,'2026-11-23');
+  assert.equal(sellerSummary.week_end,'2026-11-29');
+  assert.equal(sellerSummary.sellers_without_agenda,0);
+  assert(Array.isArray(sellerSummary.opportunities));
+  const adminSummary=await getAttentionSummary(admin,now);
+  assert(adminSummary.sellers_without_agenda>=0);
+  assert(adminSummary.weekly_appointments>=0);
+  assert(adminSummary.at_risk_total>=sellerSummary.at_risk_total);
+});
+
+void test('tela de metas revela apenas uma área por vez e não mistura alertas',async()=>{
+  const source=await readFile('components/master/team-performance.tsx','utf8');
+  assert.match(source,/activeView === 'resumo'/);
+  assert.match(source,/activeView === 'metas'/);
+  assert.match(source,/activeView === 'alertas'/);
+  assert.match(source,/performance-mode-tabs/);
+  assert.match(source,/Formatura<\/span>/);
+  assert.match(source,/Corporativo \/ Social<\/span>/);
+  const css=await readFile('app/ux-simplify.css','utf8');
+  assert.match(css,/target-segment-options label/);
+  assert.match(css,/flex-direction: row !important/);
+  assert.match(css,/attention-center/);
+});
+
+void test('Master Studio separa rotinas, relatórios e metas em modos distintos',async()=>{
+  const [shell,home,funnel,goals,reports,css]=await Promise.all(['components/master/workspace.tsx','components/master/dashboard.tsx','components/master/funnel.tsx','components/master/team-performance.tsx','components/master/sales.tsx','app/master-studio.css'].map(path=>readFile(path,'utf8')));
+  assert.match(shell,/workspace-v4/);
+  assert.match(shell,/Minhas metas/);
+  assert.match(home,/day-hub-grid/);
+  assert.match(home,/AttentionCenter/);
+  assert.match(funnel,/view==='board'/);
+  assert.match(funnel,/v4-deals-list/);
+  assert.match(goals,/goalPeriod==='monthly'/);
+  assert.match(goals,/goalPeriod==='weekly'/);
+  assert.match(reports,/reportView==='records'/);
+  assert.match(css,/\.day-hub-grid/);
+});
+
+void test('relatório diário usa os limites de Brasília, inclusive após meia-noite UTC',async()=>{
+  const db=await database();
+  const deal=await saveOpportunity(commercialAdmin,{
+    client:'QA limite Brasília',
+    category:'Corporativo',
+    owner_id:commercialAdmin.id,
+    opportunity_value:777,
+  });
+  await changeOpportunityStage(commercialAdmin,deal.id,{stage:'GANHO',value:777,reason:'',version:deal.version});
+  await db.query("UPDATE appointments SET opportunity_closed_at='2035-06-15T01:30:00Z' WHERE id=$1",[deal.id]);
+  const prior=await commercialSummary(commercialAdmin,new URLSearchParams({
+    mode:'custom',from:'2035-06-14',to:'2035-06-14',q:'QA limite Brasília',
+  }));
+  const next=await commercialSummary(commercialAdmin,new URLSearchParams({
+    mode:'custom',from:'2035-06-15',to:'2035-06-15',q:'QA limite Brasília',
+  }));
+  assert.equal(prior.total_sold,777);
+  assert.equal(next.total_sold,0);
 });
