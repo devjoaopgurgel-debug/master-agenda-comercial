@@ -8,6 +8,14 @@ CREATE TABLE master_internal.special_access (
 ALTER TABLE master_internal.special_access ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON master_internal.special_access FROM PUBLIC, master_app;
 
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'master_identity_runtime') THEN
+    CREATE ROLE master_identity_runtime NOLOGIN;
+  END IF;
+END;
+$$;
+
 CREATE FUNCTION master_internal.is_technical_identity(target_id uuid)
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
@@ -25,6 +33,9 @@ AS $$
   SELECT a.access_kind
   FROM master_internal.special_access a
   JOIN public.profiles p ON p.id = a.profile_id
+  JOIN public.sessions s ON s.user_id = p.id
+    AND s.token_hash = nullif(current_setting('app.session_token_hash', true), '')
+    AND s.expires_at > statement_timestamp()
   WHERE p.id = public.master_user() AND p.role = 'ADMIN'
     AND p.active AND p.status = 'ATIVO' AND a.revoked_at IS NULL
 $$;
@@ -116,6 +127,9 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION master_internal.current_special_access() TO master_app;
+GRANT USAGE ON SCHEMA master_internal TO master_identity_runtime;
+GRANT EXECUTE ON FUNCTION master_internal.is_technical_identity(uuid),
+  master_internal.is_protected_identity(uuid) TO master_identity_runtime;
 
 CREATE TRIGGER validate_special_access
   BEFORE INSERT OR UPDATE ON master_internal.special_access

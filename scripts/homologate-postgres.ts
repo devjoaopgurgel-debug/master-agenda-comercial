@@ -1,0 +1,552 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  writeFile,
+  appendFile,
+  unlink,
+} from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import pg from 'pg';
+import { authenticate, forgot, sessionUser } from '../lib/server/auth';
+import { closeDatabase } from '../lib/server/db';
+import { hashPassword, digest, token } from '../lib/server/security';
+import { getSpecialCapabilities } from '../lib/server/special-access';
+import { archiveMember, revokeSessions, saveMember } from '../lib/server/team';
+import type { Profile } from '../lib/domain';
+
+const binaries = process.argv[2];
+if (!binaries)
+  throw new Error(
+    'Informe o diretório bin de uma instalação PostgreSQL local.',
+  );
+const root = path.resolve('data');
+await mkdir(root, { recursive: true });
+const folder = await mkdtemp(path.join(root, 'security-pg-'));
+const data = path.join(folder, 'cluster');
+const socket = createServer();
+socket.listen(0, '127.0.0.1');
+await once(socket, 'listening');
+const address = socket.address();
+assert.ok(address && typeof address !== 'string');
+const port = address.port;
+await new Promise<void>((resolve) => {
+  socket.close(() => resolve());
+});
+
+const binary = (name: string, args: string[]) =>
+  execFileSync(
+    path.join(binaries, name + (process.platform === 'win32' ? '.exe' : '')),
+    args,
+    {
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 45000,
+      stdio: name === 'pg_ctl' ? 'inherit' : 'pipe',
+    },
+  );
+const bootstrapPassword = token();
+const runtimePassword = token();
+const ownerPassword = token();
+const passwordFile = path.join(folder, 'bootstrap.pw');
+await writeFile(passwordFile, bootstrapPassword, { mode: 0o600 });
+try {
+  binary('initdb', [
+    '-D',
+    data,
+    '-U',
+    'lab_bootstrap',
+    '-A',
+    'scram-sha-256',
+    '--no-locale',
+    '-E',
+    'UTF8',
+    '--pwfile=' + passwordFile,
+  ]);
+} finally {
+  await unlink(passwordFile);
+}
+await appendFile(
+  path.join(data, 'postgresql.conf'),
+  `\nlisten_addresses = '127.0.0.1'\nport = ${port}\nmax_connections = 18\n`,
+);
+binary('pg_ctl', [
+  'start',
+  '-D',
+  data,
+  '-l',
+  path.join(folder, 'server.log'),
+  '-w',
+  '-t',
+  '25',
+]);
+
+const clients: pg.Client[] = [];
+async function connect(
+  user: string,
+  password: string,
+  database = 'foundation_lab',
+) {
+  const client = new pg.Client({
+    host: '127.0.0.1',
+    port,
+    user,
+    password,
+    database,
+    connectionTimeoutMillis: 5000,
+  });
+  await client.connect();
+  clients.push(client);
+  return client;
+}
+
+try {
+  const bootstrap = await connect(
+    'lab_bootstrap',
+    bootstrapPassword,
+    'postgres',
+  );
+  // Passwords are generated base64url in this process. No existing environment is used.
+  await bootstrap.query(`CREATE ROLE lab_owner LOGIN CREATEROLE PASSWORD '${ownerPassword}';
+    CREATE ROLE lab_runtime LOGIN BYPASSRLS PASSWORD '${runtimePassword}';
+    CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN`);
+  await bootstrap.query('CREATE DATABASE foundation_lab OWNER lab_owner');
+  const owner = await connect('lab_owner', ownerPassword);
+  const runtime = await connect('lab_runtime', runtimePassword);
+  const migrations = (await readdir('db/migrations'))
+    .filter((name) => name.endsWith('.sql'))
+    .sort();
+  for (const name of migrations) {
+    await owner.query('BEGIN');
+    try {
+      await owner.query(
+        await readFile(path.join('db/migrations', name), 'utf8'),
+      );
+      await owner.query('INSERT INTO schema_migrations(name) VALUES($1)', [
+        name,
+      ]);
+      await owner.query('COMMIT');
+    } catch (cause) {
+      await owner.query('ROLLBACK');
+      throw cause;
+    }
+  }
+  assert.deepEqual(
+    (
+      await owner.query('SELECT name FROM schema_migrations ORDER BY name')
+    ).rows.map((row) => row.name),
+    migrations,
+  );
+  // Legacy queries run with their own guarded runtime; scoped queries still SET ROLE master_app.
+  await owner.query(`GRANT USAGE ON SCHEMA public TO lab_runtime;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lab_runtime;
+    REVOKE ALL ON public.schema_migrations FROM lab_runtime;
+    GRANT master_app TO lab_runtime WITH INHERIT FALSE;
+    GRANT master_identity_runtime TO lab_runtime`);
+  assert.equal(
+    (await owner.query('SELECT version() AS value')).rows[0].value.includes(
+      'PostgreSQL',
+    ),
+    true,
+  );
+  assert.equal(
+    (
+      await owner.query(
+        'SELECT count(*)::int AS total FROM master_internal.special_access',
+      )
+    ).rows[0].total,
+    0,
+  );
+
+  const definer =
+    await owner.query(`SELECT p.proname, p.prosecdef, p.proconfig, r.rolname, r.rolsuper
+    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    JOIN pg_roles r ON r.oid=p.proowner
+    WHERE n.nspname='master_internal' AND p.proname IN
+    ('current_special_access','is_protected_identity','is_technical_identity','validate_special_access','protect_special_identity')`);
+  assert.equal(definer.rows.length, 5);
+  for (const entry of definer.rows) {
+    assert.equal(entry.rolname, 'lab_owner');
+    assert.equal(entry.rolsuper, false);
+    assert.equal(entry.prosecdef, true);
+    assert.deepEqual(entry.proconfig, ['search_path=pg_catalog, pg_temp']);
+  }
+  assert.equal(
+    (
+      await owner.query(
+        "SELECT relrowsecurity FROM pg_class WHERE oid='master_internal.special_access'::regclass",
+      )
+    ).rows[0].relrowsecurity,
+    true,
+  );
+  const access =
+    await owner.query(`SELECT name, has_schema_privilege(name,'master_internal','USAGE') AS schema_ok,
+    has_table_privilege(name,'master_internal.special_access','SELECT,INSERT,UPDATE,DELETE') AS table_ok,
+    has_function_privilege(name,'master_internal.current_special_access()','EXECUTE') AS own_scope,
+    has_function_privilege(name,'master_internal.is_protected_identity(uuid)','EXECUTE') AS guard
+    FROM unnest(ARRAY['anon','authenticated','service_role','master_app','lab_runtime']) n(name)`);
+  assert.deepEqual(access.rows.map(Object.values), [
+    ['anon', false, false, false, false],
+    ['authenticated', false, false, false, false],
+    ['service_role', false, false, false, false],
+    ['master_app', true, false, true, false],
+    ['lab_runtime', true, false, false, true],
+  ]);
+  await assert.rejects(
+    runtime.query('SELECT * FROM master_internal.special_access'),
+    { code: '42501' },
+  );
+  console.log(
+    'PostgreSQL · sequência, proprietários, schema, RLS, ACLs e runtime separado confirmados',
+  );
+
+  Object.assign(process.env, {
+    DATABASE_URL: `postgresql://lab_runtime:${runtimePassword}@127.0.0.1:${port}/foundation_lab`,
+    PGLITE_PATH: '',
+    DATABASE_PROVIDER: '',
+    NETLIFY: '',
+    SMTP_HOST: '',
+    APP_URL: 'http://127.0.0.1:3100',
+  });
+  const userPassword = token();
+  const hash = await hashPassword(userPassword);
+  const profiles: Profile[] = [];
+  // The legacy area trigger writes to a FORCE RLS table. Use the lab bootstrap
+  // privilege during the synthetic seed only, then restore the migration role.
+  await bootstrap.query('ALTER ROLE lab_owner BYPASSRLS');
+  try {
+    for (const [email, role] of [
+      ['joao', 'ADMIN'],
+      ['georgianna', 'ADMIN'],
+      ['vendedor', 'VENDEDOR'],
+      ['admin', 'ADMIN'],
+    ]) {
+      const { rows } = await owner.query<Profile>(
+        `INSERT INTO profiles(name,email,password_hash,role,commercial_area,phone)
+       VALUES ($1,$2,$3,$4,$5,'11999999999') RETURNING id,name,email,role,active,status,commercial_area,phone`,
+        [
+          email,
+          email + '@lab.test',
+          hash,
+          role,
+          role === 'VENDEDOR' ? 'CASAMENTO' : null,
+        ],
+      );
+      profiles.push(rows[0]);
+    }
+  } finally {
+    await bootstrap.query('ALTER ROLE lab_owner NOBYPASSRLS');
+  }
+  const [technical, supervisor, seller, admin] = profiles;
+  const clockedSession = (
+    await authenticate({ email: technical.email, password: userPassword })
+  ).raw;
+  await owner.query(
+    "INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",
+    [digest(token()), technical.id],
+  );
+  await owner.query(
+    "INSERT INTO master_internal.special_access(profile_id,access_kind) VALUES($1,'TECHNICAL_OWNER'),($2,'LEAD_SUPERVISOR')",
+    [technical.id, supervisor.id],
+  );
+  assert.equal(await sessionUser(clockedSession), null);
+  assert.deepEqual(await getSpecialCapabilities(technical, clockedSession), []);
+  assert.equal(
+    (
+      await owner.query('SELECT 1 FROM password_resets WHERE user_id=$1', [
+        technical.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  const signedIn = await Promise.all(
+    profiles.map(
+      async (profile) =>
+        (await authenticate({ email: profile.email, password: userPassword }))
+          .raw,
+    ),
+  );
+  assert.ok(
+    (await getSpecialCapabilities(technical, signedIn[0])).includes(
+      'technical:settings',
+    ),
+  );
+  assert.deepEqual(await getSpecialCapabilities(supervisor, signedIn[1]), [
+    'leads:read',
+    'leads:self-service',
+  ]);
+  assert.deepEqual(await getSpecialCapabilities(seller, signedIn[2]), []);
+  assert.deepEqual(await getSpecialCapabilities(admin, signedIn[3]), []);
+  await assert.rejects(
+    saveMember(
+      admin,
+      {
+        name: supervisor.name,
+        email: 'mudanca@lab.test',
+        phone: supervisor.phone,
+        role: 'ADMIN',
+        status: 'ATIVO',
+        confirmed: true,
+      },
+      supervisor.id,
+    ),
+    { status: 403 },
+  );
+  await assert.rejects(
+    archiveMember(admin, technical.id, {
+      reason: 'Ensaio fictício',
+      confirmed: true,
+    }),
+    { status: 403 },
+  );
+  await assert.rejects(revokeSessions(admin, technical.id), { status: 403 });
+  await forgot({ email: technical.email });
+  assert.equal(
+    (
+      await owner.query('SELECT 1 FROM mail_outbox WHERE recipient=$1', [
+        technical.email,
+      ])
+    ).rowCount,
+    0,
+  );
+  console.log(
+    'PostgreSQL · quatro identidades, edição, arquivamento, revogação e recuperação comum validados',
+  );
+
+  await owner.query('BEGIN');
+  await owner.query('LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE');
+  const waiting = authenticate({
+    email: admin.email,
+    password: userPassword,
+  }).then(
+    () => false,
+    (cause) => cause.status === 401,
+  );
+  try {
+    let blocked = false;
+    for (let attempt = 0; attempt < 80 && !blocked; attempt++) {
+      await pause(35);
+      blocked =
+        (
+          await bootstrap.query(`SELECT 1 FROM pg_stat_activity WHERE datname='foundation_lab'
+        AND usename='lab_runtime' AND wait_event_type='Lock' AND query='LOCK TABLE profiles IN ROW EXCLUSIVE MODE'`)
+        ).rowCount === 1;
+    }
+    assert.ok(blocked, 'O login deve aguardar enquanto a identidade é editada');
+    await owner.query(
+      "UPDATE profiles SET email='admin-atualizado@lab.test' WHERE id=$1",
+      [admin.id],
+    );
+    await owner.query('COMMIT');
+  } catch (cause) {
+    await owner.query('ROLLBACK');
+    await waiting;
+    throw cause;
+  }
+  assert.equal(await waiting, true);
+  console.log(
+    'PostgreSQL · corrida entre login e alteração de e-mail validada',
+  );
+
+  // Rehearsal only. The database owner is the isolated stand-in for a corporate operator.
+  await owner.query(`CREATE TABLE master_internal.lab_recovery_audit(
+    operator_role name NOT NULL DEFAULT session_user, profile_id uuid NOT NULL,
+    reason text NOT NULL, recorded_at timestamptz NOT NULL DEFAULT now())`);
+  const recoveredPassword = token();
+  const nextHash = await hashPassword(recoveredPassword);
+  await owner.query('BEGIN');
+  try {
+    await owner.query('LOCK TABLE profiles IN ACCESS EXCLUSIVE MODE');
+    await owner.query(
+      'UPDATE master_internal.special_access SET revoked_at=now() WHERE profile_id=$1',
+      [technical.id],
+    );
+    await owner.query(
+      'ALTER TABLE profiles DISABLE TRIGGER protect_special_identity',
+    );
+    await owner.query(
+      "UPDATE profiles SET email='joao-recuperado@lab.test',password_hash=$2 WHERE id=$1",
+      [technical.id, nextHash],
+    );
+    await owner.query('DELETE FROM sessions WHERE user_id=$1', [technical.id]);
+    await owner.query('DELETE FROM password_resets WHERE user_id=$1', [
+      technical.id,
+    ]);
+    await owner.query(
+      'ALTER TABLE profiles ENABLE TRIGGER protect_special_identity',
+    );
+    await owner.query(
+      'INSERT INTO master_internal.lab_recovery_audit(profile_id,reason) VALUES($1,$2)',
+      [technical.id, 'Ensaio de perda de acesso e suspeita de comprometimento'],
+    );
+    await owner.query('COMMIT');
+  } catch (cause) {
+    await owner.query('ROLLBACK');
+    throw cause;
+  }
+  assert.equal(await sessionUser(signedIn[0]), null);
+  assert.equal(
+    (
+      await owner.query('SELECT 1 FROM password_resets WHERE user_id=$1', [
+        technical.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  await assert.rejects(
+    authenticate({ email: technical.email, password: userPassword }),
+    { status: 401 },
+  );
+  const recovered = await authenticate({
+    email: 'joao-recuperado@lab.test',
+    password: recoveredPassword,
+  });
+  assert.deepEqual(await getSpecialCapabilities(technical, recovered.raw), []);
+  await owner.query(
+    'UPDATE master_internal.special_access SET revoked_at=NULL WHERE profile_id=$1',
+    [technical.id],
+  );
+  assert.equal(await sessionUser(recovered.raw), null);
+  const authorized = await authenticate({
+    email: 'joao-recuperado@lab.test',
+    password: recoveredPassword,
+  });
+  assert.ok(
+    (await getSpecialCapabilities(technical, authorized.raw)).includes(
+      'technical:settings',
+    ),
+  );
+  const audit = (
+    await owner.query(
+      'SELECT operator_role,profile_id,reason,recorded_at FROM master_internal.lab_recovery_audit',
+    )
+  ).rows;
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].operator_role, 'lab_owner');
+  assert.equal(audit[0].profile_id, technical.id);
+  assert.ok(audit[0].reason && audit[0].recorded_at instanceof Date);
+  await assert.rejects(
+    runtime.query("UPDATE profiles SET name='Indevido' WHERE id=$1", [
+      technical.id,
+    ]),
+    { code: '42501' },
+  );
+  console.log(
+    'PostgreSQL · recuperação fictícia, revogação, auditoria e proteção após reativação confirmadas',
+  );
+
+  const connection = (
+    await owner.query(
+      "INSERT INTO master_internal.integration_connections(provider,company_id) VALUES('BOTCONVERSA','903') RETURNING id,enabled,authorization_mode",
+    )
+  ).rows[0];
+  assert.equal(connection.enabled, false);
+  assert.equal(connection.authorization_mode, 'SOMENTE_LEITURA');
+  await assert.rejects(
+    owner.query(
+      'UPDATE master_internal.integration_connections SET enabled=true WHERE id=$1',
+      [connection.id],
+    ),
+    { code: '23514' },
+  );
+  const mapping = `INSERT INTO master_internal.integration_user_mappings(connection_id,external_responsible_id,profile_id,linked_by)
+    VALUES($1,'atendente-ficticio',$2,$3) RETURNING id`;
+  const mapId = (
+    await owner.query(mapping, [connection.id, seller.id, technical.id])
+  ).rows[0].id;
+  await assert.rejects(
+    owner.query(mapping, [connection.id, supervisor.id, technical.id]),
+    { code: '23505' },
+  );
+  await owner.query(
+    'UPDATE master_internal.integration_user_mappings SET ended_at=now() WHERE id=$1',
+    [mapId],
+  );
+  await owner.query(mapping, [connection.id, supervisor.id, technical.id]);
+
+  const insertLead = `INSERT INTO master_leads.commercial_leads(connection_id,company_id,demand_key,external_contact_id,external_chat_id)
+    VALUES($1,$2,$3,'contato-ficticio','chat-ficticio') RETURNING id`;
+  const first = (
+    await owner.query(insertLead, [connection.id, '903', 'demanda-a'])
+  ).rows[0].id;
+  await owner.query(insertLead, [connection.id, '903', 'demanda-b']);
+  await assert.rejects(
+    owner.query(insertLead, [connection.id, '903', 'demanda-a']),
+    { code: '23505' },
+  );
+  await assert.rejects(
+    owner.query(insertLead, [connection.id, '904', 'demanda-c']),
+    { code: '23503' },
+  );
+  const event =
+    "INSERT INTO master_leads.lead_events(lead_id,source,event_key,event_type) VALUES($1,'OBSERVACAO','observacao-1','DISTRIBUIDO')";
+  await owner.query(event, [first]);
+  await assert.rejects(owner.query(event, [first]), { code: '23505' });
+  await assert.rejects(
+    owner.query(
+      'UPDATE master_leads.lead_events SET occurred_at=now() WHERE lead_id=$1',
+      [first],
+    ),
+    { code: '23514' },
+  );
+  await assert.rejects(
+    runtime.query('SELECT id FROM master_internal.integration_connections'),
+    { code: '42501' },
+  );
+  await assert.rejects(
+    runtime.query('SELECT id FROM master_leads.commercial_leads'),
+    { code: '42501' },
+  );
+  for (const [profile, raw, allowed] of [
+    [technical, authorized.raw, true],
+    [supervisor, signedIn[1], true],
+    [seller, signedIn[2], false],
+    [admin, signedIn[3], false],
+    [technical, recovered.raw, false],
+  ] as const) {
+    await runtime.query('BEGIN');
+    try {
+      await runtime.query('SET LOCAL ROLE master_app');
+      await runtime.query(
+        "SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",
+        [profile.id, digest(raw)],
+      );
+      assert.equal(
+        (await runtime.query('SELECT id FROM master_leads.commercial_leads'))
+          .rowCount,
+        allowed ? 2 : 0,
+      );
+      assert.equal(
+        (await runtime.query('SELECT id FROM master_leads.lead_events'))
+          .rowCount,
+        allowed ? 1 : 0,
+      );
+      await assert.rejects(
+        runtime.query(
+          'UPDATE master_leads.commercial_leads SET self_service=true',
+        ),
+        { code: '42501' },
+      );
+    } finally {
+      await runtime.query('ROLLBACK');
+    }
+  }
+  assert.equal(
+    (await owner.query('SELECT count(*)::int AS total FROM appointments'))
+      .rows[0].total,
+    0,
+  );
+  console.log(
+    'PostgreSQL · integração desativada, FKs, duplicidade, histórico, RLS e independência da Agenda confirmados',
+  );
+} finally {
+  await closeDatabase();
+  await Promise.allSettled(clients.map((client) => client.end()));
+  binary('pg_ctl', ['stop', '-D', data, '-m', 'fast', '-w', '-t', '25']);
+}

@@ -11,9 +11,9 @@ import {
 } from './security';
 import { landingFor, type Profile } from '../domain';
 import { isTechnicalIdentity } from './special-access';
-export const COOKIE = 'master_session';
+import { COOKIE, readSessionToken } from './session-cookie';
 export async function sessionUser(raw?: string): Promise<Profile | null> {
-  const value = raw ?? (await cookies()).get(COOKIE)?.value;
+  const value = raw ?? (await readSessionToken());
   if (!value) return null;
   const db = await database();
   const { rows } = await db.query<Profile>(
@@ -81,6 +81,7 @@ export async function authenticate(input: unknown) {
     if (
       !current?.active ||
       current.status !== 'ATIVO' ||
+      current.email !== data.email ||
       current.password_hash !== user.password_hash
     )
       throw new HttpError(401, 'E-mail ou senha incorretos.');

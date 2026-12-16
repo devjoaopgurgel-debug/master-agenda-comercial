@@ -1,6 +1,7 @@
 import type { Profile } from '../domain';
 import { asUser, type Db } from './db';
-import { HttpError } from './security';
+import { digest, HttpError } from './security';
+import { readSessionToken } from './session-cookie';
 
 const capabilities = {
   TECHNICAL_OWNER: [
@@ -40,9 +41,15 @@ export function specialSection(section: string) {
 
 export async function getSpecialCapabilities(
   user: Profile,
+  sessionToken?: string,
 ): Promise<readonly SpecialCapability[]> {
   if (user.role !== 'ADMIN') return [];
+  const token = sessionToken ?? (await readSessionToken());
+  if (!token) return [];
   return asUser(user, async (tx) => {
+    await tx.query("SELECT set_config('app.session_token_hash',$1,true)", [
+      digest(token),
+    ]);
     const { rows } = await tx.query<{ access: string | null }>(
       'SELECT master_internal.current_special_access() AS access',
     );
@@ -56,8 +63,9 @@ export async function getSpecialCapabilities(
 export async function requireSpecialCapability(
   user: Profile,
   capability: SpecialCapability,
+  sessionToken?: string,
 ) {
-  const granted = await getSpecialCapabilities(user);
+  const granted = await getSpecialCapabilities(user, sessionToken);
   if (!granted.includes(capability))
     throw new HttpError(403, 'Acesso não autorizado.');
   return granted;
