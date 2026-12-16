@@ -9,6 +9,8 @@ import {
 } from '@/lib/server/auth';
 import { HttpError, requireOrigin } from '@/lib/server/security';
 import { requireSpecialCapability, specialSection } from '@/lib/server/special-access';
+import { readTechnicalView } from '@/lib/server/technical-settings';
+import { isTechnicalTab } from '@/lib/technical-settings';
 import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
 import {
   listAppointments,
@@ -118,13 +120,17 @@ async function handler(request: Request, context: Context) {
       result = await resetPassword(await body());
     else {
       const user = await requireUser();
+      if (path[0] === 'technical' && path.length === 2 && method === 'GET' && isTechnicalTab(path[1])) {
+        const view = await readTechnicalView(user, path[1], url.searchParams);
+        return Response.json(view, { headers: { 'Cache-Control': 'private, no-store' } });
+      }
       if (method === 'GET' && path[0] === 'access' && path.length === 2) {
         const section = specialSection(path[1]);
         if (!section) throw new HttpError(404, 'Recurso não encontrado.');
         const granted = await requireSpecialCapability(user, section.capability);
         return Response.json(
           {
-            status: 'em_preparacao',
+            status: section.capability === 'technical:settings' ? 'disponivel' : 'em_preparacao',
             ...(section.capability === 'leads:read' && {
               canManageOwnLead: granted.includes('leads:self-service'),
             }),

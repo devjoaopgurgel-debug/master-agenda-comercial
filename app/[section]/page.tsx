@@ -2,13 +2,14 @@ import { landingFor } from '@/lib/domain';
 import { redirect, notFound } from 'next/navigation';
 import { sessionUser } from '@/lib/server/auth';
 import { Workspace } from '@/components/master/workspace';
-import Link from 'next/link';
 import { getSpecialCapabilities, specialSection } from '@/lib/server/special-access';
+import { TechnicalSettings } from '@/components/master/technical-settings';
+import { isTechnicalTab, technicalTabs } from '@/lib/technical-settings';
 export const dynamic = 'force-dynamic';
 export default async function Section({
   params, searchParams,
 }: {
-  searchParams: Promise<{view?:string}>;
+  searchParams: Promise<{view?:string; aba?: string | string[]}>;
   params: Promise<{ section: string }>;
 }) {
   const { section } = await params;
@@ -31,20 +32,27 @@ export default async function Section({
     notFound();
   const user = await sessionUser();
   if (!user) redirect('/');
+  const capabilities = await getSpecialCapabilities(user);
+  const technicalMenu = capabilities.includes('technical:settings');
+  const leadsMenu = capabilities.includes('leads:read');
   if (restricted) {
-    const capabilities = await getSpecialCapabilities(user);
     if (!capabilities.includes(restricted.capability)) notFound();
-    return (
-      <main className="workspace-main">
-        <div className="page-heading"><h1>{restricted.title}</h1></div>
-        <div className="panel">
-          <div className="empty-state">
-            <p>Módulo em preparação. Apenas o controle de acesso está disponível nesta etapa.</p>
-            <Link className="secondary" href={landingFor(user)}>Voltar ao início</Link>
-          </div>
+    if (section === 'configuracoes-tecnicas') {
+      const tab = (await searchParams).aba ?? 'visao-geral';
+      if (typeof tab !== 'string' || !isTechnicalTab(tab) ||
+          !capabilities.includes(technicalTabs[tab].capability)) notFound();
+      return <Workspace user={user} section={section} technicalMenu={technicalMenu} leadsMenu={leadsMenu}>
+        <TechnicalSettings tab={tab} />
+      </Workspace>;
+    }
+    return <Workspace user={user} section={section} technicalMenu={technicalMenu} leadsMenu={leadsMenu}>
+      <div className="panel">
+        <div className="empty-state">
+          <h2>Módulo em preparação</h2>
+          <p>A consulta de leads será disponibilizada após a homologação da origem comercial.</p>
         </div>
-      </main>
-    );
+      </div>
+    </Workspace>;
   }
   if (
     ['equipe', 'convites', 'acompanhamento', 'painel'].includes(section) &&
@@ -56,5 +64,5 @@ export default async function Section({
   if (section === 'inicio' && user.role === 'ADMIN') redirect(landingFor(user));
   if (section === 'configuracoes' && user.role === 'ADMIN')
     redirect(landingFor(user));
-  return <Workspace user={user} section={section} initialSalesView={section==='vendas' && user.role==='ADMIN' && (await searchParams).view==='results' ? 'results':'records'} />;
+  return <Workspace user={user} section={section} technicalMenu={technicalMenu} leadsMenu={leadsMenu} initialSalesView={section==='vendas' && user.role==='ADMIN' && (await searchParams).view==='results' ? 'results':'records'} />;
 }

@@ -46,18 +46,18 @@ export async function getSpecialCapabilities(
   if (user.role !== 'ADMIN') return [];
   const token = sessionToken ?? (await readSessionToken());
   if (!token) return [];
-  return asUser(user, async (tx) => {
-    await tx.query("SELECT set_config('app.session_token_hash',$1,true)", [
-      digest(token),
-    ]);
-    const { rows } = await tx.query<{ access: string | null }>(
-      'SELECT master_internal.current_special_access() AS access',
-    );
-    const access = rows[0]?.access;
-    return access && Object.hasOwn(capabilities, access)
-      ? capabilities[access as keyof typeof capabilities]
-      : [];
-  });
+  return asUser(user, (tx) => sessionCapabilities(tx, token));
+}
+
+async function sessionCapabilities(tx: Db, token: string): Promise<readonly SpecialCapability[]> {
+  await tx.query("SELECT set_config('app.session_token_hash',$1,true)", [digest(token)]);
+  const { rows } = await tx.query<{ access: string | null }>(
+    'SELECT master_internal.current_special_access() AS access',
+  );
+  const access = rows[0]?.access;
+  return access && Object.hasOwn(capabilities, access)
+    ? capabilities[access as keyof typeof capabilities]
+    : [];
 }
 
 export async function requireSpecialCapability(
@@ -69,6 +69,21 @@ export async function requireSpecialCapability(
   if (!granted.includes(capability))
     throw new HttpError(403, 'Acesso não autorizado.');
   return granted;
+}
+
+export async function withSpecialCapability<T>(
+  user: Profile,
+  capability: SpecialCapability,
+  read: (tx: Db) => Promise<T>,
+  sessionToken?: string,
+): Promise<T> {
+  const token = sessionToken ?? (await readSessionToken());
+  if (!token || user.role !== 'ADMIN') throw new HttpError(403, 'Acesso não autorizado.');
+  return asUser(user, async (tx) => {
+    const granted = await sessionCapabilities(tx, token);
+    if (!granted.includes(capability)) throw new HttpError(403, 'Acesso não autorizado.');
+    return read(tx);
+  });
 }
 
 export async function isTechnicalIdentity(tx: Db, profileId: string) {

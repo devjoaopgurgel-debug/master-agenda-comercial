@@ -545,6 +545,62 @@ try {
   console.log(
     'PostgreSQL · integração desativada, FKs, duplicidade, histórico, RLS e independência da Agenda confirmados',
   );
+
+  const planned = (await owner.query(
+    "INSERT INTO master_internal.integration_connections(provider,company_id) VALUES('BOTCONVERSA','210917') RETURNING id",
+  )).rows[0].id;
+  await owner.query(mapping, [planned, seller.id, technical.id]);
+  await owner.query(
+    "INSERT INTO master_internal.integration_audit_log(connection_id,actor_id,action) VALUES($1,$3,'MAPEAMENTO_CRIADO'),($2,$4,'MAPEAMENTO_CRIADO')",
+    [planned, connection.id, technical.id, admin.id],
+  );
+  const technicalQueries = [
+    ['technical_integration_status()', 1],
+    ['technical_user_mappings(0)', 1],
+    ['technical_access_directory()', 2],
+    ['technical_audit_events(NULL,0)', 1],
+  ] as const;
+  const consoleGrants = await owner.query(
+    "SELECT p.prosecdef, p.proconfig, has_function_privilege('master_app',p.oid,'EXECUTE') AS app," +
+    " has_function_privilege('anon',p.oid,'EXECUTE') AS anon," +
+    " has_function_privilege('authenticated',p.oid,'EXECUTE') AS authenticated," +
+    " has_function_privilege('service_role',p.oid,'EXECUTE') AS service_role," +
+    " has_function_privilege('master_identity_runtime',p.oid,'EXECUTE') AS identity_runtime" +
+    " FROM pg_proc p WHERE p.pronamespace='master_internal'::regnamespace AND left(p.proname,10)='technical_'",
+  );
+  assert.equal(consoleGrants.rowCount, 4);
+  for (const grant of consoleGrants.rows) assert.deepEqual(grant, {
+    prosecdef: true, proconfig: ['search_path=pg_catalog, pg_temp'],
+    app: true, anon: false, authenticated: false, service_role: false, identity_runtime: false,
+  });
+  for (const [profile, raw, allowed] of [
+    [technical, authorized.raw, true],
+    [supervisor, signedIn[1], false],
+    [seller, signedIn[2], false],
+    [admin, signedIn[3], false],
+    [technical, signedIn[1], false],
+    [technical, recovered.raw, false],
+  ] as const) {
+    await runtime.query('BEGIN');
+    try {
+      await runtime.query('SET LOCAL ROLE master_app');
+      await runtime.query(
+        "SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",
+        [profile.id, digest(raw)],
+      );
+      for (const [query, expected] of technicalQueries) {
+        const result = await runtime.query('SELECT * FROM master_internal.' + query);
+        assert.equal(result.rowCount, allowed ? expected : 0, query);
+        if (allowed && query.startsWith('technical_audit_events'))
+          assert.equal(result.rows[0].actor_name, technical.name);
+      }
+      await assert.rejects(runtime.query('SELECT * FROM master_internal.integration_audit_log'), { code: '42501' });
+    } finally {
+      await runtime.query('ROLLBACK');
+    }
+  }
+  assert.equal((await owner.query('SELECT count(*)::int AS total FROM master_internal.integration_audit_log')).rows[0].total, 2);
+  console.log('PostgreSQL · consultas técnicas restritas por sessão, companhia e projeção; tabelas privadas intactas');
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));

@@ -1,0 +1,214 @@
+.technical-settings {
+  width: min(100%, 1170px);
+  display: grid;
+  gap: 22px;
+  color: var(--studio-ink);
+}
+
+:is(.workspace-v3, [data-slot='sidebar'][data-mobile='true']) .side-link-technical > .side-link-label {
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.technical-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--studio-line);
+  border-radius: var(--studio-radius);
+  background: var(--studio-surface);
+}
+
+.technical-tabs a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 45px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  color: var(--studio-muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.3;
+}
+
+.technical-tabs svg,
+.technical-note svg {
+  flex: none;
+}
+.technical-tabs a:hover {
+  background: var(--studio-subtle);
+  color: var(--studio-ink);
+}
+.technical-tabs a[aria-current='page'] {
+  background: var(--studio-accent-light);
+  color: var(--studio-accent);
+  font-weight: 680;
+}
+.technical-settings :is(a, button, select):focus-visible {
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
+
+.technical-content,
+.technical-columns {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.technical-columns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+.technical-settings .technical-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: clamp(16px, 2.3vw, 24px);
+  border-radius: var(--studio-radius);
+  overflow: visible;
+}
+
+.technical-settings .technical-panel-heading h2 {
+  color: var(--studio-ink);
+  font-size: clamp(17px, 1.6vw, 20px);
+  font-weight: 670;
+}
+.technical-panel-heading p,
+.technical-panel-note,
+.technical-checklist,
+.technical-empty,
+.technical-records p {
+  line-height: 1.5;
+  color: var(--studio-muted);
+  font-size: 13px;
+}
+.technical-panel-heading p {
+  margin-top: 5px;
+}
+
+.technical-facts {
+  margin: 0;
+}
+.technical-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--studio-line);
+  font-size: 13px;
+}
+.technical-facts dt {
+  color: var(--studio-muted);
+}
+.technical-facts dd {
+  margin: 0;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.technical-note {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--studio-attention-bg);
+  color: var(--studio-attention);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.technical-checklist {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 20px;
+  list-style: decimal;
+}
+.technical-inline-link {
+  justify-self: start;
+}
+
+.technical-filter {
+  display: grid;
+  gap: 6px;
+  width: min(100%, 290px);
+  font-size: 13px;
+  font-weight: 620;
+}
+.technical-filter select {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--studio-field-line);
+  border-radius: 8px;
+  background: var(--studio-surface);
+  color: var(--studio-ink);
+}
+.technical-empty {
+  padding: 22px 15px;
+  border: 1px dashed var(--studio-field-line);
+  border-radius: 10px;
+  background: var(--studio-subtle);
+}
+.technical-records {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+.technical-records > li {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--studio-line);
+  border-radius: 9px;
+}
+.technical-records header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.technical-records header :is(time, span) {
+  color: var(--studio-muted);
+  font-size: 12px;
+}
+.technical-records .technical-facts {
+  margin-top: 8px;
+}
+.technical-records .technical-facts > div {
+  padding: 7px 0 2px;
+}
+.technical-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.technical-pagination .secondary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@media (max-width: 1050px) {
+  .technical-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 740px) {
+  .technical-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .technical-settings {
+    gap: 14px;
+  }
+  .technical-tabs a {
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+}

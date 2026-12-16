@@ -26,6 +26,8 @@ import {
   revokeSessions,
   saveMember,
 } from '../lib/server/team';
+import { readTechnicalView } from '../lib/server/technical-settings';
+import { technicalTabs, type TechnicalTab } from '../lib/technical-settings';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -146,6 +148,80 @@ void test('somente as identidades autorizadas recebem as capacidades de cada mó
       status: 403,
     },
   );
+});
+
+void test('consultas técnicas exigem a capacidade específica e a sessão da mesma identidade', async () => {
+  const profiles = [owner, supervisor, seller, admin];
+  const sessions = await Promise.all(profiles.map(
+    (profile) => authenticate({ email: profile.email, password }),
+  ));
+  const tabs = Object.keys(technicalTabs) as TechnicalTab[];
+  for (const tab of tabs) {
+    assert.equal((await readTechnicalView(owner, tab, new URLSearchParams(), sessions[0].raw)).tab, tab);
+    for (const [index, profile] of profiles.entries()) {
+      if (index === 0) continue;
+      await assert.rejects(readTechnicalView(profile, tab, new URLSearchParams(), sessions[index].raw), { status: 403 });
+    }
+    await assert.rejects(readTechnicalView(owner, tab, new URLSearchParams('user_id=' + owner.id), sessions[1].raw), { status: 403 });
+  }
+});
+
+void test('console técnico consulta somente a companhia prevista e valida paginação e filtros', async () => {
+  const raw = (await authenticate({ email: owner.email, password })).raw;
+  const view = (tab: TechnicalTab, input = '') => readTechnicalView(owner, tab, new URLSearchParams(input), raw);
+  assert.deepEqual(await view('visao-geral'), { tab: 'visao-geral', integration: null });
+  assert.deepEqual(await view('auditoria'), { tab: 'auditoria', audit: { rows: [], page: 1, hasNext: false } });
+  const db = await database();
+  for (const company of ['210917', '999999']) {
+    const { rows } = await db.query<{ id: string }>(
+      "INSERT INTO master_internal.integration_connections(provider,company_id) VALUES('BOTCONVERSA',$1) RETURNING id",
+      [company],
+    );
+    await db.query(
+      'INSERT INTO master_internal.integration_user_mappings(connection_id,external_responsible_id,profile_id,linked_by) VALUES ($1,$2,$3,$4),($1,$5,$6,$4),($1,$7,$8,$4)',
+      [rows[0].id, 'ficticio-vendas-' + company, seller.id, owner.id, 'ficticio-supervisao-' + company, supervisor.id,
+        'ficticio-outro-' + company, admin.id],
+    );
+    await db.query(
+      "INSERT INTO master_internal.integration_audit_log(connection_id,actor_id,action,recorded_at)" +
+      " SELECT $1,$2,CASE WHEN i = 16 THEN 'MAPEAMENTO_ENCERRADO' ELSE 'MAPEAMENTO_CRIADO' END," +
+      " now() + i * interval '1 second' FROM generate_series(1,16) i",
+      [rows[0].id, company === '210917' ? owner.id : admin.id],
+    );
+  }
+  const overview = await view('visao-geral');
+  assert.equal(overview.tab, 'visao-geral');
+  assert.equal(overview.integration?.enabled, false);
+  assert.equal(overview.integration?.source_approved, false);
+  assert.ok(overview.integration?.last_operation_at);
+
+  const directory = await view('permissoes');
+  assert.equal(directory.tab, 'permissoes');
+  assert.deepEqual(directory.permissions.map((row) => row.access_kind).sort(), ['LEAD_SUPERVISOR', 'TECHNICAL_OWNER']);
+  assert.ok(directory.permissions.every((row) => !('email' in row) && !('password_hash' in row)));
+  const mappings = await view('vinculos');
+  assert.equal(mappings.tab, 'vinculos');
+  assert.equal(mappings.mappings.rows.length, 3);
+  assert.ok(mappings.mappings.rows.every((row) => row.company_id === '210917'));
+  assert.deepEqual(mappings.mappings.rows.map((row) => row.classification).sort(), ['FORA_OPERACAO', 'SUPERVISAO', 'VENDEDOR']);
+
+  const first = await view('auditoria');
+  const second = await view('auditoria', 'page=2');
+  const filtered = await view('auditoria', 'action=MAPEAMENTO_ENCERRADO');
+  assert.equal(first.tab, 'auditoria');
+  assert.equal(second.tab, 'auditoria');
+  assert.equal(filtered.tab, 'auditoria');
+  assert.equal(first.audit.hasNext, true);
+  assert.equal(first.audit.rows.length, 15);
+  assert.equal(second.audit.rows.length, 1);
+  assert.equal(second.audit.hasNext, false);
+  assert.ok(!first.audit.rows.some((row) => row.id === second.audit.rows[0].id));
+  assert.ok([...first.audit.rows, ...second.audit.rows].every((row) => row.actor_name === owner.name));
+  assert.deepEqual(filtered.audit.rows.map((row) => row.action), ['MAPEAMENTO_ENCERRADO']);
+
+  for (const invalid of ['page=0', 'page=10001', 'page=1&page=2', 'action=DESCONHECIDA', 'company_id=999999', 'actor_id=' + admin.id])
+    await assert.rejects(view('auditoria', invalid), { status: 400 });
+  await assert.rejects(view('permissoes', 'profile_id=' + admin.id), { status: 400 });
 });
 
 void test('papéis da aplicação não leem a tabela privada nem alteram concessões', async () => {

@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   LayoutDashboard,
@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Trash2,
   Menu,
+  Inbox,
 } from 'lucide-react';
 import {
   SidebarProvider,
@@ -86,6 +87,8 @@ const sections = [
   { id: 'equipe', label: 'Equipe', icon: Users },
   { id: 'convites', label: 'Convites', icon: Users },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
+  { id: 'central-leads', label: 'Central de Leads', icon: Inbox },
+  { id: 'configuracoes-tecnicas', label: 'Configurações do Sistema', icon: Settings2 },
 ];
 const mobileLabels: Partial<Record<string, string>> = {
   painel: 'Início',
@@ -97,10 +100,13 @@ const mobileLabels: Partial<Record<string, string>> = {
 export function Workspace({
   user,
   section, initialSalesView = 'records',
+  technicalMenu = false, leadsMenu = false, children,
 }: {
   user: Profile;
   section: string; initialSalesView?: 'records'|'results';
+  technicalMenu?: boolean; leadsMenu?: boolean; children?: ReactNode;
 }) {
+  const isRestrictedSection = section === 'configuracoes-tecnicas' || section === 'central-leads';
   const userAreas = profileAreas(user);
   const areaLabel = userAreas.map((area) => AREA_LABEL[area]).join(' · ');
   const allowedCategories =
@@ -167,6 +173,7 @@ export function Workspace({
     );
   }, []);
   useEffect(() => {
+    if (isRestrictedSection) return;
     let current = true;
     queueMicrotask(() => {
       if (current) {
@@ -210,6 +217,7 @@ export function Workspace({
       current = false;
     };
   }, [
+    isRestrictedSection,
     appointmentContext,
     isHome,
     category,
@@ -234,6 +242,7 @@ export function Workspace({
     };
   }, []);
   useEffect(() => {
+    if (isRestrictedSection) return;
     let live = true;
     const load = () => document.visibilityState === 'hidden'
       ? Promise.resolve()
@@ -253,7 +262,7 @@ export function Workspace({
       live = false;
       clearInterval(interval);
     };
-  }, [revision]);
+  }, [isRestrictedSection, revision]);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(''), 5000);
@@ -264,6 +273,7 @@ export function Workspace({
       navigator.serviceWorker.register('/sw.js').catch(() => {});
   }, []);
   useEffect(() => {
+    if (isRestrictedSection) return;
     type Context = {
       registerTool: (
         tool: Record<string, unknown>,
@@ -307,7 +317,7 @@ export function Workspace({
       ),
     ).catch(() => {});
     return () => lifecycle.abort();
-  }, []);
+  }, [isRestrictedSection]);
   function create(date = dateKey(), opportunity = false) {
     setEditOpportunity(false);
     setEditDate(date);
@@ -329,6 +339,8 @@ export function Workspace({
   const nav = sections
     .filter(
       (s) =>
+        (s.id !== 'configuracoes-tecnicas' || technicalMenu) &&
+        (s.id !== 'central-leads' || leadsMenu) &&
         (!['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
           user.role === 'ADMIN') &&
         (!['configuracoes','relatorio-vendas'].includes(s.id) || user.role === 'VENDEDOR'),
@@ -343,9 +355,9 @@ export function Workspace({
           },
     );
   const navGroups = [
-    { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil'] },
+    { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil', 'central-leads'] },
     { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento'] },
-    { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites'] },
+    { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites', 'configuracoes-tecnicas'] },
     { name: 'MINHA CONTA', ids: ['configuracoes'] },
   ].map(group => ({
     ...group, items: nav.filter(item => group.ids.includes(item.id)),
@@ -417,10 +429,10 @@ export function Workspace({
                       isActive={section === s.id}
                       tooltip={s.label}
                       render={<NavigationLink aria-label={s.label} title={s.label} href={`/${s.id}`} />}
-                      className="side-link"
+                      className={s.id === 'configuracoes-tecnicas' ? 'side-link side-link-technical' : 'side-link'}
                     >
                       <s.icon size={17} />
-                      <span>{s.label}</span>
+                      <span className="side-link-label">{s.label}</span>
                       {section === s.id && <span className="nav-dot" />}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
@@ -484,7 +496,7 @@ export function Workspace({
                 year: 'numeric',
               })}
             </span>
-            <button
+            {!isRestrictedSection && <button
               className="notification-button"
               aria-label={`Notificações${unread ? `, ${unread} não lidas` : ''}${attention?.at_risk_total || (attention?.sellers_without_agenda || 0) > 0 ? ', com atenções' : ''}`}
               onClick={() => setNoticeOpen(true)}
@@ -493,7 +505,7 @@ export function Workspace({
               {(unread > 0 || (attention?.at_risk_total || 0) > 0 ||
                 (user.role === 'ADMIN' && (attention?.sellers_without_agenda || 0) > 0) ||
                 (user.role === 'VENDEDOR' && attention?.weekly_appointments === 0)) && <i />}
-            </button>
+            </button>}
             <button
               className="avatar-profile-button"
               aria-label="Alterar foto de perfil"
@@ -509,7 +521,7 @@ export function Workspace({
             alterações.
           </output>
         )}
-        <main className="workspace-main" data-section={section} aria-busy={loading}>
+        <main className="workspace-main" data-section={section} aria-busy={!isRestrictedSection && loading}>
           <div className="page-heading">
             <div>
               <div className="page-eyebrow">
@@ -535,6 +547,7 @@ export function Workspace({
                         'Resultados comerciais por período e vendedor.',
                       equipe: 'As pessoas que fazem a Master acontecer.',
                       configuracoes: 'Seus dados de acesso.',
+                      'configuracoes-tecnicas': 'Integrações, acesso técnico e auditoria da Master Agenda.',
                     }[section]}
               </p>
             </div>
@@ -695,13 +708,13 @@ export function Workspace({
               )}
             </section>
           )}
-          {loading && initialized && (
+          {!isRestrictedSection && loading && initialized && (
             <output className="refresh-indicator">
               <LoaderCircle size={14} className="spin" />
               Atualizando…
             </output>
           )}
-          {error ? (
+          {isRestrictedSection ? children : error ? (
             <div className="alert error" role="alert">
               {error} <button onClick={reload}>Tentar novamente</button>
             </div>
