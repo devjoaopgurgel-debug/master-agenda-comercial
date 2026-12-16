@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { asUser, type Db } from './db';
 import { requireAdmin } from './auth';
 import { HttpError } from './security';
+import { requireEditableIdentity } from './special-access';
 import {
   ACCOUNT_STATUSES,
   AREA_LABEL,
@@ -58,6 +59,7 @@ export async function saveMember(user: Profile, input: unknown, id?: string) {
       )
     ).rows[0];
     if (!previous) throw new HttpError(404, 'Pessoa não encontrada.');
+    await requireEditableIdentity(tx, previous.id);
     const unaccepted =
       (
         await tx.query(
@@ -247,6 +249,7 @@ export async function archiveMember(user: Profile, id: string, input: unknown) {
   z.uuid().parse(id);
   const data = archiveSchema.parse(input);
   return adminTransaction(user, async (tx) => {
+    await requireEditableIdentity(tx, id);
     const member = (
       await tx.query<Profile>(
         `SELECT ${PROFILE_COLUMNS} FROM profiles p WHERE p.id=$1 FOR UPDATE OF p`,
@@ -314,6 +317,7 @@ export async function revokeSessions(user: Profile, id: string) {
   requireAdmin(user);
   z.uuid().parse(id);
   return adminTransaction(user, async (tx) => {
+    await requireEditableIdentity(tx, id);
     if (
       !(await tx.query('SELECT id FROM profiles WHERE id=$1', [id])).rows.length
     )

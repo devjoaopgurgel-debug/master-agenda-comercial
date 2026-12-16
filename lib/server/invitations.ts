@@ -3,6 +3,7 @@ import { AREAS, type Profile, type Invitation } from '../domain';
 import { database, asUser, type Db } from './db';
 import { requireAdmin, rateLimit } from './auth';
 import { token, digest, hashPassword, HttpError, appOrigin } from './security';
+import { requireEditableIdentity } from './special-access';
 export const identitySchema = z.object({
   name: z.string().trim().min(2).max(100),
   phone: z
@@ -152,6 +153,7 @@ export async function changeInvitation(
       )
     ).rows[0];
     if (!invite) throw new HttpError(404, 'Convite não encontrado.');
+    await requireEditableIdentity(tx, invite.user_id);
     if (invite.state === 'ACEITO' || invite.status === 'ATIVO')
       throw new HttpError(
         409,
@@ -215,7 +217,7 @@ export async function validateInvitation(input: unknown) {
       commercial_area: Profile['commercial_area'];
       commercial_areas: Profile['commercial_areas'];
     }>(
-      "SELECT p.name,p.role,p.commercial_area,ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active",
+      "SELECT p.name,p.role,p.commercial_area,ARRAY(SELECT pa.area FROM profile_commercial_areas pa WHERE pa.profile_id=p.id ORDER BY pa.area) AS commercial_areas FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active AND NOT master_internal.is_protected_identity(p.id)",
       [digest(data.token), data.email],
     )
   ).rows[0];
@@ -240,7 +242,7 @@ export async function activateInvitation(input: unknown) {
     await tx.exec('LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE');
     const row = (
       await tx.query<{ id: string; user_id: string }>(
-        "SELECT i.id,i.user_id FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active FOR UPDATE OF i",
+        "SELECT i.id,i.user_id FROM invitations i JOIN profiles p ON p.id=i.user_id WHERE i.token_hash=$1 AND p.email=$2 AND i.state='PENDENTE' AND i.expires_at>now() AND p.status='CONVITE_PENDENTE' AND NOT p.active AND NOT master_internal.is_protected_identity(p.id) FOR UPDATE OF i",
         [digest(data.token), data.email],
       )
     ).rows[0];

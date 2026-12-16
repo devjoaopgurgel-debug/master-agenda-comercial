@@ -8,6 +8,7 @@ import {
   requireUser,
 } from '@/lib/server/auth';
 import { HttpError, requireOrigin } from '@/lib/server/security';
+import { requireSpecialCapability, specialSection } from '@/lib/server/special-access';
 import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
 import {
   listAppointments,
@@ -117,6 +118,20 @@ async function handler(request: Request, context: Context) {
       result = await resetPassword(await body());
     else {
       const user = await requireUser();
+      if (method === 'GET' && path[0] === 'access' && path.length === 2) {
+        const section = specialSection(path[1]);
+        if (!section) throw new HttpError(404, 'Recurso não encontrado.');
+        const granted = await requireSpecialCapability(user, section.capability);
+        return Response.json(
+          {
+            status: 'em_preparacao',
+            ...(section.capability === 'leads:read' && {
+              canManageOwnLead: granted.includes('leads:self-service'),
+            }),
+          },
+          { headers: { 'Cache-Control': 'private, no-store' } },
+        );
+      }
       if (key === 'auth/me' && method === 'GET') result = user;
       else if (key === 'attention' && method === 'GET') result = await getAttentionSummary(user);
       else if (

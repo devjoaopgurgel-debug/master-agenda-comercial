@@ -10,6 +10,7 @@ import {
   verifyPassword,
 } from './security';
 import { landingFor, type Profile } from '../domain';
+import { isTechnicalIdentity } from './special-access';
 export const COOKIE = 'master_session';
 export async function sessionUser(raw?: string): Promise<Profile | null> {
   const value = raw ?? (await cookies()).get(COOKIE)?.value;
@@ -129,30 +130,29 @@ export async function forgot(input: unknown) {
     .parse(input);
   await rateLimit('reset:' + email, 3, 30);
   const db = await database();
-  const { rows } = await db.query<Profile>(
-    'SELECT id,name,email FROM profiles WHERE email=$1 AND active=true',
-    [email],
-  );
-  if (rows[0]) {
+  await db.transaction(async (tx) => {
+    await tx.exec('LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE');
+    const { rows } = await tx.query<{ id: string }>(
+      "SELECT id FROM profiles WHERE email=$1 AND active AND status='ATIVO'",
+      [email],
+    );
+    const profile = rows[0];
+    if (!profile || await isTechnicalIdentity(tx, profile.id)) return;
     const raw = token();
-    await db.transaction(async (tx) => {
-      await tx.query('DELETE FROM password_resets WHERE user_id=$1', [
-        rows[0].id,
-      ]);
-      await tx.query(
-        "INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 minutes')",
-        [digest(raw), rows[0].id],
-      );
-      await tx.query(
-        'INSERT INTO mail_outbox(recipient,subject,body) VALUES($1,$2,$3)',
-        [
-          email,
-          'Recuperação de acesso — Master',
-          `Para redefinir sua senha, acesse ${appOrigin()}/recuperar?token=${raw}\nEste link expira em 30 minutos. Se não solicitou, ignore esta mensagem.`,
-        ],
-      );
-    });
-  }
+    await tx.query('DELETE FROM password_resets WHERE user_id=$1', [profile.id]);
+    await tx.query(
+      "INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '30 minutes')",
+      [digest(raw), profile.id],
+    );
+    await tx.query(
+      'INSERT INTO mail_outbox(recipient,subject,body) VALUES($1,$2,$3)',
+      [
+        email,
+        'Recuperação de acesso — Master',
+        `Para redefinir sua senha, acesse ${appOrigin()}/recuperar?token=${raw}\nEste link expira em 30 minutos. Se não solicitou, ignore esta mensagem.`,
+      ],
+    );
+  });
   return {
     message: process.env.SMTP_HOST
       ? 'Se o e-mail estiver cadastrado, você receberá as instruções de recuperação.'
@@ -172,7 +172,11 @@ export async function resetPassword(input: unknown) {
   await db.transaction(async (tx) => {
     await tx.exec('LOCK TABLE profiles IN SHARE ROW EXCLUSIVE MODE');
     const { rows } = await tx.query<{ user_id: string }>(
-      'UPDATE password_resets SET used_at=now() WHERE token_hash=$1 AND used_at IS NULL AND expires_at>now() RETURNING user_id',
+      `UPDATE password_resets r SET used_at=now()
+       FROM profiles p WHERE r.user_id=p.id AND p.active AND p.status='ATIVO'
+         AND NOT master_internal.is_technical_identity(p.id)
+         AND r.token_hash=$1 AND r.used_at IS NULL AND r.expires_at>now()
+       RETURNING r.user_id`,
       [digest(data.token)],
     );
     if (!rows[0])
