@@ -4,14 +4,64 @@ import { spawnSync } from 'node:child_process';
 import {
   acceptCallback,
   compareHistoricCatalog,
+  corporateDiagnostic,
   corporateMcp,
   isCorporateDestination,
   issuer,
   makeAttempt,
+  readCorporateOAuthResponse,
+  registeredClientId,
   registration,
   tokenEndpoint,
 } from '../lib/server/mcp-homologation';
 import { schemaFingerprint } from '../lib/server/mcp-local-transport';
+
+void test('diagnóstico OAuth diferencia HTTP, formato, JSON e validação sem imprimir a resposta', async () => {
+  const sensitive = 'segredo-ficticio-que-nao-deve-aparecer';
+  for (const [status, type, reason] of [
+    [429, 'application/json', 'HTTP (HTTP 429)'],
+    [201, 'text/html', 'FORMATO (HTTP 201)'],
+    [201, 'application/json', 'JSON (HTTP 201)'],
+  ] as const) {
+    await assert.rejects(
+      readCorporateOAuthResponse(
+        new Response(sensitive, { status, headers: { 'content-type': type } }),
+      ),
+      (error: unknown) => corporateDiagnostic(error) === reason,
+    );
+  }
+  const redirect = 'http://127.0.0.1:38900/callback';
+  const payload = {
+    client_id: 'cliente-ficticio',
+    token_endpoint_auth_method: 'none',
+    redirect_uris: [redirect],
+  };
+  const parsed = await readCorporateOAuthResponse(
+    new Response(JSON.stringify(payload), {
+      status: 201,
+      headers: { 'content-type': 'Application/JSON; charset=utf-8' },
+    }),
+  );
+  assert.equal(registeredClientId(parsed, redirect), 'cliente-ficticio');
+  assert.throws(
+    () => registeredClientId(payload, redirect.replace('38900', '50000')),
+    (error: unknown) => corporateDiagnostic(error) === 'CALLBACK_DIVERGENTE',
+  );
+  for (const invalid of [
+    { ...payload, client_secret: sensitive },
+    { client_id: sensitive },
+    {
+      ...payload,
+      grant_types: ['authorization_code', 'refresh_token'],
+    },
+  ]) {
+    assert.throws(
+      () => registeredClientId(invalid, redirect),
+      (error: unknown) => corporateDiagnostic(error) === 'SCHEMA_REGISTRO',
+    );
+  }
+  assert.equal(corporateDiagnostic(new Error(sensitive)), 'SEM_DIAGNOSTICO');
+});
 
 void test('sessão supervisionada bloqueia URLs e métodos fora do protocolo aprovado', () => {
   assert.ok(isCorporateDestination(registration, 'POST'));

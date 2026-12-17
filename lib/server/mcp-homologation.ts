@@ -13,6 +13,53 @@ export const authorize = issuer + '/o/authorize/';
 export const tokenEndpoint = 'https://backend.botconversa.com.br/o/token/';
 export const clientName = 'Master Agenda - Homologação corporativa MCP';
 
+type OAuthFailure =
+  | 'DNS_INDISPONIVEL'
+  | 'DESTINO_BLOQUEADO'
+  | 'PRAZO_EXCEDIDO'
+  | 'TRANSPORTE'
+  | 'REDIRECIONAMENTO'
+  | 'HTTP'
+  | 'FORMATO'
+  | 'LEITURA'
+  | 'JSON'
+  | 'SCHEMA_REGISTRO'
+  | 'CALLBACK_DIVERGENTE';
+
+class CorporateOAuthError extends Error {
+  constructor(
+    readonly category: OAuthFailure,
+    readonly status?: number,
+  ) {
+    super(category);
+  }
+}
+
+export function corporateDiagnostic(error: unknown) {
+  if (!(error instanceof CorporateOAuthError)) return 'SEM_DIAGNOSTICO';
+  return error.status === undefined
+    ? error.category
+    : error.category + ' (HTTP ' + error.status + ')';
+}
+
+const clientResponse = z.object({
+  client_id: z.string().regex(/^[\x21-\x7e]{1,512}$/),
+  token_endpoint_auth_method: z.literal('none'),
+  redirect_uris: z.array(z.string()).length(1),
+  grant_types: z.tuple([z.literal('authorization_code')]).optional(),
+  response_types: z.tuple([z.literal('code')]).optional(),
+  scope: z.literal('company_admin').optional(),
+  client_secret: z.undefined().optional(),
+});
+
+export function registeredClientId(input: unknown, redirectUri: string) {
+  const result = clientResponse.safeParse(input);
+  if (!result.success) throw new CorporateOAuthError('SCHEMA_REGISTRO');
+  if (result.data.redirect_uris[0] !== redirectUri)
+    throw new CorporateOAuthError('CALLBACK_DIVERGENTE');
+  return result.data.client_id;
+}
+
 const blocked = new BlockList();
 for (const [address, prefix] of [
   ['0.0.0.0', 8],
@@ -67,18 +114,24 @@ export async function corporateRequest(
     AbortSignal.timeout(10000),
     ...(init.signal ? [init.signal] : []),
   ]);
+  if (signal.aborted) throw new CorporateOAuthError('PRAZO_EXCEDIDO');
   const answer = await Promise.race([
     lookup(url.hostname, { family: 4 }),
     new Promise<never>((_, reject) =>
       signal.addEventListener(
         'abort',
-        () => reject(new Error('Prazo de resolução excedido.')),
+        () => reject(new CorporateOAuthError('PRAZO_EXCEDIDO')),
         { once: true },
       ),
     ),
-  ]);
-  if (blocked.check(answer.address) || signal.aborted)
-    throw new Error('Destino fora da rede pública.');
+  ]).catch(() => {
+    throw new CorporateOAuthError(
+      signal.aborted ? 'PRAZO_EXCEDIDO' : 'DNS_INDISPONIVEL',
+    );
+  });
+  if (signal.aborted) throw new CorporateOAuthError('PRAZO_EXCEDIDO');
+  if (blocked.check(answer.address))
+    throw new CorporateOAuthError('DESTINO_BLOQUEADO');
   return new Promise((resolve, reject) => {
     const outbound = request(
       url,
@@ -99,7 +152,7 @@ export async function corporateRequest(
         const status = response.statusCode ?? 502;
         if (status >= 300 && status < 400) {
           response.destroy();
-          reject(new Error('Redirecionamento bloqueado.'));
+          reject(new CorporateOAuthError('REDIRECIONAMENTO', status));
           return;
         }
         const parsed = new Headers();
@@ -118,7 +171,13 @@ export async function corporateRequest(
         );
       },
     );
-    outbound.on('error', () => reject(new Error('Falha de transporte.')));
+    outbound.on('error', () =>
+      reject(
+        new CorporateOAuthError(
+          signal.aborted ? 'PRAZO_EXCEDIDO' : 'TRANSPORTE',
+        ),
+      ),
+    );
     outbound.end(init.body);
   });
 }
@@ -128,18 +187,34 @@ export async function corporateJson(
   body: string,
   type: string,
 ) {
-  const response = await corporateRequest(url, {
-    method: 'POST',
-    headers: { 'Content-Type': type, Accept: 'application/json' },
-    body,
-  });
+  return readCorporateOAuthResponse(
+    await corporateRequest(url, {
+      method: 'POST',
+      headers: { 'Content-Type': type, Accept: 'application/json' },
+      body,
+    }),
+  );
+}
+
+export async function readCorporateOAuthResponse(response: Response) {
   try {
+    if (!response.ok) throw new CorporateOAuthError('HTTP', response.status);
     if (
-      !response.ok ||
-      response.headers.get('content-type')?.split(';')[0] !== 'application/json'
+      response.headers
+        .get('content-type')
+        ?.split(';')[0]
+        .trim()
+        .toLowerCase() !== 'application/json'
     )
-      throw new Error('Resposta OAuth indisponível ou incompatível.');
-    return JSON.parse(await readLimited(response)) as unknown;
+      throw new CorporateOAuthError('FORMATO', response.status);
+    const raw = await readLimited(response).catch(() => {
+      throw new CorporateOAuthError('LEITURA', response.status);
+    });
+    try {
+      return JSON.parse(raw) as unknown;
+    } catch {
+      throw new CorporateOAuthError('JSON', response.status);
+    }
   } finally {
     await response.body?.cancel().catch(() => {});
   }

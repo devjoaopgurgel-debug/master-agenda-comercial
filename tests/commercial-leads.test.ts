@@ -13,6 +13,8 @@ import {
 } from '../lib/server/commercial-leads';
 import { leadTabs, type LeadTab } from '../lib/commercial-leads';
 import { seedCommercialLeadFixtures } from './fixtures/commercial-leads';
+import { reconcileSimulatedLead } from '../lib/server/mcp-lead-reconciliation';
+import { simulateSubscriber } from '../lib/server/mcp-subscriber-simulation';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -379,4 +381,331 @@ void test('estado de origem incompatível encerra a classificação local sem cr
     "SELECT count(*) FILTER (WHERE record_kind='APPOINTMENT')::int AS appointments,count(*) FILTER (WHERE record_kind='OPPORTUNITY')::int AS opportunities FROM appointments",
   );
   assert.deepEqual(counts.rows, [{ appointments: 0, opportunities: 0 }]);
+});
+
+async function prepareSimulatedConnection() {
+  const db = await database();
+  const {
+    rows: [connection],
+  } = await db.query<{ id: string }>(
+    `INSERT INTO master_internal.integration_connections
+      (provider, company_id, connection_status, source_approved_at, source_approved_by)
+      VALUES ('BOTCONVERSA','210917','AGUARDANDO_HOMOLOGACAO', now(), $1) RETURNING id`,
+    [people.owner.id],
+  );
+  for (const [external, profile] of [
+    [1, people.supervisor],
+    [2, people.seller],
+    [3, people.secondSeller],
+    [4, people.admin],
+  ] as const) {
+    await db.query(
+      `INSERT INTO master_internal.integration_user_mappings
+        (connection_id, external_responsible_id, profile_id, linked_by)
+        VALUES ($1,$2,$3,$4)`,
+      [connection.id, String(external), profile.id, people.owner.id],
+    );
+  }
+  return connection.id;
+}
+
+async function simulatedDemand(
+  connection: string,
+  contact: string,
+  company = '210917',
+) {
+  const db = await database();
+  const {
+    rows: [lead],
+  } = await db.query<{ id: string }>(
+    `INSERT INTO master_leads.commercial_leads
+     (connection_id, company_id, demand_key, external_contact_id, captured_at)
+     VALUES ($1, $2, $3, $4, now() - interval '1 minute') RETURNING id`,
+    [connection, company, randomUUID(), contact],
+  );
+  return lead.id;
+}
+
+function subscriberReply(
+  subscriber: number,
+  responsible: number | null,
+  open = true,
+) {
+  return {
+    id: subscriber,
+    assigned_to:
+      responsible === null
+        ? null
+        : { id: responsible, full_name: 'Pessoa fictícia', extra: 'Descartar' },
+    is_case_opened: open,
+    case_close_reason_id: open ? null : 71,
+    phone: 'telefone-ficticio',
+    messages: ['dado-injetado-ficticio'],
+  };
+}
+
+void test('projeção get_subscriber descarta extras, separa responsável ausente e impede uso fora da simulação', async () => {
+  assert.deepEqual(
+    await simulateSubscriber(
+      'get_subscriber',
+      5001,
+      new Map([[5001, () => subscriberReply(5001, 2, false)]]),
+    ),
+    {
+      kind: 'OBSERVADO',
+      snapshot: {
+        id: 5001,
+        assigned_to: { id: 2 },
+        is_case_opened: false,
+        case_close_reason_id: 71,
+      },
+    },
+  );
+  for (const value of [
+    subscriberReply(5002, 2),
+    { ...subscriberReply(5001, 2), is_case_opened: 'false' },
+  ]) {
+    assert.deepEqual(
+      await simulateSubscriber(
+        'get_subscriber',
+        5001,
+        new Map([[5001, () => value]]),
+      ),
+      { kind: 'INCOMPATIVEL' },
+    );
+  }
+  assert.deepEqual(
+    await simulateSubscriber(
+      'get_subscriber',
+      5001,
+      new Map([[5001, () => ({ id: 5001, is_case_opened: true })]]),
+    ),
+    { kind: 'RESPONSAVEL_OMITIDO' },
+  );
+  assert.deepEqual(
+    await simulateSubscriber(
+      'get_subscriber',
+      Number.MAX_SAFE_INTEGER + 1,
+      new Map(),
+    ),
+    { kind: 'INCOMPATIVEL' },
+  );
+  const accidentalBroadTool = 'search_subscribers' as Parameters<
+    typeof simulateSubscriber
+  >[0];
+  assert.deepEqual(
+    await simulateSubscriber(accidentalBroadTool, 5001, new Map()),
+    { kind: 'INCOMPATIVEL' },
+  );
+  process.env.DATABASE_URL = 'postgres://fake.example.test/blocked';
+  try {
+    await assert.rejects(
+      reconcileSimulatedLead(randomUUID(), new Map()),
+      /testes isolado em memória/,
+    );
+  } finally {
+    process.env.DATABASE_URL = '';
+  }
+});
+
+let simulatedConnection: string;
+
+void test('reconciliação observa supervisão, vendedores, atendimento próprio, setor e encerramento sem fabricar vendas ou autoria', async () => {
+  simulatedConnection = await prepareSimulatedConnection();
+  const lead = await simulatedDemand(simulatedConnection, '5001');
+  const db = await database();
+  let detected = Date.now() - 1500;
+  const fetchAs = (owner: number | null, open = true) =>
+    reconcileSimulatedLead(
+      lead,
+      new Map([[5001, () => subscriberReply(5001, owner, open)]]),
+      { now: () => new Date(++detected), outsideSector: new Set([30]) },
+    );
+  const state = async () =>
+    (
+      await db.query(
+        'SELECT responsibility, responsible_user_id, self_service, case_status, information_status FROM master_leads.commercial_leads WHERE id = $1',
+        [lead],
+      )
+    ).rows[0];
+
+  assert.equal(await fetchAs(1), 'OBSERVADO');
+  assert.deepEqual(await state(), {
+    responsibility: 'SUPERVISAO',
+    responsible_user_id: people.supervisor.id,
+    self_service: false,
+    case_status: 'ABERTO',
+    information_status: 'CONFIRMADA',
+  });
+  await transition(lead, 'assumir', 1);
+  assert.equal(await fetchAs(1), 'OBSERVADO');
+  assert.equal((await state()).self_service, true);
+  assert.equal(await fetchAs(2), 'OBSERVADO');
+  assert.equal((await state()).responsible_user_id, people.seller.id);
+  assert.equal((await state()).self_service, false);
+  assert.equal(await fetchAs(3), 'OBSERVADO');
+  assert.equal((await state()).responsible_user_id, people.secondSeller.id);
+  assert.equal(await fetchAs(1), 'OBSERVADO');
+  assert.equal((await state()).responsible_user_id, people.supervisor.id);
+  assert.equal(await fetchAs(30), 'OBSERVADO');
+  assert.equal((await state()).responsibility, 'OUTRO_SETOR');
+  assert.equal(await fetchAs(4), 'OBSERVADO');
+  assert.equal((await state()).responsibility, 'DESCONHECIDO');
+  assert.equal(await fetchAs(null, false), 'OBSERVADO');
+  assert.deepEqual(await state(), {
+    responsibility: 'DESCONHECIDO',
+    responsible_user_id: null,
+    self_service: false,
+    case_status: 'ENCERRADO',
+    information_status: 'CONFIRMADA',
+  });
+  assert.equal(await fetchAs(null), 'OBSERVADO');
+  assert.equal(await fetchAs(null), 'OBSERVADO');
+  const events = await db.query<{
+    event_type: string;
+    occurred_at: unknown;
+    actor_user_id: unknown;
+  }>(
+    `SELECT event_type, occurred_at, actor_user_id
+     FROM master_leads.lead_events WHERE lead_id = $1 AND source = 'OBSERVACAO' ORDER BY observed_at`,
+    [lead],
+  );
+  assert.deepEqual(
+    events.rows.map((row) => row.event_type),
+    [
+      'ATRIBUICAO_CONFIRMADA',
+      'DISTRIBUIDO',
+      'REDISTRIBUIDO',
+      'RETORNO_SUPERVISAO',
+      'ENCAMINHADO_OUTRO_SETOR',
+      'RESPONSAVEL_DESCONHECIDO',
+      'ENCERRADO',
+      'REABERTO',
+    ],
+  );
+  assert.ok(
+    events.rows.every(
+      (row) => row.occurred_at === null && row.actor_user_id === null,
+    ),
+  );
+  assert.deepEqual(
+    (await db.query('SELECT count(*)::int AS total FROM appointments')).rows,
+    [{ total: 0 }],
+  );
+});
+
+void test('reconciliação preserva o último estado em falhas e descarta respostas antigas ou concorrentes', async () => {
+  const lead = await simulatedDemand(simulatedConnection, '5002');
+  const stamp = Date.now() - 1500;
+  const schedule = (ms: number, fixture: () => unknown) =>
+    reconcileSimulatedLead(lead, new Map([[5002, fixture]]), {
+      now: () => new Date(stamp + ms),
+    });
+  assert.equal(await schedule(1, () => subscriberReply(5002, 1)), 'OBSERVADO');
+  assert.equal(
+    await schedule(2, () => {
+      throw new Error('resposta fictícia indisponível');
+    }),
+    'INDISPONIVEL',
+  );
+  const db = await database();
+  const state = async () =>
+    (
+      await db.query(
+        'SELECT responsible_user_id, information_status FROM master_leads.commercial_leads WHERE id = $1',
+        [lead],
+      )
+    ).rows[0];
+  assert.deepEqual(await state(), {
+    responsible_user_id: people.supervisor.id,
+    information_status: 'DESATUALIZADA',
+  });
+  assert.equal(
+    await schedule(1, () => assert.fail('consulta repetida')),
+    'DESATUALIZADA',
+  );
+
+  const started = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<unknown>();
+  const old = schedule(3, () => {
+    started.resolve();
+    return delayed.promise;
+  });
+  await started.promise;
+  assert.equal(await schedule(4, () => subscriberReply(5002, 3)), 'OBSERVADO');
+  delayed.resolve(subscriberReply(5002, 2));
+  assert.equal(await old, 'DESATUALIZADA');
+  assert.deepEqual(await state(), {
+    responsible_user_id: people.secondSeller.id,
+    information_status: 'CONFIRMADA',
+  });
+});
+
+void test('somente demanda comercial vinculada à companhia fixa é consultada, com ambiguidade bloqueada antes e depois da consulta', async () => {
+  const databaseConnection = (
+    await (
+      await database()
+    ).query<{ id: string }>(
+      "SELECT id FROM master_internal.integration_connections WHERE company_id = '90401'",
+    )
+  ).rows[0].id;
+  const outsideCompany = await simulatedDemand(
+    databaseConnection,
+    '5003',
+    '90401',
+  );
+  const lead = await simulatedDemand(simulatedConnection, '5003');
+  const invalidContact = await simulatedDemand(simulatedConnection, '005003');
+  let queried = 0;
+  const data = new Map([
+    [
+      5003,
+      () => {
+        queried++;
+        return subscriberReply(5003, 1);
+      },
+    ],
+  ]);
+  for (const id of [randomUUID(), invalidContact, outsideCompany]) {
+    assert.equal(await reconcileSimulatedLead(id, data), 'NAO_ELEGIVEL');
+  }
+  assert.equal(queried, 0);
+
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<unknown>();
+  const inFlight = reconcileSimulatedLead(
+    lead,
+    new Map([
+      [
+        5003,
+        () => {
+          started.resolve();
+          return response.promise;
+        },
+      ],
+    ]),
+  );
+  await started.promise;
+  const sibling = await simulatedDemand(simulatedConnection, '5003');
+  response.resolve(subscriberReply(5003, 1));
+  assert.equal(await inFlight, 'MULTIPLAS_DEMANDAS');
+  assert.equal(await reconcileSimulatedLead(lead, data), 'MULTIPLAS_DEMANDAS');
+  assert.equal(
+    await reconcileSimulatedLead(sibling, data),
+    'MULTIPLAS_DEMANDAS',
+  );
+  assert.equal(queried, 0);
+  const db = await database();
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT responsibility FROM master_leads.commercial_leads WHERE id IN ($1, $2)',
+        [lead, sibling],
+      )
+    ).rows,
+    [
+      { responsibility: 'AGUARDANDO_CONFIRMACAO' },
+      { responsibility: 'AGUARDANDO_CONFIRMACAO' },
+    ],
+  );
 });

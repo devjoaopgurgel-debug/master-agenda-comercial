@@ -9,10 +9,12 @@ import {
   authorize,
   clientName,
   compareHistoricCatalog,
+  corporateDiagnostic,
   corporateJson,
   corporateMcp,
   corporateRequest,
   makeAttempt,
+  registeredClientId,
   registration,
   tokenEndpoint,
 } from '../lib/server/mcp-homologation';
@@ -40,16 +42,6 @@ const labToken = z.object({
     .object({ company: z.literal('210917'), mode: z.literal('read') })
     .optional(),
 });
-const clientResponse = z.object({
-  client_id: z.string().regex(/^[\x21-\x7e]{1,512}$/),
-  token_endpoint_auth_method: z.literal('none'),
-  redirect_uris: z.array(z.string()).length(1),
-  grant_types: z.tuple([z.literal('authorization_code')]).optional(),
-  response_types: z.tuple([z.literal('code')]).optional(),
-  scope: z.literal('company_admin').optional(),
-  client_secret: z.undefined().optional(),
-});
-
 async function main() {
   const [flag, baselineFile] = process.argv.slice(2);
   if (flag !== '--supervisionado' || !baselineFile || !process.stdin.isTTY)
@@ -175,7 +167,7 @@ async function main() {
     redirectUri = origin + '/callback';
 
     phase = 'registro experimental';
-    const registered = clientResponse.parse(
+    const clientId = registeredClientId(
       await corporateJson(
         registration,
         JSON.stringify({
@@ -187,13 +179,13 @@ async function main() {
         }),
         'application/json',
       ),
+      redirectUri,
     );
-    if (registered.redirect_uris[0] !== redirectUri) throw new Error();
     console.log('Registro aceito. Callback literal: ' + redirectUri);
     attempt = makeAttempt();
     authorizationUrl.search = new URLSearchParams({
       response_type: 'code',
-      client_id: registered.client_id,
+      client_id: clientId,
       redirect_uri: redirectUri,
       state: attempt.state,
       code_challenge: attempt.challenge,
@@ -232,7 +224,7 @@ async function main() {
         new URLSearchParams({
           grant_type: 'authorization_code',
           code: incoming.code,
-          client_id: registered.client_id,
+          client_id: clientId,
           redirect_uri: redirectUri,
           code_verifier: attempt.verifier,
           resource: corporateMcp,
@@ -248,7 +240,7 @@ async function main() {
     );
     const context = JSON.stringify([
       '05B.2',
-      registered.client_id,
+      clientId,
       corporateMcp,
       redirectUri,
     ]);
@@ -325,11 +317,13 @@ async function main() {
       );
       await question('Aguardando decisão explícita de encerramento: ');
     }
-  } catch {
+  } catch (error) {
     console.error(
       'Etapa interrompida em ' +
         phase +
-        '. Nenhum segredo ou resposta bruta foi registrado.',
+        ' [' +
+        corporateDiagnostic(error) +
+        ']. Nenhum segredo ou resposta bruta foi registrado.',
     );
     process.exitCode = 1;
   } finally {
