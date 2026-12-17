@@ -11,6 +11,8 @@ import { HttpError, requireOrigin } from '@/lib/server/security';
 import { requireSpecialCapability, specialSection } from '@/lib/server/special-access';
 import { readTechnicalView } from '@/lib/server/technical-settings';
 import { isTechnicalTab } from '@/lib/technical-settings';
+import { isLeadTab } from '@/lib/commercial-leads';
+import { changeLeadClassification, readLeadDetail, readLeadView } from '@/lib/server/commercial-leads';
 import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
 import {
   listAppointments,
@@ -120,6 +122,20 @@ async function handler(request: Request, context: Context) {
       result = await resetPassword(await body());
     else {
       const user = await requireUser();
+      if (path[0] === 'leads') {
+        let leads: unknown;
+        if (method === 'GET' && path.length === 2 && isLeadTab(path[1])) {
+          leads = await readLeadView(user, path[1], url.searchParams);
+        } else if (method === 'GET' && path[1] === 'demandas' && path.length === 3) {
+          leads = await readLeadDetail(user, path[2], url.searchParams);
+        } else if (
+          method === 'POST' && path[1] === 'demandas' && path.length === 4 &&
+          (path[3] === 'assumir' || path[3] === 'retornar') && !url.search
+        ) {
+          leads = await changeLeadClassification(user, path[2], path[3], await body());
+        } else throw new HttpError(404, 'Recurso não encontrado.');
+        return Response.json(leads, { headers: { 'Cache-Control': 'private, no-store' } });
+      }
       if (path[0] === 'technical' && path.length === 2 && method === 'GET' && isTechnicalTab(path[1])) {
         const view = await readTechnicalView(user, path[1], url.searchParams);
         return Response.json(view, { headers: { 'Cache-Control': 'private, no-store' } });
@@ -130,7 +146,7 @@ async function handler(request: Request, context: Context) {
         const granted = await requireSpecialCapability(user, section.capability);
         return Response.json(
           {
-            status: section.capability === 'technical:settings' ? 'disponivel' : 'em_preparacao',
+            status: 'disponivel',
             ...(section.capability === 'leads:read' && {
               canManageOwnLead: granted.includes('leads:self-service'),
             }),

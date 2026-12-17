@@ -1,6 +1,6 @@
 # Configurações do Sistema
 
-A Central é acessada pelo menu da identidade técnica em **Configurações do Sistema**. A navegação interna reúne Visão geral, Integrações, Vinculação de usuários, Sincronização, Permissões técnicas, Segurança, Logs e auditoria e Diagnóstico. João Pedro é a identidade prevista para o pacote técnico. Georgianna mantém as funções comerciais e recebe o acesso previsto à Central de Leads, que continua em preparação. As concessões são por identidade, conforme as regras das Fases 01 e 02.
+A Central é acessada pelo menu da identidade técnica em **Configurações do Sistema**. A navegação interna reúne Visão geral, Integrações, Vinculação de usuários, Sincronização, Permissões técnicas, Segurança, Logs e auditoria e Diagnóstico. João Pedro é a identidade prevista para o pacote técnico. Georgianna mantém as funções comerciais e pode supervisionar a fila na [Central de Leads](commercial-lead-center.md). As concessões são por identidade, conforme as regras das Fases 01 e 02.
 
 ## Consultas locais
 

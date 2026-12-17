@@ -548,6 +548,7 @@ export function Workspace({
                       equipe: 'As pessoas que fazem a Master acontecer.',
                       configuracoes: 'Seus dados de acesso.',
                       'configuracoes-tecnicas': 'Integrações, acesso técnico e auditoria da Master Agenda.',
+                      'central-leads': 'Acompanhe a fila comercial e a distribuição dos atendimentos.',
                     }[section]}
               </p>
             </div>

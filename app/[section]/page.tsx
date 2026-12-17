@@ -5,6 +5,8 @@ import { Workspace } from '@/components/master/workspace';
 import { getSpecialCapabilities, specialSection } from '@/lib/server/special-access';
 import { TechnicalSettings } from '@/components/master/technical-settings';
 import { isTechnicalTab, technicalTabs } from '@/lib/technical-settings';
+import { LeadCenter } from '@/components/master/lead-center';
+import { isLeadTab } from '@/lib/commercial-leads';
 export const dynamic = 'force-dynamic';
 export default async function Section({
   params, searchParams,
@@ -45,13 +47,10 @@ export default async function Section({
         <TechnicalSettings tab={tab} />
       </Workspace>;
     }
+    const tab = (await searchParams).aba ?? 'visao-geral';
+    if (typeof tab !== 'string' || !isLeadTab(tab)) notFound();
     return <Workspace user={user} section={section} technicalMenu={technicalMenu} leadsMenu={leadsMenu}>
-      <div className="panel">
-        <div className="empty-state">
-          <h2>Módulo em preparação</h2>
-          <p>A consulta de leads será disponibilizada após a homologação da origem comercial.</p>
-        </div>
-      </div>
+      <LeadCenter tab={tab} />
     </Workspace>;
   }
   if (

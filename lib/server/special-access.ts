@@ -74,7 +74,7 @@ export async function requireSpecialCapability(
 export async function withSpecialCapability<T>(
   user: Profile,
   capability: SpecialCapability,
-  read: (tx: Db) => Promise<T>,
+  read: (tx: Db, granted: readonly SpecialCapability[]) => Promise<T>,
   sessionToken?: string,
 ): Promise<T> {
   const token = sessionToken ?? (await readSessionToken());
@@ -82,7 +82,7 @@ export async function withSpecialCapability<T>(
   return asUser(user, async (tx) => {
     const granted = await sessionCapabilities(tx, token);
     if (!granted.includes(capability)) throw new HttpError(403, 'Acesso não autorizado.');
-    return read(tx);
+    return read(tx, granted);
   });
 }
 

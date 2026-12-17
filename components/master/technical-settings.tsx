@@ -145,7 +145,7 @@ function Overview({ integration }: { integration: IntegrationStatus | null }) {
             items={[
               ['Conexão permanente', 'Indisponível nesta etapa'],
               ['Sincronização', 'Desativada · sem agendamento'],
-              ['Central de Leads', 'Em preparação'],
+              ['Central de Leads', 'Disponível para consulta local'],
               [
                 'Última operação registrada',
                 integration?.last_operation_at
@@ -372,7 +372,7 @@ function Permissions({
             ],
             [
               'Supervisão de leads',
-              'Acesso à Central de Leads e capacidade reservada para atendimento próprio. O módulo está em preparação.',
+              'Acesso à Central de Leads e classificação local de atendimento próprio.',
             ],
             [
               'Demais perfis',

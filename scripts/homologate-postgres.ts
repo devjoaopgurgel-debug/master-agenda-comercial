@@ -17,6 +17,8 @@ import pg from 'pg';
 import { authenticate, forgot, sessionUser } from '../lib/server/auth';
 import { closeDatabase } from '../lib/server/db';
 import { hashPassword, digest, token } from '../lib/server/security';
+import { randomUUID } from 'node:crypto';
+import { changeLeadClassification, readLeadDetail, readLeadView } from '../lib/server/commercial-leads';
 import { getSpecialCapabilities } from '../lib/server/special-access';
 import { archiveMember, revokeSessions, saveMember } from '../lib/server/team';
 import type { Profile } from '../lib/domain';
@@ -503,6 +505,13 @@ try {
     runtime.query('SELECT id FROM master_leads.commercial_leads'),
     { code: '42501' },
   );
+  const initialScope = await readLeadView(technical,'pendencias',new URLSearchParams(),authorized.raw);
+  assert.equal(initialScope.tab,'pendencias');
+  assert.equal(initialScope.leads.rows.length,0);
+  await owner.query(
+    'UPDATE master_internal.integration_connections SET source_approved_at=now(),source_approved_by=$2 WHERE id=$1',
+    [connection.id,technical.id],
+  );
   for (const [profile, raw, allowed] of [
     [technical, authorized.raw, true],
     [supervisor, signedIn[1], true],
@@ -601,6 +610,40 @@ try {
   }
   assert.equal((await owner.query('SELECT count(*)::int AS total FROM master_internal.integration_audit_log')).rows[0].total, 2);
   console.log('PostgreSQL · consultas técnicas restritas por sessão, companhia e projeção; tabelas privadas intactas');
+
+  await owner.query(
+    "UPDATE master_leads.commercial_leads SET case_status='ABERTO',responsibility='SUPERVISAO',responsible_user_id=$2,information_status='CONFIRMADA',last_observed_at=now() WHERE id=$1",
+    [first, supervisor.id],
+  );
+  const initial = await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1]);
+  assert.equal(initial.lead.state,'PENDENCIA');
+  const commands = [randomUUID(),randomUUID()];
+  const results = await Promise.allSettled(commands.map((requestId) =>
+    changeLeadClassification(supervisor,first,'assumir',{ version:initial.lead.classification_version,requestId },signedIn[1]),
+  ));
+  assert.equal(results.filter((result)=>result.status==='fulfilled').length,1);
+  const rejected = results.find((result)=>result.status==='rejected');
+  assert.equal(rejected?.reason.status,409);
+  await changeLeadClassification(supervisor,first,'assumir',
+    { version:initial.lead.classification_version,requestId:commands[results.findIndex((result)=>result.status==='fulfilled')] },signedIn[1]);
+  const claimed = await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1]);
+  assert.equal(claimed.lead.state,'ATENDIMENTO_PROPRIO');
+  assert.equal(claimed.events.rows.filter((row)=>row.event_type==='ATENDIMENTO_PROPRIO').length,1);
+  await assert.rejects(changeLeadClassification(technical,first,'retornar',
+    { version:claimed.lead.classification_version,requestId:randomUUID() },authorized.raw),{status:403});
+  await assert.rejects(readLeadDetail(seller,first,new URLSearchParams(),signedIn[2]),{status:403});
+  await changeLeadClassification(supervisor,first,'retornar',
+    { version:claimed.lead.classification_version,requestId:randomUUID() },signedIn[1]);
+  assert.equal((await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1])).lead.state,'PENDENCIA');
+  const leadPrivileges = await owner.query(
+    "SELECT p.prosecdef, p.proconfig, has_function_privilege('master_app',p.oid,'EXECUTE') AS app, " +
+    "has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('authenticated',p.oid,'EXECUTE') " +
+    "OR has_function_privilege('service_role',p.oid,'EXECUTE') AS exposed " +
+    "FROM pg_proc p WHERE p.oid='master_internal.set_lead_self_service(uuid,boolean,integer,uuid)'::regprocedure",
+  );
+  assert.deepEqual(leadPrivileges.rows,[{prosecdef:true,proconfig:['search_path=pg_catalog, pg_temp'],app:true,exposed:false}]);
+  assert.equal((await owner.query("SELECT has_column_privilege('master_app','master_leads.commercial_leads','external_contact_id','SELECT') AS allowed")).rows[0].allowed,false);
+  console.log('PostgreSQL · fila da supervisão, transição concorrente, idempotência, ACLs e histórico validados');
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));

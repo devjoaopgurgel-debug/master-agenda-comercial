@@ -546,6 +546,14 @@ void test('a fundação de leads separa demandas, mantém a integração inativa
 
   const session = (await authenticate({ email: supervisor.email, password }))
     .raw;
+  await asUser(supervisor, async (tx) => {
+    await tx.query("SELECT set_config('app.session_token_hash',$1,true)", [digest(session)]);
+    assert.equal((await tx.query('SELECT id FROM master_leads.commercial_leads')).rows.length,0);
+  });
+  await db.query(
+    'UPDATE master_internal.integration_connections SET source_approved_at=now(),source_approved_by=$2 WHERE id=$1',
+    [connection.id,owner.id],
+  );
   for (const [profile, raw, allowed] of [
     [supervisor, session, true],
     [supervisor, oldSession, false],
