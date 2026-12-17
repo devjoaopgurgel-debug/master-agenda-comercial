@@ -3311,6 +3311,9 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
   const env={
     NODE_ENV:'development',
     MASTER_REVIEW_DEMO:'true',
+    REVIEW_DEMO_PASSWORD: 'x'.repeat(43),
+    REVIEW_DEMO_ADMIN_EMAIL:'admin@example.invalid',
+    REVIEW_DEMO_SELLER_EMAIL:'seller@example.invalid',
     DATABASE_URL:'',
     PGLITE_PATH:'C:\\Users\\Teste\\AppData\\MasterStudioReportsReview20261125',
     APP_URL:'http://127.0.0.1:3100',
@@ -3319,6 +3322,7 @@ void test('login de revisão só é habilitado no PGlite local e nunca em produ�
   assert.equal(isLocalReviewDemo({...env,NODE_ENV:'production'}),false);
   assert.equal(isLocalReviewDemo({...env,DATABASE_URL:'postgresql://example.invalid'}),false);
   assert.equal(isLocalReviewDemo({...env,MASTER_REVIEW_DEMO:'false'}),false);
+  assert.equal(isLocalReviewDemo({...env,REVIEW_DEMO_PASSWORD:''}),false);
   assert.equal(isLocalReviewDemo({...env,PGLITE_PATH:'C:\\Prod\\database'}),false);
   assert.equal(isLocalReviewDemo({...env,APP_URL:'https://example.com'}),false);
 });

@@ -42,7 +42,7 @@ await new Promise<void>((resolve) => {
   socket.close(() => resolve());
 });
 
-const binary = (name: string, args: string[]) =>
+const binary = (name: string, args: string[], env?: NodeJS.ProcessEnv) =>
   execFileSync(
     path.join(binaries, name + (process.platform === 'win32' ? '.exe' : '')),
     args,
@@ -50,6 +50,7 @@ const binary = (name: string, args: string[]) =>
       windowsHide: true,
       encoding: 'utf8',
       timeout: 45000,
+      env,
       stdio: name === 'pg_ctl' ? 'inherit' : 'pipe',
     },
   );
@@ -108,6 +109,87 @@ async function connect(
   return client;
 }
 
+async function existingRecords(client: pg.Client) {
+  const tables = [
+    'profiles', 'profile_commercial_areas', 'sessions', 'password_resets',
+    'appointments', 'appointment_history', 'sales_targets', 'sales_target_history',
+    'sales_target_segments', 'sales_target_segment_history',
+    'sales_target_weeks', 'sales_target_week_history',
+  ];
+  const records: Record<string, unknown[]> = {};
+  for (const table of tables) {
+    records[table] = (await client.query(
+      `SELECT to_jsonb(record) AS value FROM public.${table} record ORDER BY 1`,
+    )).rows;
+  }
+  return records;
+}
+
+async function seedPreReleaseBackup(source: pg.Client) {
+  const profile = randomUUID();
+  const seller = randomUUID();
+  await source.query(
+    `INSERT INTO profiles(id,name,email,password_hash,role,commercial_area)
+     VALUES($1,'Conta fictícia do backup','restore-fixture@lab.test',$3,'ADMIN',NULL),
+       ($2,'Venda fictícia','restore-seller@lab.test',$3,'VENDEDOR','FORMATURA')`,
+    [profile, seller, await hashPassword(token())],
+  );
+  await source.query(
+    `INSERT INTO appointments(client,category,type,starts_at,ends_at,owner_id)
+     VALUES('Agenda fictícia do backup','Formatura','Reunião',now(),now() + interval '1 hour',$1)`,
+    [seller],
+  );
+  await source.query(
+    `INSERT INTO appointments(client,category,type,owner_id,record_kind,reminder_minutes,
+       is_opportunity,opportunity_stage,opportunity_value,opportunity_closed_at)
+     VALUES('Venda fictícia do backup','Formatura','Reunião',$1,'OPPORTUNITY','{}',true,'GANHO',18500,now())`,
+    [seller],
+  );
+  await source.query(
+    `INSERT INTO appointment_history(appointment_id, actor_id, actor_name, action)
+     SELECT id, $1, 'Operador fictício', 'CRIACAO' FROM appointments WHERE owner_id = $2`,
+    [profile, seller],
+  );
+  await source.query("SELECT set_config('app.user_id',$1,false)", [profile]);
+  await source.query('INSERT INTO sales_targets(seller_id,year,month,amount,created_by) VALUES($1,2026,9,1000,$2)', [seller, profile]);
+  await source.query(`INSERT INTO sales_target_segments
+    (seller_id,year,month,segment,revenue_target,adhesions_target,contracts_target,created_by)
+    VALUES($1,2026,9,'FORMATURA',1500,10,4,$2)`, [seller, profile]);
+  await source.query(`INSERT INTO sales_target_weeks
+    (seller_id,week_start,segment,revenue_target,adhesions_target,contracts_target,created_by)
+    VALUES($1,'2026-09-07','FORMATURA',250,1,1,$2)`, [seller, profile]);
+  await source.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')", [digest(token()), profile]);
+  await source.query("INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')", [digest(token()), profile]);
+}
+
+async function rehearsePreReleaseRestore(bootstrap: pg.Client, priorMigrations: string[]) {
+  const source = await connect('lab_bootstrap', bootstrapPassword);
+  await bootstrap.query('ALTER ROLE lab_owner BYPASSRLS');
+  try {
+    await seedPreReleaseBackup(source);
+  } finally {
+    await bootstrap.query('ALTER ROLE lab_owner NOBYPASSRLS');
+  }
+  const expected = await existingRecords(source);
+  const archive = path.join(folder, 'before-018.dump');
+  const target = ['--host=127.0.0.1', '--port=' + port, '--username=lab_bootstrap', '--no-password'];
+  const auth = { ...process.env, PGPASSWORD: bootstrapPassword };
+  try {
+    binary('pg_dump', [...target, '--format=custom', '--file=' + archive, 'foundation_lab'], auth);
+    await bootstrap.query('CREATE DATABASE foundation_restore OWNER lab_owner');
+    binary('pg_restore', [...target, '--single-transaction', '--exit-on-error', '--dbname=foundation_restore', archive], auth);
+    const restored = await connect('lab_bootstrap', bootstrapPassword, 'foundation_restore');
+    assert.deepEqual(await existingRecords(restored), expected);
+    const migrations = (await restored.query('SELECT name FROM schema_migrations ORDER BY name')).rows.map(row => row.name);
+    assert.deepEqual(migrations, priorMigrations);
+    assert.deepEqual((await restored.query("SELECT to_regclass('master_internal.special_access') IS NULL AS before_release")).rows, [{ before_release: true }]);
+    console.log('PostgreSQL · backup anterior à 018 restaurado em banco separado e registros conferidos');
+  } finally {
+    await unlink(archive).catch(() => {});
+  }
+  return { source, expected };
+}
+
 try {
   const bootstrap = await connect(
     'lab_bootstrap',
@@ -124,7 +206,12 @@ try {
   const migrations = (await readdir('db/migrations'))
     .filter((name) => name.endsWith('.sql'))
     .sort();
+  const releaseStart = migrations.indexOf('018_technical_access_foundation.sql');
+  assert.ok(releaseStart > 0, 'Limite da pré-release ausente.');
+  let rehearsal: Awaited<ReturnType<typeof rehearsePreReleaseRestore>> | undefined;
   for (const name of migrations) {
+    if (name === migrations[releaseStart])
+      rehearsal = await rehearsePreReleaseRestore(bootstrap, migrations.slice(0, releaseStart));
     await owner.query('BEGIN');
     try {
       await owner.query(
@@ -139,6 +226,9 @@ try {
       throw cause;
     }
   }
+  assert.ok(rehearsal);
+  assert.deepEqual(await existingRecords(rehearsal.source), rehearsal.expected);
+  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 022');
   assert.deepEqual(
     (
       await owner.query('SELECT name FROM schema_migrations ORDER BY name')
@@ -548,9 +638,9 @@ try {
     }
   }
   assert.equal(
-    (await owner.query('SELECT count(*)::int AS total FROM appointments'))
+    (await rehearsal.source.query('SELECT count(*)::int AS total FROM appointments'))
       .rows[0].total,
-    0,
+    rehearsal.expected.appointments.length,
   );
   console.log(
     'PostgreSQL · integração desativada, FKs, duplicidade, histórico, RLS e independência da Agenda confirmados',

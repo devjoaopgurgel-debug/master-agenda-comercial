@@ -13,7 +13,7 @@ import { readTechnicalView } from '@/lib/server/technical-settings';
 import { isTechnicalTab } from '@/lib/technical-settings';
 import { isLeadTab } from '@/lib/commercial-leads';
 import { changeLeadClassification, readLeadDetail, readLeadView } from '@/lib/server/commercial-leads';
-import { isLocalReviewDemo, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '@/lib/review-demo';
+import { isLocalReviewDemo } from '@/lib/review-demo';
 import {
   listAppointments,
   getAppointment,
@@ -99,12 +99,15 @@ async function handler(request: Request, context: Context) {
     }
     let result: unknown;
     if (key === 'auth/demo' && method === 'POST') {
-      if (!isLocalReviewDemo())
+      const password = process.env.REVIEW_DEMO_PASSWORD;
+      const admin = process.env.REVIEW_DEMO_ADMIN_EMAIL;
+      const seller = process.env.REVIEW_DEMO_SELLER_EMAIL;
+      if (!password || !admin || !seller || !isLocalReviewDemo())
         throw new HttpError(404, 'A demonstração está disponível somente no ambiente local de revisão.');
       const input = z.object({ role: z.enum(['ADMIN', 'VENDEDOR']) }).strict().parse(await body());
       result = await login({
-        email: REVIEW_DEMO_EMAILS[input.role],
-        password: REVIEW_DEMO_PASSWORD,
+        email: input.role === 'ADMIN' ? admin : seller,
+        password,
         remember: false,
       });
     }

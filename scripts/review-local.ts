@@ -6,7 +6,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { REVIEW_DEMO_DB_NAME, REVIEW_DEMO_EMAILS, REVIEW_DEMO_PASSWORD } from '../lib/review-demo';
+import { randomBytes } from 'node:crypto';
+import { REVIEW_DEMO_DB_NAME } from '../lib/review-demo';
 
 const reviewPath=path.join(process.env.LOCALAPPDATA||path.join(os.homedir(),'.master-agenda'),
   REVIEW_DEMO_DB_NAME);
@@ -40,23 +41,22 @@ for(const name of (await readdir('db/migrations')).filter(s=>s.endsWith('.sql'))
     console.log('Migração local:',name);
   }
 }
-const adminPassword=REVIEW_DEMO_PASSWORD;
-const sellerPassword=REVIEW_DEMO_PASSWORD;
-const adminEmail=REVIEW_DEMO_EMAILS.ADMIN;
-const sellerEmail=REVIEW_DEMO_EMAILS.VENDEDOR;
+const reviewPassword=randomBytes(32).toString('base64url');
+const adminEmail='demo.admin@example.com';
+const sellerEmail='demo.vendedor@example.com';
 
 const adminId=(await db.query<{id:string}>(`
  INSERT INTO profiles(name,email,password_hash,role,active,status,commercial_area)
  VALUES('Admin Revisão',$1,$2,'ADMIN',true,'ATIVO',NULL)
  ON CONFLICT(email) DO UPDATE SET password_hash=excluded.password_hash,active=true,status='ATIVO',
    role='ADMIN',commercial_area=NULL RETURNING id`,
- [adminEmail,await hashPassword(adminPassword)])).rows[0].id;
+ [adminEmail,await hashPassword(reviewPassword)])).rows[0].id;
 const sellerId=(await db.query<{id:string}>(`
  INSERT INTO profiles(name,email,password_hash,role,active,status,commercial_area)
  VALUES('Vendedor Revisão',$1,$2,'VENDEDOR',true,'ATIVO','CASAMENTO')
  ON CONFLICT(email) DO UPDATE SET password_hash=excluded.password_hash,active=true,status='ATIVO',
    role='VENDEDOR',commercial_area='CASAMENTO' RETURNING id`,
- [sellerEmail,await hashPassword(sellerPassword)])).rows[0].id;
+ [sellerEmail,await hashPassword(reviewPassword)])).rows[0].id;
 const admin=(await db.query<import('../lib/domain').Profile>(
  'SELECT * FROM profiles WHERE id=$1',[adminId])).rows[0];
 
@@ -173,8 +173,8 @@ if(!weekly.length)
 const { authenticate } = await import('../lib/server/auth');
 for (const role of ['ADMIN','VENDEDOR'] as const) {
   const logged = await authenticate({
-    email: REVIEW_DEMO_EMAILS[role],
-    password: REVIEW_DEMO_PASSWORD,
+    email: role === 'ADMIN' ? adminEmail : sellerEmail,
+    password: reviewPassword,
     remember: false,
   });
   if (!logged.raw || !logged.redirect) throw new Error('Acesso DEMO inválido.');
@@ -191,8 +191,6 @@ await closeDatabase();
 console.log('\n======== MASTER AGENDA - REVISÃO LOCAL ========');
 console.log('Site: http://127.0.0.1:3100');
 console.log('No login, clique em ENTRAR COMO ADMIN DEMO ou VENDEDOR DEMO.');
-console.log('ADMIN:',adminEmail,'| Senha:',adminPassword);
-console.log('VENDEDOR:',sellerEmail,'| Senha:',sellerPassword);
 console.log('Dados fictícios em:',reviewPath);
 console.log('Banco isolado, sem conexão com Supabase ou integrações externas.');
 console.log('Para parar: Ctrl+C\n');
@@ -203,7 +201,8 @@ if (process.argv.includes('--setup-only')) {
 }
 
 const env={...process.env,NODE_ENV:'development',
- MASTER_REVIEW_DEMO:'true',NEXT_PUBLIC_MASTER_REVIEW_DEMO:'true',
+ MASTER_REVIEW_DEMO:'true',REVIEW_DEMO_PASSWORD:reviewPassword,
+ REVIEW_DEMO_ADMIN_EMAIL:adminEmail,REVIEW_DEMO_SELLER_EMAIL:sellerEmail,
  DATABASE_URL:'',DATABASE_PROVIDER:'',NETLIFY:'',PGLITE_PATH:reviewPath,
 SMTP_HOST:'',APP_URL:'http://127.0.0.1:3100'};
 const nextBin=path.join(process.cwd(),'node_modules','next','dist','bin','next');
