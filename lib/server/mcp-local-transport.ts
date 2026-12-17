@@ -16,23 +16,48 @@ export function localEndpoint(value: string) {
   return url;
 }
 
-export async function readLimited(response: Response) {
+async function* readLimitedChunks(response: Response) {
   if (!response.body) throw new Error('Resposta ausente.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let bytes = 0;
-  let text = '';
   try {
     for (;;) {
       const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
+      if (done) {
+        yield decoder.decode();
+        return;
+      }
       bytes += value.byteLength;
       if (bytes > 512 * 1024) throw new Error('Resposta excede o limite.');
-      text += decoder.decode(value, { stream: true });
+      yield decoder.decode(value, { stream: true });
     }
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
+  }
+}
+
+export async function readLimited(response: Response) {
+  let text = '';
+  for await (const chunk of readLimitedChunks(response)) text += chunk;
+  return text;
+}
+
+async function* sseMessages(response: Response) {
+  let pending = '';
+  for await (const chunk of readLimitedChunks(response)) {
+    pending += chunk;
+    const frames = pending.split(/\r?\n\r?\n/);
+    pending = frames.pop() ?? '';
+    for (const frame of frames) {
+      const data = frame
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /, ''))
+        .join('\n');
+      if (data) yield data;
+    }
   }
 }
 
@@ -66,9 +91,11 @@ const authorized: ReadonlySet<string> = new Set<string>();
 export async function listLocalMcpCatalog(
   endpoint: string,
   accessToken: string,
+  signal?: AbortSignal,
 ) {
   const url = localEndpoint(endpoint);
-  const deadline = AbortSignal.timeout(5000);
+  const timeout = AbortSignal.timeout(5000);
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const headers = new Headers({
     'Content-Type': 'application/json',
     Accept: 'application/json, text/event-stream',
@@ -99,27 +126,17 @@ export async function listLocalMcpCatalog(
       }
       if (type !== 'application/json' && type !== 'text/event-stream')
         throw new Error();
-      const reply = await readLimited(response);
       const messages =
         type === 'application/json'
-          ? [reply]
-          : reply
-              .split(/\r?\n\r?\n/)
-              .map((event) =>
-                event
-                  .split(/\r?\n/)
-                  .filter((line) => line.startsWith('data:'))
-                  .map((line) => line.slice(5).replace(/^ /, ''))
-                  .join('\n'),
-              )
-              .filter(Boolean);
+          ? [await readLimited(response)]
+          : sseMessages(response);
       const envelope = z.object({
         jsonrpc: z.literal('2.0'),
         id: z.number(),
         result: z.unknown(),
         error: z.unknown().optional(),
       });
-      for (const message of messages) {
+      for await (const message of messages) {
         const candidate = envelope.safeParse(JSON.parse(message));
         if (
           candidate.success &&

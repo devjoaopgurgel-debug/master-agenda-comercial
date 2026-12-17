@@ -37,6 +37,7 @@ let rejected = false,
   access = 'lab-access-1',
   refresh = 'lab-refresh-1';
 const calls: string[] = [];
+let beforeRefreshResponse: (() => Promise<void>) | undefined;
 const server = createServer(async (request, response) => {
   const reply = (data: unknown, status = 200) => {
     response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -58,6 +59,7 @@ const server = createServer(async (request, response) => {
         return reply({ error: 'invalid_grant' }, 400);
       access = 'lab-access-' + (refreshes + 1);
       refresh = 'lab-refresh-' + (refreshes + 1);
+      await beforeRefreshResponse?.();
     } else if (
       input.get('code') !== 'lab-code' ||
       input.get('redirect_uri') !== local + '/callback' ||
@@ -416,5 +418,68 @@ void test('transporte falha sem vazar resposta inválida e é bloqueado fora de 
     assert.throws(() => localEndpoint(local + '/token'), /simulador local/);
   } finally {
     Object.assign(process.env, { NODE_ENV: saved });
+  }
+});
+
+void test('renovação em trânsito não restaura credenciais desconectadas, substituídas ou com sessão revogada', async () => {
+  for (const change of ['desconectar', 'substituir', 'revogar'] as const) {
+    await authorize();
+    await db.query(
+      'UPDATE master_internal.mcp_credentials SET expires_at=now() WHERE connection_id=$1',
+      [connection],
+    );
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    beforeRefreshResponse = () => {
+      entered();
+      return waiting;
+    };
+    const pending = client.catalog(owner);
+    const denied = assert.rejects(pending, {
+      status: change === 'revogar' ? 403 : 409,
+    });
+    await started;
+    try {
+      if (change === 'desconectar') await client.disconnect(owner);
+      if (change === 'substituir') await authorize();
+      if (change === 'revogar')
+        await db.query('DELETE FROM public.sessions WHERE user_id=$1', [
+          owner.user.id,
+        ]);
+      const before = (
+        await db.query(
+          'SELECT ciphertext,status,refresh_id FROM master_internal.mcp_credentials',
+        )
+      ).rows;
+      release();
+      await denied;
+      assert.deepEqual(
+        (
+          await db.query(
+            'SELECT ciphertext,status,refresh_id FROM master_internal.mcp_credentials',
+          )
+        ).rows,
+        before,
+      );
+      if (change === 'revogar') {
+        owner.sessionToken = (
+          await authenticate({ email: owner.user.email, password })
+        ).raw;
+        await db.query(
+          'UPDATE master_internal.mcp_credentials SET refresh_until=now() WHERE connection_id=$1',
+          [connection],
+        );
+        await assert.rejects(client.catalog(owner), { status: 409 });
+      }
+    } finally {
+      release();
+      beforeRefreshResponse = undefined;
+    }
   }
 });
