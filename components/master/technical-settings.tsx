@@ -181,10 +181,31 @@ function Integrations({
           description="Integração prevista para acompanhar eventos de captação e distribuição da operação comercial."
         >
           <IntegrationFacts integration={integration} />
+          <Facts
+            items={[
+              ['Autenticação corporativa', 'Aguardando homologação'],
+              [
+                'Autorização da companhia',
+                'Ainda não verificada pela Master Agenda',
+              ],
+              [
+                'Expiração e reautenticação',
+                'Disponíveis após uma autorização validada',
+              ],
+              ['Ferramentas autorizadas', 'Nenhuma'],
+              ['Isolamento comercial', 'Pendente de homologação na origem'],
+              [
+                'Último acontecimento técnico',
+                integration?.last_operation_at
+                  ? timestamp(integration.last_operation_at)
+                  : 'Sem registro',
+              ],
+            ]}
+          />
         </Panel>
         <Panel
           title="Operações pendentes"
-          description="A conexão permanente ainda está indisponível. As operações com o fornecedor serão liberadas após homologação."
+          description="A fundação do cliente MCP está em validação local. A conexão corporativa e a sincronização permanecem desabilitadas."
         >
           <Facts
             items={[

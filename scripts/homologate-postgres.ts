@@ -150,7 +150,8 @@ try {
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO lab_runtime;
     REVOKE ALL ON public.schema_migrations FROM lab_runtime;
     GRANT master_app TO lab_runtime WITH INHERIT FALSE;
-    GRANT master_identity_runtime TO lab_runtime`);
+    GRANT master_identity_runtime TO lab_runtime;
+    GRANT master_mcp_runtime TO lab_runtime WITH INHERIT FALSE`);
   assert.equal(
     (await owner.query('SELECT version() AS value')).rows[0].value.includes(
       'PostgreSQL',
@@ -644,6 +645,29 @@ try {
   assert.deepEqual(leadPrivileges.rows,[{prosecdef:true,proconfig:['search_path=pg_catalog, pg_temp'],app:true,exposed:false}]);
   assert.equal((await owner.query("SELECT has_column_privilege('master_app','master_leads.commercial_leads','external_contact_id','SELECT') AS allowed")).rows[0].allowed,false);
   console.log('PostgreSQL · fila da supervisão, transição concorrente, idempotência, ACLs e histórico validados');
+
+  for (const [profile, raw, allowed] of [
+    [technical, authorized.raw, true], [supervisor, signedIn[1], false],
+    [seller, signedIn[2], false], [admin, signedIn[3], false],
+  ] as const) {
+    await runtime.query('BEGIN');
+    try {
+      await runtime.query("SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",
+        [profile.id,digest(raw)]);
+      await runtime.query('SET LOCAL ROLE master_mcp_runtime');
+      assert.equal((await runtime.query('SELECT id FROM master_internal.integration_connections WHERE id=$1',[planned])).rowCount, allowed?1:0);
+      if (allowed) await runtime.query(
+        "INSERT INTO master_internal.mcp_authorization_audit(connection_id,actor_id,event) VALUES($1,$2,'CONFIGURACAO_PREPARADA')",
+        [planned,technical.id],
+      );
+      await assert.rejects(runtime.query('SELECT event FROM master_internal.mcp_authorization_audit'),{code:'42501'});
+    } finally { await runtime.query('ROLLBACK'); }
+  }
+  const vaultAcl = await owner.query(
+    "SELECT role,has_table_privilege(role,'master_internal.mcp_credentials','SELECT') AS vault FROM unnest(ARRAY['master_app','anon','authenticated','service_role','lab_runtime','master_mcp_runtime']) role",
+  );
+  assert.deepEqual(vaultAcl.rows.map(row=>row.vault),[false,false,false,false,false,true]);
+  console.log('PostgreSQL · isolamento do cofre MCP, papéis e auditoria append-only confirmados');
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));
