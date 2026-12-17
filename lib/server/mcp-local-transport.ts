@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 
 export function localEndpoint(value: string) {
   const url = new URL(value);
@@ -73,6 +74,10 @@ const page = z.object({
       z.object({
         name: z.string().regex(/^[\w.-]{1,128}$/),
         inputSchema: z.looseObject({ type: z.literal('object') }),
+        outputSchema: z.looseObject({ type: z.literal('object') }).optional(),
+        annotations: z
+          .object({ readOnlyHint: z.boolean().optional() })
+          .optional(),
       }),
     )
     .max(256),
@@ -94,7 +99,47 @@ export async function listLocalMcpCatalog(
   signal?: AbortSignal,
 ) {
   const url = localEndpoint(endpoint);
-  const timeout = AbortSignal.timeout(5000);
+  const result = await collectMcpCatalog(
+    (init) => fetch(url, { ...init, redirect: 'error' }),
+    accessToken,
+    5000,
+    signal,
+  );
+  return {
+    version: result.version,
+    discovered: result.tools.map((tool) => tool.name),
+    recognized: result.tools
+      .map((tool) => tool.name)
+      .filter((name) => recognized.has(name)),
+    authorized: result.tools
+      .map((tool) => tool.name)
+      .filter((name) => authorized.has(name)),
+  };
+}
+
+export function schemaFingerprint(input: unknown) {
+  function normalize(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(normalize);
+    if (value && typeof value === 'object')
+      return Object.fromEntries(
+        Object.entries(value)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, item]) => [key, normalize(item)]),
+      );
+    return value;
+  }
+  return createHash('sha256')
+    .update(JSON.stringify(normalize(input)) ?? 'null')
+    .digest('hex');
+}
+
+export async function collectMcpCatalog(
+  request: (init: RequestInit) => Promise<Response>,
+  accessToken: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(timeoutMs);
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const headers = new Headers({
     'Content-Type': 'application/json',
@@ -102,13 +147,16 @@ export async function listLocalMcpCatalog(
     Authorization: 'Bearer ' + accessToken,
   });
   let id = 0;
+  let pages = 0;
+  let closed: 'stateless' | 'closed' | 'unsupported' | 'unconfirmed' =
+    'stateless';
   async function rpc(
     method: 'initialize' | 'notifications/initialized' | 'tools/list',
     params?: object,
   ) {
     const notification = method === 'notifications/initialized';
     const requestId = notification ? undefined : ++id;
-    const response = await fetch(url, {
+    const response = await request({
       method: 'POST',
       headers,
       redirect: 'error',
@@ -151,7 +199,7 @@ export async function listLocalMcpCatalog(
       await response.body?.cancel().catch(() => {});
     }
   }
-  try {
+  const run = async () => {
     const initialized = handshake.parse(
       await rpc('initialize', {
         protocolVersion: versions[0],
@@ -163,15 +211,26 @@ export async function listLocalMcpCatalog(
     headers.set('MCP-Protocol-Version', initialized.protocolVersion);
     await rpc('notifications/initialized');
     const seen = new Set<string>();
-    const tools = new Set<string>();
+    const tools = new Map<
+      string,
+      { name: string; schema: string; readOnly: boolean | null }
+    >();
     let cursor: string | undefined;
     do {
       const result = page.parse(
         await rpc('tools/list', cursor ? { cursor } : {}),
       );
+      pages++;
       for (const tool of result.tools) {
         if (tools.has(tool.name)) throw new Error();
-        tools.add(tool.name);
+        tools.set(tool.name, {
+          name: tool.name,
+          schema: schemaFingerprint({
+            input: tool.inputSchema,
+            output: tool.outputSchema ?? null,
+          }),
+          readOnly: tool.annotations?.readOnlyHint ?? null,
+        });
       }
       cursor = result.nextCursor;
       if (cursor) {
@@ -181,22 +240,33 @@ export async function listLocalMcpCatalog(
     } while (cursor);
     return {
       version: initialized.protocolVersion,
-      discovered: [...tools],
-      recognized: [...tools].filter((name) => recognized.has(name)),
-      authorized: [...tools].filter((name) => authorized.has(name)),
+      tools: [...tools.values()],
     };
+  };
+  let result: Awaited<ReturnType<typeof run>>;
+  try {
+    result = await run();
   } catch {
     throw new Error('Catálogo MCP indisponível ou incompatível.');
   } finally {
     if (headers.has('Mcp-Session-Id')) {
-      await fetch(url, {
+      closed = 'unconfirmed';
+      await request({
         method: 'DELETE',
         headers,
         redirect: 'error',
         signal: AbortSignal.timeout(500),
       })
-        .then((response) => response.body?.cancel())
+        .then(async (response) => {
+          closed = response.ok
+            ? 'closed'
+            : response.status === 405
+              ? 'unsupported'
+              : 'unconfirmed';
+          await response.body?.cancel();
+        })
         .catch(() => {});
     }
   }
+  return { ...result, pages, closed };
 }

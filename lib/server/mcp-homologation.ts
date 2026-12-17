@@ -1,0 +1,250 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { BlockList } from 'node:net';
+import { lookup } from 'node:dns/promises';
+import { request } from 'node:https';
+import { Readable } from 'node:stream';
+import { z } from 'zod';
+import { readLimited, schemaFingerprint } from './mcp-local-transport';
+
+export const corporateMcp = 'https://mcp.botconversa.com.br/mcp/connector';
+export const issuer = 'https://backend.botconversa.com.br';
+export const registration = 'https://backend.botconversa.com.br/o/register/';
+export const authorize = issuer + '/o/authorize/';
+export const tokenEndpoint = 'https://backend.botconversa.com.br/o/token/';
+export const clientName = 'Master Agenda - Homologação corporativa MCP';
+
+const blocked = new BlockList();
+for (const [address, prefix] of [
+  ['0.0.0.0', 8],
+  ['10.0.0.0', 8],
+  ['100.64.0.0', 10],
+  ['127.0.0.0', 8],
+  ['169.254.0.0', 16],
+  ['172.16.0.0', 12],
+  ['192.0.0.0', 24],
+  ['192.0.2.0', 24],
+  ['192.168.0.0', 16],
+  ['198.18.0.0', 15],
+  ['198.51.100.0', 24],
+  ['203.0.113.0', 24],
+  ['224.0.0.0', 3],
+] as const)
+  blocked.addSubnet(address, prefix);
+
+export function isCorporateDestination(url: string, method: string) {
+  return url === corporateMcp
+    ? method === 'POST' || method === 'DELETE'
+    : (url === registration || url === tokenEndpoint) && method === 'POST';
+}
+
+// Used only by the separately invoked supervised runner. No browser supplied destination.
+export async function corporateRequest(
+  destination: string,
+  init: RequestInit,
+): Promise<Response> {
+  const method = init.method ?? 'GET';
+  if (
+    !isCorporateDestination(destination, method) ||
+    (init.body !== undefined && typeof init.body !== 'string')
+  )
+    throw new Error('Operação fora da lista autorizada.');
+  const url = new URL(destination);
+  const headers = new Headers(init.headers);
+  for (const key of headers.keys())
+    if (
+      ![
+        'accept',
+        'content-type',
+        'authorization',
+        'mcp-session-id',
+        'mcp-protocol-version',
+      ].includes(key)
+    )
+      throw new Error('Cabeçalho fora da lista autorizada.');
+  if (destination !== corporateMcp && headers.has('authorization'))
+    throw new Error('Cabeçalho de autorização incompatível.');
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(10000),
+    ...(init.signal ? [init.signal] : []),
+  ]);
+  const answer = await Promise.race([
+    lookup(url.hostname, { family: 4 }),
+    new Promise<never>((_, reject) =>
+      signal.addEventListener(
+        'abort',
+        () => reject(new Error('Prazo de resolução excedido.')),
+        { once: true },
+      ),
+    ),
+  ]);
+  if (blocked.check(answer.address) || signal.aborted)
+    throw new Error('Destino fora da rede pública.');
+  return new Promise((resolve, reject) => {
+    const outbound = request(
+      url,
+      {
+        method,
+        headers: Object.fromEntries(headers.entries()),
+        family: 4,
+        agent: false,
+        rejectUnauthorized: true,
+        signal,
+        // Keep the validated address for this request while TLS still verifies the official hostname.
+        lookup: (_host, options, callback) => {
+          if (options.all) callback(null, [answer]);
+          else callback(null, answer.address, 4);
+        },
+      },
+      (response) => {
+        const status = response.statusCode ?? 502;
+        if (status >= 300 && status < 400) {
+          response.destroy();
+          reject(new Error('Redirecionamento bloqueado.'));
+          return;
+        }
+        const parsed = new Headers();
+        for (const [key, value] of Object.entries(response.headers))
+          if (typeof value === 'string') parsed.set(key, value);
+        if (status === 204 || status === 205 || status === 304) {
+          response.resume();
+          resolve(new Response(null, { status, headers: parsed }));
+          return;
+        }
+        resolve(
+          new Response(Readable.toWeb(response) as ReadableStream, {
+            status,
+            headers: parsed,
+          }),
+        );
+      },
+    );
+    outbound.on('error', () => reject(new Error('Falha de transporte.')));
+    outbound.end(init.body);
+  });
+}
+
+export async function corporateJson(
+  url: typeof registration | typeof tokenEndpoint,
+  body: string,
+  type: string,
+) {
+  const response = await corporateRequest(url, {
+    method: 'POST',
+    headers: { 'Content-Type': type, Accept: 'application/json' },
+    body,
+  });
+  try {
+    if (
+      !response.ok ||
+      response.headers.get('content-type')?.split(';')[0] !== 'application/json'
+    )
+      throw new Error('Resposta OAuth indisponível ou incompatível.');
+    return JSON.parse(await readLimited(response)) as unknown;
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
+}
+
+export function makeAttempt(now = Date.now()) {
+  const state = randomBytes(32).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  return {
+    state,
+    verifier,
+    challenge: createHash('sha256').update(verifier).digest('base64url'),
+    expires: now + 300_000,
+    used: false,
+  };
+}
+
+export function acceptCallback(
+  attempt: ReturnType<typeof makeAttempt>,
+  href: string,
+  redirectUri: string,
+  now = Date.now(),
+) {
+  if (now >= attempt.expires || attempt.used || href.length > 12000)
+    throw new Error('Tentativa indisponível.');
+  const url = new URL(href);
+  const query = url.searchParams;
+  const chars = /^[\x21-\x7e]{1,8192}$/;
+  if (
+    url.origin + url.pathname !== redirectUri ||
+    url.hash ||
+    url.username ||
+    url.password ||
+    [...query.keys()].some(
+      (key) =>
+        !['state', 'code', 'iss', 'error', 'error_description'].includes(key) ||
+        query.getAll(key).length !== 1,
+    )
+  )
+    throw new Error('Callback incompatível.');
+  const state = query.get('state') ?? '';
+  if (
+    !/^[\w-]{43}$/.test(state) ||
+    !timingSafeEqual(Buffer.from(state), Buffer.from(attempt.state)) ||
+    (query.has('iss') && query.get('iss') !== issuer)
+  )
+    throw new Error('Estado ou emissor inválido.');
+  attempt.used = true;
+  if (query.has('error') || !chars.test(query.get('code') ?? ''))
+    throw new Error('Autorização recusada ou inválida.');
+  return { code: query.get('code')!, issuerReturned: query.has('iss') };
+}
+
+const suppliedMetadata = z.object({
+  tools: z
+    .array(
+      z.object({
+        name: z.string().regex(/^[\w.-]{1,128}$/),
+        inputSchema: z.unknown().optional(),
+        outputSchema: z.unknown().optional(),
+        annotations: z
+          .object({ readOnlyHint: z.boolean().optional() })
+          .optional(),
+      }),
+    )
+    .max(5120),
+});
+export function compareHistoricCatalog(
+  input: unknown,
+  current: { name: string; schema: string; readOnly: boolean | null }[],
+) {
+  const previous = suppliedMetadata.parse(input).tools;
+  const old = new Map(previous.map((tool) => [tool.name, tool]));
+  if (old.size !== previous.length)
+    throw new Error('Catálogo de referência duplicado.');
+  const now = new Set(current.map((tool) => tool.name));
+  return {
+    previousCount: old.size,
+    count: current.length,
+    added: current
+      .filter((tool) => !old.has(tool.name))
+      .map((tool) => tool.name),
+    removed: previous
+      .filter((tool) => !now.has(tool.name))
+      .map((tool) => tool.name),
+    changedSchemas: current
+      .filter((tool) => {
+        const oldTool = old.get(tool.name);
+        return (
+          oldTool &&
+          schemaFingerprint({
+            input: oldTool.inputSchema,
+            output: oldTool.outputSchema ?? null,
+          }) !== tool.schema
+        );
+      })
+      .map((tool) => tool.name),
+    changedReadOnlyHints: current
+      .filter((tool) => {
+        const oldTool = old.get(tool.name);
+        return (
+          oldTool &&
+          (oldTool.annotations?.readOnlyHint ?? null) !== tool.readOnly
+        );
+      })
+      .map((tool) => tool.name),
+  };
+}
