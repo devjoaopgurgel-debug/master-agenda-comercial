@@ -189,108 +189,189 @@ void test('unconfirmed commercial scope hides leads', async () => {
   }
 });
 
-void test('stale observations hide leads', async () => {
+async function confirmFixtureScope(id: string) {
   const db = await database();
 
   await db.query(
     `UPDATE master_leads.commercial_leads
-     SET last_observed_at=now()-interval '10 minutes',
-         commercial_scope_confirmed_at=now()-interval '10 minutes'
+     SET commercial_scope_confirmed_at=last_observed_at
      WHERE id=$1`,
-    [ownLead],
+    [id],
   );
+}
 
-  try {
-    assert.deepEqual(await readOwn('seller'), []);
-  } finally {
-    await db.query(
+async function restoreOwnLead() {
+  const db = await database();
+
+  await db.transaction(async (tx) => {
+    await tx.query(
       `UPDATE master_leads.commercial_leads
-       SET last_observed_at=now(),
-           commercial_scope_confirmed_at=now()
+       SET case_status='ABERTO',
+           responsibility='VENDEDOR',
+           responsible_user_id=$1,
+           information_status='CONFIRMADA',
+           last_observed_at=now()
+       WHERE id=$2`,
+      [people.seller.id, ownLead],
+    );
+
+    await tx.query(
+      `UPDATE master_leads.commercial_leads
+       SET commercial_scope_confirmed_at=last_observed_at
        WHERE id=$1`,
       [ownLead],
     );
+  });
+}
+
+void test('stale observations hide leads', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET last_observed_at=now()-interval '10 minutes'
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
+    assert.deepEqual(await readOwn('seller'), []);
+  } finally {
+    await restoreOwnLead();
   }
 });
 
 void test('closed leads are hidden', async () => {
   const db = await database();
 
-  await db.query(
-    "UPDATE master_leads.commercial_leads SET case_status='ENCERRADO' WHERE id=$1",
-    [ownLead],
-  );
-
   try {
+    await db.query(
+      "UPDATE master_leads.commercial_leads SET case_status='ENCERRADO' WHERE id=$1",
+      [ownLead],
+    );
+
     assert.deepEqual(await readOwn('seller'), []);
-  } finally {
+
     await db.query(
       "UPDATE master_leads.commercial_leads SET case_status='ABERTO' WHERE id=$1",
       [ownLead],
     );
+
+    assert.deepEqual(await readOwn('seller'), []);
+  } finally {
+    await restoreOwnLead();
   }
 });
 
-void test('reassignment removes previous seller access', async () => {
+void test('reassignment requires new commercial confirmation', async () => {
   const db = await database();
 
-  await db.query(
-    `UPDATE master_leads.commercial_leads
-     SET responsible_user_id=$1,
-         last_observed_at=now(),
-         commercial_scope_confirmed_at=now()
-     WHERE id=$2`,
-    [people.secondSeller.id, ownLead],
-  );
-
   try {
-    assert.deepEqual(await readOwn('seller'), []);
-
-    const rows = await readOwn('secondSeller');
-    assert.equal(rows.length, 2);
-    assert.ok(rows.some((row) => row.id === ownLead));
-    assert.ok(rows.some((row) => row.id === otherLead));
-  } finally {
     await db.query(
       `UPDATE master_leads.commercial_leads
        SET responsible_user_id=$1,
-           last_observed_at=now(),
-           commercial_scope_confirmed_at=now()
+           commercial_scope_confirmed_at=last_observed_at
        WHERE id=$2`,
-      [people.seller.id, ownLead],
+      [people.secondSeller.id, ownLead],
     );
+
+    assert.deepEqual(await readOwn('seller'), []);
+
+    assert.deepEqual(
+      (await readOwn('secondSeller')).map((row) => row.id),
+      [otherLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
+    const rows = await readOwn('secondSeller');
+
+    assert.equal(rows.length, 2);
+    assert.ok(rows.some((row) => row.id === ownLead));
+    assert.ok(rows.some((row) => row.id === otherLead));
+    assert.deepEqual(await readOwn('seller'), []);
+  } finally {
+    await restoreOwnLead();
   }
 });
 
 void test('transfer outside commercial scope hides lead', async () => {
   const db = await database();
 
-  await db.query(
-    `UPDATE master_leads.commercial_leads
-     SET responsibility='OUTRO_SETOR',
-         responsible_user_id=NULL,
-         commercial_scope_confirmed_at=NULL
-     WHERE id=$1`,
-    [ownLead],
-  );
-
   try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET responsibility='OUTRO_SETOR',
+           responsible_user_id=NULL
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
     assert.deepEqual(await readOwn('seller'), []);
+
     assert.ok(
       !(await readOwn('secondSeller')).some(
         (row) => row.id === ownLead,
       ),
     );
   } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('new observation invalidates previous commercial confirmation', async () => {
+  const db = await database();
+
+  try {
     await db.query(
       `UPDATE master_leads.commercial_leads
-       SET responsibility='VENDEDOR',
-           responsible_user_id=$1,
-           last_observed_at=now(),
-           commercial_scope_confirmed_at=now()
-       WHERE id=$2`,
-      [people.seller.id, ownLead],
+       SET last_observed_at=now()-interval '1 second'
+       WHERE id=$1`,
+      [ownLead],
     );
+
+    assert.deepEqual(await readOwn('seller'), []);
+
+    await confirmFixtureScope(ownLead);
+
+    assert.deepEqual(
+      (await readOwn('seller')).map((row) => row.id),
+      [ownLead],
+    );
+  } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('unreliable information invalidates commercial confirmation', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET information_status='DESATUALIZADA'
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
+    assert.deepEqual(await readOwn('seller'), []);
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET information_status='CONFIRMADA'
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    assert.deepEqual(await readOwn('seller'), []);
+  } finally {
+    await restoreOwnLead();
   }
 });
 
