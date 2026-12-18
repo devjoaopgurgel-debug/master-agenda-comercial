@@ -6,6 +6,7 @@ import { getSpecialCapabilities, specialSection } from '@/lib/server/special-acc
 import { TechnicalSettings } from '@/components/master/technical-settings';
 import { isTechnicalTab, technicalTabs } from '@/lib/technical-settings';
 import { LeadCenter } from '@/components/master/lead-center';
+import { SellerLeads } from '@/components/master/seller-leads';
 import { isLeadTab } from '@/lib/commercial-leads';
 export const dynamic = 'force-dynamic';
 export default async function Section({
@@ -24,6 +25,7 @@ export default async function Section({
       'agenda',
       'acompanhamento',
       'funil',
+      'meus-leads',
       'vendas',
       'relatorio-vendas',
       'central-relatorios',
@@ -37,6 +39,16 @@ export default async function Section({
   const capabilities = await getSpecialCapabilities(user);
   const technicalMenu = capabilities.includes('technical:settings');
   const leadsMenu = capabilities.includes('leads:read');
+  if (section === 'meus-leads') {
+    if (user.role !== 'VENDEDOR') notFound();
+
+    return (
+      <Workspace user={user} section={section}>
+        <SellerLeads />
+      </Workspace>
+    );
+  }
+
   if (restricted) {
     if (!capabilities.includes(restricted.capability)) notFound();
     if (section === 'configuracoes-tecnicas') {

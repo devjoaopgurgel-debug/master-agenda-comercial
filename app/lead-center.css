@@ -391,3 +391,13 @@
     justify-content: space-between;
   }
 }
+
+/* Meus Leads - contador individual */
+.lead-metrics.seller-lead-metrics {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Meus Leads - contador individual */
+.lead-metrics.seller-lead-metrics {
+  grid-template-columns: minmax(0, 1fr);
+}

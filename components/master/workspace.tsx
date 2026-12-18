@@ -87,6 +87,7 @@ const sections = [
   { id: 'equipe', label: 'Equipe', icon: Users },
   { id: 'convites', label: 'Convites', icon: Users },
   { id: 'configuracoes', label: 'Configurações', icon: Settings2 },
+  { id: 'meus-leads', label: 'Meus Leads', icon: Inbox },
   { id: 'central-leads', label: 'Central de Leads', icon: Inbox },
   { id: 'configuracoes-tecnicas', label: 'Configurações do Sistema', icon: Settings2 },
 ];
@@ -106,7 +107,7 @@ export function Workspace({
   section: string; initialSalesView?: 'records'|'results';
   technicalMenu?: boolean; leadsMenu?: boolean; children?: ReactNode;
 }) {
-  const isRestrictedSection = section === 'configuracoes-tecnicas' || section === 'central-leads';
+  const isRestrictedSection = section === 'configuracoes-tecnicas' || section === 'central-leads' || section === 'meus-leads';
   const userAreas = profileAreas(user);
   const areaLabel = userAreas.map((area) => AREA_LABEL[area]).join(' · ');
   const allowedCategories =
@@ -341,6 +342,7 @@ export function Workspace({
       (s) =>
         (s.id !== 'configuracoes-tecnicas' || technicalMenu) &&
         (s.id !== 'central-leads' || leadsMenu) &&
+        (s.id !== 'meus-leads' || user.role === 'VENDEDOR') &&
         (!['equipe', 'convites', 'acompanhamento'].includes(s.id) ||
           user.role === 'ADMIN') &&
         (!['configuracoes','relatorio-vendas'].includes(s.id) || user.role === 'VENDEDOR'),
@@ -355,7 +357,7 @@ export function Workspace({
           },
     );
   const navGroups = [
-    { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil', 'central-leads'] },
+    { name: 'MEU TRABALHO', ids: ['painel', 'inicio', 'agenda', 'funil', 'meus-leads', 'central-leads'] },
     { name: 'RESULTADOS', ids: ['vendas', 'relatorio-vendas', 'acompanhamento'] },
     { name: 'ADMINISTRAÇÃO', ids: ['equipe', 'convites', 'configuracoes-tecnicas'] },
     { name: 'MINHA CONTA', ids: ['configuracoes'] },
@@ -549,6 +551,7 @@ export function Workspace({
                       configuracoes: 'Seus dados de acesso.',
                       'configuracoes-tecnicas': 'Integrações, acesso técnico e auditoria da Master Agenda.',
                       'central-leads': 'Acompanhe a fila comercial e a distribuição dos atendimentos.',
+                      'meus-leads': 'Acompanhe os atendimentos comerciais atribuídos a você.',
                     }[section]}
               </p>
             </div>
