@@ -338,3 +338,63 @@ void test('revoked session removes seller access', async () => {
     [ownLead],
   );
 });
+
+void test('seller service returns only own leads', async () => {
+  const { readSellerLeads } = await import('../lib/server/seller-leads');
+
+  const result = await readSellerLeads(
+    people.seller,
+    sessions.get(people.seller.id),
+  );
+
+  assert.equal(result.total, 1);
+  assert.deepEqual(
+    result.leads.map((lead) => lead.id),
+    [ownLead],
+  );
+});
+
+void test('seller service rejects foreign sessions', async () => {
+  const { readSellerLeads } = await import('../lib/server/seller-leads');
+
+  await assert.rejects(
+    readSellerLeads(
+      people.seller,
+      sessions.get(people.secondSeller.id),
+    ),
+    { status: 401 },
+  );
+});
+
+void test('seller service rejects invalid sessions', async () => {
+  const { readSellerLeads } = await import('../lib/server/seller-leads');
+
+  await assert.rejects(
+    readSellerLeads(people.seller, 'invalid-token'),
+    { status: 401 },
+  );
+});
+
+void test('seller service rejects administrative accounts', async () => {
+  const { readSellerLeads } = await import('../lib/server/seller-leads');
+
+  await assert.rejects(
+    readSellerLeads(
+      people.owner,
+      sessions.get(people.owner.id),
+    ),
+    { status: 403 },
+  );
+});
+
+void test('seller service rejects forged user identity', async () => {
+  const { readSellerLeads } = await import('../lib/server/seller-leads');
+
+  await assert.rejects(
+    readSellerLeads(
+      { ...people.seller, id: people.secondSeller.id },
+      sessions.get(people.seller.id),
+    ),
+    { status: 401 },
+  );
+});

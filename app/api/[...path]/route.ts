@@ -1,3 +1,4 @@
+import { readSellerLeads } from '@/lib/server/seller-leads';
 import { previewPage } from '@/lib/report-catalog';
 import { z } from 'zod';
 import {
@@ -125,6 +126,17 @@ async function handler(request: Request, context: Context) {
       result = await resetPassword(await body());
     else {
       const user = await requireUser();
+      if (path[0] === 'meus-leads') {
+        if (method !== 'GET' || path.length !== 1 || url.search) {
+          throw new HttpError(404, 'Recurso não encontrado.');
+        }
+
+        const view = await readSellerLeads(user);
+
+        return Response.json(view, {
+          headers: { 'Cache-Control': 'private, no-store' },
+        });
+      }
       if (path[0] === 'leads') {
         let leads: unknown;
         if (method === 'GET' && path.length === 2 && isLeadTab(path[1])) {
