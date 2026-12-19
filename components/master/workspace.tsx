@@ -759,6 +759,7 @@ export function Workspace({
               )}
               {section === 'agenda' && (
                 <CalendarView
+                  key={JSON.stringify([from,to])}
                   appointments={appointments}
                   reportFilters={{from,to,owner,area:category,status,q:search,activity:type}}
                   onOpen={setEditor}
