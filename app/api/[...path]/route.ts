@@ -13,7 +13,7 @@ import { requireSpecialCapability, specialSection } from '@/lib/server/special-a
 import { readTechnicalView } from '@/lib/server/technical-settings';
 import { isTechnicalTab } from '@/lib/technical-settings';
 import { isLeadTab } from '@/lib/commercial-leads';
-import { changeLeadClassification, readLeadDetail, readLeadView } from '@/lib/server/commercial-leads';
+import { changeLeadClassification, readLeadDetail, readLeadHistoryDetail, readLeadView } from '@/lib/server/commercial-leads';
 import { isLocalReviewDemo } from '@/lib/review-demo';
 import {
   listAppointments,
@@ -141,6 +141,8 @@ async function handler(request: Request, context: Context) {
         let leads: unknown;
         if (method === 'GET' && path.length === 2 && isLeadTab(path[1])) {
           leads = await readLeadView(user, path[1], url.searchParams);
+        } else if (method === 'GET' && path[1] === 'historico' && path.length === 3) {
+          leads = await readLeadHistoryDetail(user, path[2], url.searchParams);
         } else if (method === 'GET' && path[1] === 'demandas' && path.length === 3) {
           leads = await readLeadDetail(user, path[2], url.searchParams);
         } else if (
@@ -427,7 +429,7 @@ async function handler(request: Request, context: Context) {
     if (error instanceof HttpError)
       return Response.json(
         { error: error.message, ...error.details },
-        { status: error.status },
+        { status: error.status, headers: { 'Cache-Control': 'private, no-store' } },
       );
     if (error instanceof z.ZodError)
       return Response.json(
@@ -435,19 +437,19 @@ async function handler(request: Request, context: Context) {
           error: error.issues[0]?.message || 'Revise os dados informados.',
           fields: z.treeifyError(error),
         },
-        { status: 400 },
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
       );
     if (error instanceof SyntaxError)
-      return Response.json({ error: 'Solicitação inválida.' }, { status: 400 });
+      return Response.json({ error: 'Solicitação inválida.' }, { status: 400, headers: { 'Cache-Control': 'private, no-store' } });
     if ((error as { constraint?: string }).constraint === 'last_active_admin')
       return Response.json(
         { error: 'O último ADMIN ativo deve ser preservado.' },
-        { status: 400 },
+        { status: 400, headers: { 'Cache-Control': 'private, no-store' } },
       );
     if ((error as { code?: string }).code === '23505')
       return Response.json(
         { error: 'Este registro já existe. Confira o e-mail informado.' },
-        { status: 409 },
+        { status: 409, headers: { 'Cache-Control': 'private, no-store' } },
       );
     console.error('API error', {
       name: error instanceof Error ? error.name : 'Unknown',
@@ -455,7 +457,7 @@ async function handler(request: Request, context: Context) {
     });
     return Response.json(
       { error: 'Não foi possível concluir. Tente novamente.' },
-      { status: 500 },
+      { status: 500, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
 }

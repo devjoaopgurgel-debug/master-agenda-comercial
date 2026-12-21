@@ -67,12 +67,9 @@ async function classify(
       `SELECT p.id, p.role FROM master_internal.integration_user_mappings m
        JOIN public.profiles p ON p.id = m.profile_id
        WHERE m.connection_id = $1 AND m.external_responsible_id = $2
-         AND m.ended_at IS NULL AND m.linked_at <= statement_timestamp()
+         AND m.ended_at IS NULL AND m.suspended_at IS NULL AND m.linked_at <= statement_timestamp()
          AND p.active AND p.status = 'ATIVO'
-         AND (p.role = 'VENDEDOR' OR (p.role = 'ADMIN' AND EXISTS (
-           SELECT 1 FROM master_internal.special_access a
-           WHERE a.profile_id = p.id AND a.access_kind = 'LEAD_SUPERVISOR' AND a.revoked_at IS NULL
-         )))
+         AND p.role IN ('ADMIN','VENDEDOR')
        FOR SHARE OF m, p`,
       [connection, String(owner)],
     );

@@ -16,7 +16,7 @@ A comparação com os 64 itens da Missão 07 usa nome, impressão digital canôn
 
 O cofre desta execução é criptografado e temporário em memória, com chave nova por execução e nenhuma persistência. Depois da listagem, o operador solicita a decisão de João sobre remoção, eventual retenção protegida separadamente autorizada e revogação, caso um procedimento oficial seja comprovado. Por desenho, queda do processo, encerramento ou expiração da espera descartam a cópia local. O roteiro não tem mecanismo de retenção entre execuções nem de revogação. Encerrar o transporte MCP e descartar o cofre local não revogam o cliente, o token ou a concessão no fornecedor.
 
-A Fase 05B.3 depende de aprovação para estudar renovação real, comportamento de rotação, falhas e retenção. A 05C depende de fonte que ofereça isolamento verificável na origem, sem acesso a mensagens ou dados de outros departamentos, com aprovação individual das ferramentas. Captação e sincronização permanecem desativadas.
+A Fase 05B.3 depende de aprovação para estudar renovação real, comportamento de rotação, falhas e retenção. A 05C depende de homologação da exclusividade por responsável e do isolamento interno dos dados, com aprovação individual das ferramentas mínimas e descarte dos dados fora do Comercial. Captação e sincronização permanecem desativadas.
 
 ## Continuidade da fase 05B.2
 
@@ -28,4 +28,8 @@ A simulação de get_subscriber reproduz os campos relevantes do esquema da Miss
 
 O estado e o histórico são atualizados juntos. O horário local de detecção fica em observed_at. occurred_at e a autoria da transferência permanecem vazios. Uma observação repetida não cria evento novo. O serviço recusa a associação quando duas demandas dividem o mesmo contato, pois o esquema não identifica de forma inequívoca o ciclo de atendimento. A comparação de versões impede sobrescrever um estado atualizado durante a consulta. Sem data de atualização da origem, o teste cobre ordenação local e não comprova a atualidade do retorno do fornecedor.
 
-A execução real de ferramentas, a captação e a sincronização continuam desativadas. Depois da verificação do cliente OAuth e da autorização supervisionada, a homologação de get_subscriber depende de autorização própria, evidência das permissões efetivas da companhia, isolamento por departamento, semântica de responsável/status, identidade do ciclo e cotas. O esquema permite receber campos pessoais além da projeção. O descarte local desses campos não comprova isolamento na origem.
+A execução real de ferramentas, a captação e a sincronização continuam desativadas. Depois da verificação do cliente OAuth e da autorização supervisionada, a homologação de get_subscriber depende de autorização própria, evidência das permissões efetivas da companhia, exclusividade por responsável e filtragem interna, semântica de responsável/status, identidade do ciclo e cotas. O esquema permite receber campos pessoais além da projeção. O descarte local desses campos não comprova isolamento na origem.
+
+## Atualização operacional da fase 20.4
+
+João Pedro confirmou a exclusividade comercial de Georgiana e dos vendedores e a inexistência de departamentos cadastrados. A prova em preparação usa ID de responsável e confirmação administrativa. O consentimento de leitura possui abrangência sobre toda a empresa. As condições de homologação e bloqueio estão em [Fase 20.4](mcp-fase-20-4.md). A confirmação de limpeza dos registros OAuth anteriores e autorização explícita para nova conexão continuam pendentes.

@@ -384,6 +384,7 @@ export class LocalMcpAuthorization {
         grant_type: 'refresh_token',
         refresh_token: operation.refresh,
       });
+      if (!renewed.refresh_token || renewed.refresh_token === operation.refresh) renewed = undefined;
     } catch {
       /* A rejeição ou resposta ambígua requer nova autorização. */
     }
@@ -404,7 +405,7 @@ export class LocalMcpAuthorization {
         refresh_id=NULL,refresh_until=NULL WHERE connection_id=$1`,
         [
           this.connectionId,
-          this.protect(renewed, renewed.refresh_token ?? operation.refresh),
+          this.protect(renewed, renewed.refresh_token!),
           renewed.expires_in,
         ],
       );

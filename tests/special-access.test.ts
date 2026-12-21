@@ -106,6 +106,7 @@ void test('somente as identidades autorizadas recebem as capacidades de cada mó
   const technical = await getSpecialCapabilities(owner, ownerSession);
   assert.deepEqual(technical, [
     'leads:read',
+    'leads:self-service',
     'technical:settings',
     'technical:integrations',
     'technical:sync',
@@ -121,16 +122,11 @@ void test('somente as identidades autorizadas recebem as capacidades de cada mó
     ['leads:read', 'leads:self-service'],
   );
   assert.deepEqual(await getSpecialCapabilities(seller), []);
-  assert.deepEqual(await getSpecialCapabilities(admin, adminSession), []);
+  assert.deepEqual(await getSpecialCapabilities(admin, adminSession), ['leads:read', 'leads:self-service']);
   assert.deepEqual(await getSpecialCapabilities(owner, supervisorSession), []);
   assert.deepEqual(await getSpecialCapabilities(owner, oldSession), []);
   assert.deepEqual(await getSpecialCapabilities(owner, ''), []);
-  await assert.rejects(
-    requireSpecialCapability(owner, 'leads:self-service', ownerSession),
-    {
-      status: 403,
-    },
-  );
+  await requireSpecialCapability(owner, 'leads:self-service', ownerSession);
   await assert.rejects(
     requireSpecialCapability(
       supervisor,
@@ -197,13 +193,14 @@ void test('console técnico consulta somente a companhia prevista e valida pagin
 
   const directory = await view('permissoes');
   assert.equal(directory.tab, 'permissoes');
-  assert.deepEqual(directory.permissions.map((row) => row.access_kind).sort(), ['LEAD_SUPERVISOR', 'TECHNICAL_OWNER']);
+  assert.deepEqual(directory.permissions.map((row) => row.access_kind).sort(), ['ADMIN', 'ADMIN', 'TECHNICAL_OWNER']);
   assert.ok(directory.permissions.every((row) => !('email' in row) && !('password_hash' in row)));
+  assert.ok(directory.permissions.filter(row => row.access_kind === 'ADMIN').every(row => row.granted_at === null));
   const mappings = await view('vinculos');
   assert.equal(mappings.tab, 'vinculos');
   assert.equal(mappings.mappings.rows.length, 3);
   assert.ok(mappings.mappings.rows.every((row) => row.company_id === '210917'));
-  assert.deepEqual(mappings.mappings.rows.map((row) => row.classification).sort(), ['FORA_OPERACAO', 'SUPERVISAO', 'VENDEDOR']);
+  assert.deepEqual(mappings.mappings.rows.map((row) => row.classification).sort(), ['SUPERVISAO', 'SUPERVISAO', 'VENDEDOR']);
 
   const first = await view('auditoria');
   const second = await view('auditoria', 'page=2');
@@ -252,6 +249,7 @@ void test('papéis da aplicação não leem a tabela privada nem alteram concess
       identity: false,
     });
   }
+  await assert.rejects(db.query("INSERT INTO master_internal.special_access(profile_id,access_kind) VALUES($1,'TECHNICAL_OWNER')",[admin.id]),{code:'23505'});
   const { rows } = await asUser(admin, (tx) =>
     tx.query<{ access: null }>(
       'SELECT master_internal.current_special_access() AS access',
@@ -347,29 +345,11 @@ void test('login técnico funciona e a recuperação comum permanece indisponív
   assert.equal((await sessionUser(logged.raw))?.id, owner.id);
 });
 
-void test('a supervisão mantém recuperação própria sem expor a identidade à gestão de outros ADMINs', async () => {
-  await assert.rejects(
-    saveMember(
-      admin,
-      {
-        name: supervisor.name,
-        email: 'alterado@fixture.test',
-        phone: supervisor.phone,
-        role: 'ADMIN',
-        status: 'ATIVO',
-        confirmed: true,
-      },
-      supervisor.id,
-    ),
-    { status: 403 },
-  );
-  await assert.rejects(
-    (await database()).query('UPDATE profiles SET email=$1 WHERE id=$2', [
-      'alterado@fixture.test',
-      supervisor.id,
-    ]),
-    { code: '42501' },
-  );
+void test('administradores comerciais têm a mesma gestão de conta e recuperação', async () => {
+  const update = {name: supervisor.name + ' atualizado', email: supervisor.email, phone: supervisor.phone, role:'ADMIN', status:'ATIVO', confirmed:true};
+  await saveMember(admin, update, supervisor.id);
+  assert.equal((await listTeam(admin)).find(row => row.id === supervisor.id)?.name, update.name);
+  await saveMember(admin, {...update, name:supervisor.name}, supervisor.id);
   await forgot({ email: supervisor.email });
   const mail = (
     await (
@@ -412,6 +392,7 @@ void test('convites comuns, login de vendedor, edição comercial e recuperaçã
       admin.id,
     ),
   );
+  await assert.rejects(createInvitation(supervisor, {...entry, role:'TECHNICAL_OWNER'}));
   const invite = await createInvitation(supervisor, entry);
   const code = new URL(invite.url).hash.slice('#token='.length);
   assert.equal(
@@ -430,7 +411,7 @@ void test('convites comuns, login de vendedor, edição comercial e recuperaçã
       (await sessionUser(invited.raw))!,
       invited.raw,
     ),
-    [],
+    ['leads:read', 'leads:self-service'],
   );
 
   await saveMember(
@@ -480,6 +461,9 @@ void test('revogar a concessão invalida sessões e mantém a proteção da iden
   assert.equal(await sessionUser(logged.raw), null);
   assert.deepEqual(await getSpecialCapabilities(owner, logged.raw), []);
   await assert.rejects(revokeSessions(supervisor, owner.id), { status: 403 });
+  const newSession = (await authenticate({email:owner.email,password})).raw;
+  assert.deepEqual(await getSpecialCapabilities(owner,newSession), ['leads:read', 'leads:self-service']);
+  await assert.rejects(requireSpecialCapability(owner,'technical:settings',newSession),{status:403});
 });
 
 void test('a fundação de leads separa demandas, mantém a integração inativa e exige sessão própria para leitura', async () => {
@@ -554,7 +538,7 @@ void test('a fundação de leads separa demandas, mantém a integração inativa
     'UPDATE master_internal.integration_connections SET source_approved_at=now(),source_approved_by=$2 WHERE id=$1',
     [connection.id,owner.id],
   );
-  for (const [profile, raw, allowed] of [
+  for (const [profile, raw] of [
     [supervisor, session, true],
     [supervisor, oldSession, false],
     [seller, session, false],
@@ -567,11 +551,11 @@ void test('a fundação de leads separa demandas, mantém a integração inativa
       assert.equal(
         (await tx.query('SELECT id FROM master_leads.commercial_leads')).rows
           .length,
-        allowed ? 2 : 0,
+        0,
       );
       assert.equal(
         (await tx.query('SELECT id FROM master_leads.lead_events')).rows.length,
-        allowed ? 1 : 0,
+        0,
       );
     });
   }

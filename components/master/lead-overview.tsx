@@ -281,8 +281,7 @@ export function LeadOverviewPanel({ overview: o }: { overview: LeadOverview }) {
         <div className="lead-section-heading">
           <h3 id="lead-queue-overview">Fila e estados atuais</h3>
           <p>
-            Último estado conhecido. Esta visão não usa o filtro de período ou
-            vendedor.
+            Somente demandas comerciais com confirmação vigente. Esta visão não usa o filtro de período ou vendedor.
           </p>
         </div>
         <Metrics

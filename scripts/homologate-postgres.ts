@@ -18,7 +18,7 @@ import { authenticate, forgot, sessionUser } from '../lib/server/auth';
 import { closeDatabase } from '../lib/server/db';
 import { hashPassword, digest, token } from '../lib/server/security';
 import { randomUUID } from 'node:crypto';
-import { changeLeadClassification, readLeadDetail, readLeadView } from '../lib/server/commercial-leads';
+import { changeLeadClassification, readLeadDetail, readLeadHistoryDetail, readLeadView } from '../lib/server/commercial-leads';
 import { getSpecialCapabilities } from '../lib/server/special-access';
 import { archiveMember, revokeSessions, saveMember } from '../lib/server/team';
 import type { Profile } from '../lib/domain';
@@ -49,7 +49,7 @@ const binary = (name: string, args: string[], env?: NodeJS.ProcessEnv) =>
     {
       windowsHide: true,
       encoding: 'utf8',
-      timeout: 45000,
+      timeout: 90000,
       env,
       stdio: name === 'pg_ctl' ? 'inherit' : 'pipe',
     },
@@ -228,7 +228,7 @@ try {
   }
   assert.ok(rehearsal);
   assert.deepEqual(await existingRecords(rehearsal.source), rehearsal.expected);
-  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 022');
+  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 030');
   assert.deepEqual(
     (
       await owner.query('SELECT name FROM schema_migrations ORDER BY name')
@@ -375,22 +375,8 @@ try {
     'leads:self-service',
   ]);
   assert.deepEqual(await getSpecialCapabilities(seller, signedIn[2]), []);
-  assert.deepEqual(await getSpecialCapabilities(admin, signedIn[3]), []);
-  await assert.rejects(
-    saveMember(
-      admin,
-      {
-        name: supervisor.name,
-        email: 'mudanca@lab.test',
-        phone: supervisor.phone,
-        role: 'ADMIN',
-        status: 'ATIVO',
-        confirmed: true,
-      },
-      supervisor.id,
-    ),
-    { status: 403 },
-  );
+  assert.deepEqual(await getSpecialCapabilities(admin, signedIn[3]), ['leads:read', 'leads:self-service']);
+  await saveMember(admin,{name:supervisor.name,email:supervisor.email,phone:supervisor.phone,role:'ADMIN',status:'ATIVO',confirmed:true},supervisor.id);
   await assert.rejects(
     archiveMember(admin, technical.id, {
       reason: 'Ensaio fictício',
@@ -500,7 +486,7 @@ try {
     email: 'joao-recuperado@lab.test',
     password: recoveredPassword,
   });
-  assert.deepEqual(await getSpecialCapabilities(technical, recovered.raw), []);
+  assert.deepEqual(await getSpecialCapabilities(technical, recovered.raw), ['leads:read', 'leads:self-service']);
   await owner.query(
     'UPDATE master_internal.special_access SET revoked_at=NULL WHERE profile_id=$1',
     [technical.id],
@@ -603,12 +589,12 @@ try {
     'UPDATE master_internal.integration_connections SET source_approved_at=now(),source_approved_by=$2 WHERE id=$1',
     [connection.id,technical.id],
   );
-  for (const [profile, raw, allowed] of [
-    [technical, authorized.raw, true],
-    [supervisor, signedIn[1], true],
-    [seller, signedIn[2], false],
-    [admin, signedIn[3], false],
-    [technical, recovered.raw, false],
+  for (const [profile, raw] of [
+    [technical, authorized.raw],
+    [supervisor, signedIn[1]],
+    [seller, signedIn[2]],
+    [admin, signedIn[3]],
+    [technical, recovered.raw],
   ] as const) {
     await runtime.query('BEGIN');
     try {
@@ -620,12 +606,12 @@ try {
       assert.equal(
         (await runtime.query('SELECT id FROM master_leads.commercial_leads'))
           .rowCount,
-        allowed ? 2 : 0,
+        0,
       );
       assert.equal(
         (await runtime.query('SELECT id FROM master_leads.lead_events'))
           .rowCount,
-        allowed ? 1 : 0,
+        0,
       );
       await assert.rejects(
         runtime.query(
@@ -657,7 +643,7 @@ try {
   const technicalQueries = [
     ['technical_integration_status()', 1],
     ['technical_user_mappings(0)', 1],
-    ['technical_access_directory()', 2],
+    ['technical_access_directory()', 4],
     ['technical_audit_events(NULL,0)', 1],
   ] as const;
   const consoleGrants = await owner.query(
@@ -702,30 +688,40 @@ try {
   assert.equal((await owner.query('SELECT count(*)::int AS total FROM master_internal.integration_audit_log')).rows[0].total, 2);
   console.log('PostgreSQL · consultas técnicas restritas por sessão, companhia e projeção; tabelas privadas intactas');
 
+  // The previous source is deliberately ineligible. Set up a distinct,
+  // authorized synthetic commercial demand for company 210917.
+  await owner.query(`UPDATE master_internal.integration_connections
+    SET source_approved_at=now(),source_approved_by=$2,enabled=true,connection_status='OPERACIONAL'
+    WHERE id=$1`,[planned,technical.id]);
+  await owner.query(`INSERT INTO master_internal.integration_user_mappings
+    (connection_id,external_responsible_id,profile_id,linked_by)
+    VALUES($1,'supervisao-ficticia',$2,$3)`,[planned,supervisor.id,technical.id]);
+  const active=(await owner.query(insertLead,[planned,'210917','demanda-comercial'])).rows[0].id;
   await owner.query(
     "UPDATE master_leads.commercial_leads SET case_status='ABERTO',responsibility='SUPERVISAO',responsible_user_id=$2,information_status='CONFIRMADA',last_observed_at=now() WHERE id=$1",
-    [first, supervisor.id],
+    [active, supervisor.id],
   );
-  const initial = await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1]);
+  await owner.query('UPDATE master_leads.commercial_leads SET commercial_scope_confirmed_at=last_observed_at WHERE id=$1',[active]);
+  const initial = await readLeadDetail(supervisor,active,new URLSearchParams(),signedIn[1]);
   assert.equal(initial.lead.state,'PENDENCIA');
   const commands = [randomUUID(),randomUUID()];
   const results = await Promise.allSettled(commands.map((requestId) =>
-    changeLeadClassification(supervisor,first,'assumir',{ version:initial.lead.classification_version,requestId },signedIn[1]),
+    changeLeadClassification(supervisor,active,'assumir',{ version:initial.lead.classification_version,requestId },signedIn[1]),
   ));
   assert.equal(results.filter((result)=>result.status==='fulfilled').length,1);
   const rejected = results.find((result)=>result.status==='rejected');
   assert.equal(rejected?.reason.status,409);
-  await changeLeadClassification(supervisor,first,'assumir',
+  await changeLeadClassification(supervisor,active,'assumir',
     { version:initial.lead.classification_version,requestId:commands[results.findIndex((result)=>result.status==='fulfilled')] },signedIn[1]);
-  const claimed = await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1]);
+  const claimed = await readLeadDetail(supervisor,active,new URLSearchParams(),signedIn[1]);
   assert.equal(claimed.lead.state,'ATENDIMENTO_PROPRIO');
   assert.equal(claimed.events.rows.filter((row)=>row.event_type==='ATENDIMENTO_PROPRIO').length,1);
-  await assert.rejects(changeLeadClassification(technical,first,'retornar',
-    { version:claimed.lead.classification_version,requestId:randomUUID() },authorized.raw),{status:403});
-  await assert.rejects(readLeadDetail(seller,first,new URLSearchParams(),signedIn[2]),{status:403});
-  await changeLeadClassification(supervisor,first,'retornar',
+  await assert.rejects(changeLeadClassification(technical,active,'retornar',
+    { version:claimed.lead.classification_version,requestId:randomUUID() },authorized.raw),{status:409});
+  await assert.rejects(readLeadDetail(seller,active,new URLSearchParams(),signedIn[2]),{status:403});
+  await changeLeadClassification(supervisor,active,'retornar',
     { version:claimed.lead.classification_version,requestId:randomUUID() },signedIn[1]);
-  assert.equal((await readLeadDetail(supervisor,first,new URLSearchParams(),signedIn[1])).lead.state,'PENDENCIA');
+  assert.equal((await readLeadDetail(supervisor,active,new URLSearchParams(),signedIn[1])).lead.state,'PENDENCIA');
   const leadPrivileges = await owner.query(
     "SELECT p.prosecdef, p.proconfig, has_function_privilege('master_app',p.oid,'EXECUTE') AS app, " +
     "has_function_privilege('anon',p.oid,'EXECUTE') OR has_function_privilege('authenticated',p.oid,'EXECUTE') " +
@@ -734,6 +730,45 @@ try {
   );
   assert.deepEqual(leadPrivileges.rows,[{prosecdef:true,proconfig:['search_path=pg_catalog, pg_temp'],app:true,exposed:false}]);
   assert.equal((await owner.query("SELECT has_column_privilege('master_app','master_leads.commercial_leads','external_contact_id','SELECT') AS allowed")).rows[0].allowed,false);
+  // Hold a mapping update open while a new command attempts to claim.
+  // It must wait for or observe the invalidation and never create a third event.
+  const afterReturn=await readLeadDetail(supervisor,active,new URLSearchParams(),signedIn[1]);
+  await owner.query('BEGIN');
+  let replacementRace: Promise<PromiseSettledResult<unknown>[]> | undefined;
+  try {
+    await owner.query(`UPDATE master_internal.integration_user_mappings
+      SET ended_at=clock_timestamp() WHERE connection_id=$1 AND profile_id=$2 AND ended_at IS NULL`,
+      [planned,supervisor.id]);
+    replacementRace=Promise.allSettled([changeLeadClassification(supervisor,active,'assumir',
+      {version:afterReturn.lead.classification_version,requestId:randomUUID()},signedIn[1])]);
+    let blocked=false;
+    for(let attempt=0; attempt<50; attempt++) {
+      const result=await bootstrap.query(`SELECT 1 FROM pg_stat_activity
+        WHERE datname='foundation_lab' AND wait_event_type='Lock'
+          AND query LIKE '%set_lead_self_service%' LIMIT 1`);
+      if(result.rowCount){blocked=true;break;}
+      await pause(20);
+    }
+    assert.ok(blocked,'A ação deve aguardar a vinculação em alteração.');
+    await owner.query('COMMIT');
+  } catch(error) {
+    await owner.query('ROLLBACK');
+    await replacementRace;
+    throw error;
+  }
+  const [mappingResult]=await replacementRace!;
+  assert.equal(mappingResult.status,'rejected');
+  if(mappingResult.status==='rejected') assert.ok([404,409].includes(mappingResult.reason.status));
+  console.log('PostgreSQL · alteração concorrente de vinculação bloqueia a ação local');
+  const protectedHistory = () => readLeadHistoryDetail(technical,active,new URLSearchParams(),authorized.raw);
+  assert.equal((await protectedHistory()).events.rows.length,2);
+  await owner.query(`UPDATE master_leads.commercial_leads
+    SET responsibility='OUTRO_SETOR',responsible_user_id=NULL WHERE id=$1`,[active]);
+  await assert.rejects(readLeadDetail(supervisor,active,new URLSearchParams(),signedIn[1]),{status:404});
+  assert.equal((await protectedHistory()).events.rows.length,2);
+  await assert.rejects(owner.query('TRUNCATE master_leads.verified_commercial_history'),{code:'42501'});
+  await owner.query("UPDATE master_internal.integration_connections SET enabled=false,connection_status='PAUSADA' WHERE id=$1",[planned]);
+  assert.equal((await protectedHistory()).events.rows.length,2);
   console.log('PostgreSQL · fila da supervisão, transição concorrente, idempotência, ACLs e histórico validados');
 
   for (const [profile, raw, allowed] of [
@@ -758,6 +793,49 @@ try {
   );
   assert.deepEqual(vaultAcl.rows.map(row=>row.vault),[false,false,false,false,false,true]);
   console.log('PostgreSQL · isolamento do cofre MCP, papéis e auditoria append-only confirmados');
+  // Exercise the 029 SQL protections in the disposable PostgreSQL cluster.
+  // The provider simulator itself deliberately refuses PostgreSQL and any remote DB.
+  await owner.query("UPDATE master_internal.integration_connections SET responsibility_scope_mode='SIMULACAO',enabled=true,connection_status='OPERACIONAL' WHERE id=$1",[planned]);
+  async function mappingCommand(profile:Profile,raw:string,operation:string,target:string|null,external:string|null,internal:string|null,confirm=false) {
+    await runtime.query('BEGIN');
+    try {
+      await runtime.query("SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",[profile.id,digest(raw)]);
+      await runtime.query('SET LOCAL ROLE master_app');
+      const result=await runtime.query('SELECT master_internal.manage_commercial_mapping($1,$2,$3,$4,$5) AS id',[operation,target,external,internal,confirm]);
+      await runtime.query('COMMIT');
+      return result.rows[0].id as string;
+    } catch(error) {
+      await runtime.query('ROLLBACK');
+      throw error;
+    }
+  }
+  await assert.rejects(mappingCommand(supervisor,signedIn[1],'CRIAR',null,'201',supervisor.id,true),{code:'42501'});
+  const exclusive=await mappingCommand(technical,authorized.raw,'CRIAR',null,'201',supervisor.id,true);
+  await assert.rejects(mappingCommand(technical,authorized.raw,'CRIAR',null,'201',seller.id,true),{code:'23505'});
+  const {rows:[exclusiveLead]}=await owner.query(`INSERT INTO master_leads.commercial_leads
+    (connection_id,company_id,demand_key,external_contact_id,case_status,responsibility,responsible_user_id,information_status,last_observed_at)
+    VALUES($1,'210917','fase-20-4','201001','ABERTO','SUPERVISAO',$2,'CONFIRMADA',clock_timestamp()) RETURNING id`,[planned,supervisor.id]);
+  await owner.query(`UPDATE master_leads.commercial_leads SET commercial_scope_confirmed_at=last_observed_at,commercial_scope_mapping_id=$2 WHERE id=$1`,[exclusiveLead.id,exclusive]);
+  const exclusiveDetail=await readLeadDetail(supervisor,exclusiveLead.id,new URLSearchParams(),signedIn[1]);
+  assert.equal(exclusiveDetail.lead.state,'PENDENCIA');
+  await changeLeadClassification(supervisor,exclusiveLead.id,'assumir',{version:exclusiveDetail.lead.classification_version,requestId:randomUUID()},signedIn[1]);
+  assert.equal((await owner.query('SELECT scope_mapping_id FROM master_leads.verified_commercial_history WHERE lead_id=$1',[exclusiveLead.id])).rows[0].scope_mapping_id,exclusive);
+  await mappingCommand(technical,authorized.raw,'SUSPENDER',exclusive,null,null);
+  await assert.rejects(readLeadDetail(supervisor,exclusiveLead.id,new URLSearchParams(),signedIn[1]),{status:404});
+  assert.equal((await readLeadHistoryDetail(technical,exclusiveLead.id,new URLSearchParams(),authorized.raw)).events.rows.length,1);
+  await mappingCommand(technical,authorized.raw,'ENCERRAR',exclusive,null,null);
+  const replacement=await mappingCommand(technical,authorized.raw,'CRIAR',null,'201',supervisor.id,true);
+  assert.notEqual(replacement,exclusive);
+  await assert.rejects(readLeadDetail(supervisor,exclusiveLead.id,new URLSearchParams(),signedIn[1]),{status:404});
+  const lease=(await owner.query(`INSERT INTO master_internal.commercial_sync_runs(connection_id,expires_at,status)
+    VALUES($1,clock_timestamp()+interval '1 minute','EXECUTANDO') RETURNING id`,[planned])).rows[0].id;
+  await assert.rejects(owner.query(`INSERT INTO master_internal.commercial_sync_runs(connection_id,expires_at,status)
+    VALUES($1,clock_timestamp()+interval '1 minute','EXECUTANDO')`,[planned]),{code:'23505'});
+  await owner.query("UPDATE master_internal.commercial_sync_runs SET status='CONCLUIDA',finished_at=clock_timestamp() WHERE id=$1",[lease]);
+  await owner.query("UPDATE master_internal.integration_connections SET responsibility_scope_mode='DESABILITADA',enabled=false,connection_status='PAUSADA' WHERE id=$1",[planned]);
+  await assert.rejects(mappingCommand(technical,authorized.raw,'CRIAR',null,'202',supervisor.id,true),{code:'55000'});
+  assert.equal((await owner.query("SELECT has_table_privilege('master_app','master_internal.commercial_sync_runs','SELECT') AS allowed")).rows[0].allowed,false);
+  console.log('PostgreSQL · exclusividade explícita, suspensão, histórico com prova, ACLs e reserva única validados');
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));

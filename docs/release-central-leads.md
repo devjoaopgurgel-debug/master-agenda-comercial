@@ -1,5 +1,7 @@
 # Release da Central de Leads e Configurações do Sistema
 
+**Roteiro histórico da release 129dd21.** Após a migration 030, a supervisão comercial é derivada do papel ADMIN. O registro legado LEAD_SUPERVISOR não é uma concessão a ser criada para futuros administradores. Consultar a documentação de continuidade antes de preparar outra release.
+
 ## Antes da publicação
 
 O candidato parte de `main` em `ce51fd9`. A release exige aprovação consolidada antes do backup de produção, de mudanças no Supabase ou da publicação Git. Para aprovação, registrar o SHA completo do candidato e conferir novamente `origin/main`, o deploy atual e o vínculo entre o domínio oficial, o projeto da Vercel e o projeto Supabase. Uma mudança de base exige revalidar o candidato.

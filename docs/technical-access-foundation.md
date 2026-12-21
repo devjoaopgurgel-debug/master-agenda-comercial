@@ -1,5 +1,7 @@
 # Acesso técnico e supervisão comercial
 
+**Atualização 030:** as regras abaixo descrevem a fundação histórica da migration 018. A supervisão comercial passou a ser inerente ao ADMIN ativo e autenticado. A proteção individual permanece exclusiva do proprietário técnico, inclusive quando seu acesso técnico é revogado. As concessões legadas de supervisão são preservadas como registros históricos.
+
 A migration 018 cria uma tabela privada de concessões, inicialmente vazia. O vínculo usa o UUID interno e só produz capacidades para contas ADMIN ativas. O papel ADMIN, por si só, mantém as permissões comerciais existentes. Uma concessão ou revogação invalida sessões e tokens pendentes de recuperação da conta afetada.
 
 O papel `master_app` consulta a modalidade apenas quando o UUID e a sessão vigente correspondem. O backend calcula o hash do cookie e o define apenas na transação da consulta. O papel sem login `master_identity_runtime` fornece ao login de execução do backend as duas verificações internas de identidade protegida. Esse papel não acessa a tabela de concessões. Configurar sua associação separadamente na homologação. A administração comum não pode gerenciar contas com acesso especial. A recuperação habitual da supervisão continua funcionando pelo e-mail protegido. A conta técnica mantém a proteção mesmo depois de perder o acesso e não recebe recuperação por e-mail pelo fluxo comum.

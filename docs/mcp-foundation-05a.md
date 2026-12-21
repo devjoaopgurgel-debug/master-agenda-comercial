@@ -21,7 +21,11 @@ Para produção, gerar chaves independentes por ambiente, guardar o chaveiro em 
 ## Próximas homologações
 
 - **05B** exige aprovação para registrar a identidade da aplicação, verificar metadados de emissor e endpoints, homologar URI de retorno HTTPS, evidência verificável de companhia e Somente leitura, renovação, cancelamento e revogação. Repetir descoberta controlada antes de aprovar qualquer execução. A homologação deve operar apenas no escopo autorizado.
-- **05C** exige isolamento verificável na origem, fonte comercial com dados mínimos, aprovação individual de ferramentas e schemas, regras de auditoria, procedimento de incidentes, retenção, rotação e aprovação explícita do mecanismo de sincronização. O limite técnico provisório de 24 horas da Central de Leads permanece pendente.
+- **05C** exige homologação da exclusividade comercial por ID, filtro interno de dados mínimos, aprovação individual de ferramentas e schemas, auditoria, procedimento de incidentes, retenção, rotação e aprovação explícita da sincronização. A validade provisória atual da observação comercial é de cinco minutos.
 - **Infraestrutura** prevê funções Node em Vercel e PostgreSQL persistente com papéis distintos e conexões limitadas. A situação atual cabe no banco existente. As operações devem caber em invocações limitadas, sem sessões HTTP permanentes. Não há cron, cobrança adicional contratada ou definição de frequência. Em etapa posterior, custos possíveis incluem requisições do fornecedor, invocações e tráfego de funções, armazenamento e retenção do PostgreSQL, agendamento e um cofre gerenciado se a política exigir. Revisar plano e uso medido antes de contratar.
 
 Referências: [OAuth Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html), [PKCE](https://www.rfc-editor.org/rfc/rfc7636.html), [limites de funções da Vercel](https://vercel.com/docs/functions/limitations).
+
+## Continuidade posterior · fase 20.4
+
+A renovação simulada agora exige que o refresh token recebido seja presente e diferente do anterior. Resultado ambíguo requer nova autorização. O consentimento real abrange toda a companhia e a nova estratégia de exclusividade por responsável permanece restrita à simulação, conforme [runbook 20.4](mcp-fase-20-4.md). Nenhum novo registro ou autorização foi solicitado.

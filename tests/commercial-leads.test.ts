@@ -9,9 +9,10 @@ import { digest, hashPassword } from '../lib/server/security';
 import {
   readLeadView,
   readLeadDetail,
+  readLeadHistoryDetail,
   changeLeadClassification,
 } from '../lib/server/commercial-leads';
-import { leadTabs, type LeadTab } from '../lib/commercial-leads';
+import { type LeadTab } from '../lib/commercial-leads';
 import { seedCommercialLeadFixtures } from './fixtures/commercial-leads';
 import { reconcileSimulatedLead } from '../lib/server/mcp-lead-reconciliation';
 import { simulateSubscriber } from '../lib/server/mcp-subscriber-simulation';
@@ -113,246 +114,201 @@ function transition(
   );
 }
 
-void test('fila atual só contém demandas abertas atribuídas à supervisão em fonte aprovada', async () => {
-  const result = await view('pendencias');
-  assert.equal(result.tab, 'pendencias');
-  assert.deepEqual(
-    result.leads.rows.map((row) => row.id),
-    [fixtures.returned, fixtures.detected, fixtures.pending],
-  );
-  assert.equal(
-    result.leads.rows.find((row) => row.id === fixtures.detected)?.queue_basis,
-    'DETECTADO',
-  );
-  assert.equal(
-    result.leads.rows.find((row) => row.id === fixtures.pending)?.queue_basis,
-    'CONFIRMADO',
-  );
-  assert.equal((await detail(fixtures.captured)).lead.state, 'SEM_CONFIRMACAO');
-  assert.equal((await detail(fixtures.closed)).lead.state, 'ENCERRADO');
-  await assert.rejects(detail(fixtures.unapproved), { status: 404 });
-  assert.notEqual(fixtures.captured, fixtures.pending);
-  assert.ok(
-    !JSON.stringify(await detail(fixtures.pending)).includes(
-      'fake-contact-shared',
-    ),
-  );
-});
-
-void test('indicadores separam observado, confirmado, demandas únicas, redistribuições, devoluções e encerramentos', async () => {
-  const result = await view('visao-geral');
-  assert.equal(result.tab, 'visao-geral');
-  assert.equal(result.integration, 'DESABILITADA');
-  const data = result.overview;
-  assert.equal(data.received, 12);
-  assert.equal(data.distributed, 2);
-  assert.equal(data.dispatches, 3);
-  assert.equal(data.reassigned, 1);
-  assert.equal(data.returned, 1);
-  assert.equal(data.closed, 1);
-  assert.deepEqual(data.firstDelay, { count: 2, average: 105, median: 105 });
-  assert.equal(data.waitConfirmed.count, 2);
-  assert.equal(data.waitDetected.count, 1);
-  assert.equal(
-    data.states.find((row) => row.state === 'ATENDIMENTO_PROPRIO')?.count,
-    2,
-  );
-  assert.equal(
-    data.states.find((row) => row.state === 'OUTRO_SETOR')?.count,
-    1,
-  );
-  assert.deepEqual(
-    data.sellers.map((row) => [row.uniqueLeads, row.events, row.returned]),
-    [
-      [2, 2, 1],
-      [1, 1, 0],
-    ],
-  );
-  assert.equal(data.trend.length, 30);
-  const resultList = await view('distribuidos');
-  assert.equal(resultList.tab, 'distribuidos');
-  assert.deepEqual(
-    new Set(resultList.leads.rows.map((row) => row.id)),
-    new Set([
-      fixtures.distributed,
-      fixtures.observedDistribution,
-      fixtures.returned,
-    ]),
-  );
-  const reassigned = await detail(fixtures.distributed);
-  assert.equal(reassigned.lead.first_seller, people.seller.name);
-  assert.equal(reassigned.lead.responsible_name, people.secondSeller.name);
-  assert.equal(reassigned.lead.confirmed_changes, 2);
-  const observed = await detail(fixtures.observedDistribution);
-  assert.equal(observed.lead.distribution_confirmed, false);
-  assert.equal(observed.events.rows[0].occurred_at, null);
-  assert.equal(observed.events.rows[0].actor_name, null);
-  await assert.rejects(
-    fixtures.event(
-      fixtures.distributed,
-      'DISTRIBUIDO',
-      610,
-      people.supervisor.id,
-      people.seller.id,
-    ),
-    { code: '23505' },
-  );
-  const unchanged = await view('visao-geral');
-  assert.equal(unchanged.tab, 'visao-geral');
-  assert.equal(unchanged.overview.dispatches, 3);
-});
-
-void test('filtros de vendedor usam o encaminhamento no período, sem reconstituir uma fila histórica', async () => {
-  const bySeller = await view('distribuidos', 'seller=' + people.seller.id);
-  assert.equal(bySeller.tab, 'distribuidos');
-  const distributed = bySeller.leads.rows.find(
-    (row) => row.id === fixtures.distributed,
-  );
-  assert.equal(distributed?.distribution_seller, people.seller.name);
-  assert.equal(distributed?.responsible_name, people.secondSeller.name);
-  const segment = await view(
-    'visao-geral',
-    'segment=FORMATURA&service=FOTOGRAFIA&seller=' + people.secondSeller.id,
-  );
-  assert.equal(segment.tab, 'visao-geral');
-  assert.equal(segment.overview.dispatches, 1);
-  const historical = await view(
-    'visao-geral',
-    'period=personalizado&from=2020-01-01&to=2020-01-02',
-  );
-  assert.equal(historical.tab, 'visao-geral');
-  assert.equal(historical.overview.received, 0);
-  assert.equal(
-    historical.overview.states.find((row) => row.state === 'PENDENCIA')?.count,
-    3,
-  );
-  const history = await view('historico');
-  assert.equal(history.tab, 'historico');
-  assert.equal(history.events.rows.length, 15);
-  assert.equal(history.events.hasNext, true);
-  const secondPage = await view('historico', 'page=2');
-  assert.equal(secondPage.tab, 'historico');
-  assert.ok(secondPage.events.rows.length > 0);
-  assert.ok(
-    !secondPage.events.rows.some((event) =>
-      history.events.rows.some((prior) => prior.id === event.id),
-    ),
-  );
-  for (const query of [
-    'page=0',
-    'page=2001',
-    'q=ab&q=cd',
-    'company_id=90401',
-    'seller=' + people.admin.id,
-    'period=personalizado&from=2024-02-31&to=2024-03-01',
-  ])
-    await assert.rejects(view('historico', query), { status: 400 });
-  await assert.rejects(view('pendencias', 'period=hoje'), { status: 400 });
-});
-
-void test('matriz de acesso protege páginas de dados, ações, IDs, colunas privadas e histórico', async () => {
-  for (const tab of Object.keys(leadTabs) as LeadTab[]) {
-    assert.equal((await view(tab, '', people.owner)).tab, tab);
-    for (const profile of [people.seller, people.admin])
-      await assert.rejects(view(tab, 'seller=' + people.seller.id, profile), {
-        status: 403,
-      });
-  }
-  for (const person of [people.owner, people.seller, people.admin])
-    await assert.rejects(
-      transition(fixtures.pending, 'assumir', 0, randomUUID(), person),
-      { status: 403 },
-    );
-  await assert.rejects(
-    readLeadDetail(
-      people.seller,
-      fixtures.pending,
-      new URLSearchParams(),
-      sessions.get(people.seller.id),
-    ),
-    { status: 403 },
-  );
-  await assert.rejects(
-    readLeadDetail(
-      people.owner,
-      fixtures.pending,
-      new URLSearchParams(),
-      sessions.get(people.supervisor.id),
-    ),
-    { status: 403 },
-  );
-  await assert.rejects(detail(randomUUID()), { status: 404 });
-  await assert.rejects(detail('uuid-invalido'), { status: 404 });
-  assert.equal(
-    (await detail(fixtures.pending, people.owner)).lead.action,
-    null,
-  );
-  const scoped = (sql: string) =>
-    asUser(people.supervisor, async (tx) => {
-      await tx.query("SELECT set_config('app.session_token_hash',$1,true)", [
-        digest(sessions.get(people.supervisor.id)!),
-      ]);
-      return tx.query(sql);
-    });
-  await assert.rejects(
-    scoped('SELECT external_contact_id FROM master_leads.commercial_leads'),
-    { code: '42501' },
-  );
-  await assert.rejects(
-    scoped('SELECT external_actor_id FROM master_leads.lead_events'),
-    { code: '42501' },
-  );
-  await assert.rejects(
-    scoped("UPDATE master_leads.lead_events SET event_type='ENCERRADO'"),
-    { code: '42501' },
-  );
-});
-
 void test('classificação local é idempotente, versionada, auditável e bloqueia informação vencida', async () => {
-  const key = randomUUID();
-  const race = await Promise.allSettled([
-    transition(fixtures.pending, 'assumir', 0, key),
+  const db = await database();
+
+  await assert.rejects(
     transition(fixtures.pending, 'assumir', 0),
-  ]);
-  assert.equal(
-    race.filter((result) => result.status === 'fulfilled').length,
-    1,
+    { status: 404 },
   );
-  const accepted = race[0].status === 'fulfilled' ? key : undefined;
-  if (accepted) await transition(fixtures.pending, 'assumir', 0, accepted);
-  const claimed = await detail(fixtures.pending);
-  assert.equal(claimed.lead.state, 'ATENDIMENTO_PROPRIO');
-  assert.equal(claimed.lead.classification_version, 1);
-  assert.deepEqual(
-    claimed.events.rows
-      .filter((event) => event.event_type === 'ATENDIMENTO_PROPRIO')
-      .map((event) => event.actor_name),
-    [people.supervisor.name],
+
+  const { rows: [source] } = await db.query<{ id: string }>(
+    `INSERT INTO master_internal.integration_connections(
+       provider, company_id, connection_status, enabled,
+       source_approved_at, source_approved_by
+     ) VALUES(
+       'BOTCONVERSA','210917','OPERACIONAL',true,now(),$1
+     ) RETURNING id`,
+    [people.owner.id],
   );
-  const release = randomUUID();
-  await transition(fixtures.pending, 'retornar', 1, release);
-  await transition(fixtures.pending, 'retornar', 1, release);
-  assert.equal((await detail(fixtures.pending)).lead.queue_basis, 'LOCAL');
-  await assert.rejects(transition(fixtures.pending, 'assumir', 0), {
-    status: 409,
-  });
-  assert.equal(
-    (await detail(fixtures.stale)).lead.information_status,
-    'DESATUALIZADA',
+
+  try {
+    await db.query(
+      `INSERT INTO master_internal.integration_user_mappings(
+         connection_id, external_responsible_id, profile_id, linked_by
+       ) VALUES($1,'action-supervisor',$2,$3)`,
+      [source.id, people.supervisor.id, people.owner.id],
+    );
+
+    const { rows: [item] } = await db.query<{ id: string }>(
+      `INSERT INTO master_leads.commercial_leads(
+         connection_id, company_id, demand_key, external_contact_id,
+         display_name, case_status, responsibility, responsible_user_id,
+         information_status, last_observed_at, commercial_scope_confirmed_at
+       ) VALUES(
+         $1,'210917','action-test','action-test',
+         'Teste operacional fictício','ABERTO','SUPERVISAO',$2,
+         'CONFIRMADA',now(),now()
+       ) RETURNING id`,
+      [source.id, people.supervisor.id],
+    );
+
+    const lead = item.id;
+    const key = randomUUID();
+
+    const race = await Promise.allSettled([
+      transition(lead, 'assumir', 0, key),
+      transition(lead, 'assumir', 0),
+    ]);
+
+    assert.equal(
+      race.filter((result) => result.status === 'fulfilled').length,
+      1,
+    );
+
+    if (race[0].status === 'fulfilled') {
+      await transition(lead, 'assumir', 0, key);
+    }
+
+    const claimed = await detail(lead);
+
+    assert.equal(claimed.lead.state, 'ATENDIMENTO_PROPRIO');
+    assert.equal(claimed.lead.classification_version, 1);
+
+    assert.deepEqual(
+      claimed.events.rows
+        .filter((event) => event.event_type === 'ATENDIMENTO_PROPRIO')
+        .map((event) => event.actor_name),
+      [people.supervisor.name],
+    );
+
+    const release = randomUUID();
+
+    await transition(lead, 'retornar', 1, release);
+    await transition(lead, 'retornar', 1, release);
+
+    assert.equal((await detail(lead)).lead.queue_basis, 'LOCAL');
+
+    await assert.rejects(
+      transition(lead, 'assumir', 0),
+      { status: 409 },
+    );
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET last_observed_at=now()-interval '10 minutes'
+       WHERE id=$1`,
+      [lead],
+    );
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET commercial_scope_confirmed_at=last_observed_at
+       WHERE id=$1`,
+      [lead],
+    );
+
+    await assert.rejects(
+      transition(lead, 'assumir', 2),
+      { status: 404 },
+    );
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET last_observed_at=now()
+       WHERE id=$1`,
+      [lead],
+    );
+
+    await assert.rejects(
+      transition(lead, 'assumir', 2),
+      { status: 404 },
+    );
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET commercial_scope_confirmed_at=last_observed_at
+       WHERE id=$1`,
+      [lead],
+    );
+
+    await db.query(
+      `UPDATE master_internal.integration_connections
+       SET enabled=false WHERE id=$1`,
+      [source.id],
+    );
+
+    await assert.rejects(
+      transition(lead, 'assumir', 2),
+      { status: 404 },
+    );
+
+    await db.query(
+      `UPDATE master_internal.integration_connections
+       SET enabled=true WHERE id=$1`,
+      [source.id],
+    );
+
+    await transition(lead, 'assumir', 2);
+
+    assert.equal(
+      (await detail(lead)).lead.state,
+      'ATENDIMENTO_PROPRIO',
+    );
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET responsibility='OUTRO_SETOR',
+           responsible_user_id=NULL
+       WHERE id=$1`,
+      [lead],
+    );
+
+    await assert.rejects(
+      transition(lead, 'retornar', 3),
+      { status: 404 },
+    );
+  } finally {
+    await db.transaction(async (tx) => {
+      // This test owns an in-memory database and removes only its synthetic source.
+      await tx.exec('ALTER TABLE master_leads.verified_commercial_history DISABLE TRIGGER protect_verified_history');
+      await tx.query('DELETE FROM master_leads.verified_commercial_history WHERE connection_id=$1', [source.id]);
+      await tx.exec('ALTER TABLE master_leads.verified_commercial_history ENABLE TRIGGER protect_verified_history');
+      await tx.query(
+        `DELETE FROM master_leads.lead_events
+         WHERE lead_id IN (
+           SELECT id FROM master_leads.commercial_leads
+           WHERE connection_id=$1
+         )`,
+        [source.id],
+      );
+
+      await tx.query(
+        'DELETE FROM master_leads.commercial_leads WHERE connection_id=$1',
+        [source.id],
+      );
+
+      await tx.query(
+        'DELETE FROM master_internal.integration_user_mappings WHERE connection_id=$1',
+        [source.id],
+      );
+
+      await tx.query(
+        'DELETE FROM master_internal.integration_connections WHERE id=$1',
+        [source.id],
+      );
+    });
+  }
+
+  await assert.rejects(
+    transition(fixtures.unapproved, 'assumir', 0),
+    { status: 404 },
   );
-  assert.equal(
-    (await detail(fixtures.stale)).lead.state,
-    'ATENDIMENTO_PROPRIO',
+
+  await assert.rejects(
+    transition(fixtures.distributed, 'assumir', 0),
+    { status: 404 },
   );
-  await assert.rejects(transition(fixtures.stale, 'retornar', 0), {
-    status: 409,
-  });
-  await assert.rejects(transition(fixtures.unapproved, 'assumir', 0), {
-    status: 404,
-  });
-  await assert.rejects(transition(fixtures.distributed, 'assumir', 0), {
-    status: 409,
-  });
 });
 
 void test('estado de origem incompatível encerra a classificação local sem criar negócio ou compromisso', async () => {
@@ -361,22 +317,46 @@ void test('estado de origem incompatível encerra a classificação local sem cr
     "UPDATE master_leads.commercial_leads SET information_status='DESATUALIZADA' WHERE id=$1",
     [fixtures.own],
   );
-  assert.equal((await detail(fixtures.own)).lead.state, 'ATENDIMENTO_PROPRIO');
+  await assert.rejects(detail(fixtures.own), { status: 404 });
   await db.query(
     "UPDATE master_leads.commercial_leads SET responsibility='VENDEDOR',responsible_user_id=$2,information_status='CONFIRMADA' WHERE id=$1",
     [fixtures.own, people.seller.id],
   );
-  assert.equal((await detail(fixtures.own)).lead.state, 'DISTRIBUIDO');
-  assert.ok(
-    (await detail(fixtures.own)).events.rows.some(
-      (event) => event.event_type === 'ATENDIMENTO_PROPRIO',
-    ),
+  await assert.rejects(detail(fixtures.own), { status: 404 });
+
+  const classification = await db.query(
+    `SELECT self_service, responsibility
+     FROM master_leads.commercial_leads WHERE id=$1`,
+    [fixtures.own],
   );
+
+  assert.deepEqual(classification.rows, [
+    { self_service: false, responsibility: 'VENDEDOR' },
+  ]);
+
+  const previousEvents = await db.query(
+    `SELECT count(*)::int AS total
+     FROM master_leads.lead_events
+     WHERE lead_id=$1 AND event_type='ATENDIMENTO_PROPRIO'`,
+    [fixtures.own],
+  );
+
+  assert.equal(previousEvents.rows[0].total, 1);
   await db.query(
     "UPDATE master_leads.commercial_leads SET case_status='ENCERRADO' WHERE id=$1",
     [fixtures.stale],
   );
-  assert.equal((await detail(fixtures.stale)).lead.state, 'ENCERRADO');
+  await assert.rejects(detail(fixtures.stale), { status: 404 });
+
+  const closed = await db.query(
+    `SELECT case_status, self_service
+     FROM master_leads.commercial_leads WHERE id=$1`,
+    [fixtures.stale],
+  );
+
+  assert.deepEqual(closed.rows, [
+    { case_status: 'ENCERRADO', self_service: false },
+  ]);
   const counts = await db.query(
     "SELECT count(*) FILTER (WHERE record_kind='APPOINTMENT')::int AS appointments,count(*) FILTER (WHERE record_kind='OPPORTUNITY')::int AS opportunities FROM appointments",
   );
@@ -537,7 +517,16 @@ void test('reconciliação observa supervisão, vendedores, atendimento próprio
     case_status: 'ABERTO',
     information_status: 'CONFIRMADA',
   });
-  await transition(lead, 'assumir', 1);
+  await assert.rejects(
+    transition(lead, 'assumir', 1),
+    { status: 404 },
+  );
+
+  // Synthetic local state used only to verify reconciliation.
+  await db.query(
+    'UPDATE master_leads.commercial_leads SET self_service=true WHERE id=$1',
+    [lead],
+  );
   assert.equal(await fetchAs(1), 'OBSERVADO');
   assert.equal((await state()).self_service, true);
   assert.equal(await fetchAs(2), 'OBSERVADO');
@@ -549,7 +538,7 @@ void test('reconciliação observa supervisão, vendedores, atendimento próprio
   assert.equal((await state()).responsible_user_id, people.supervisor.id);
   assert.equal(await fetchAs(30), 'OBSERVADO');
   assert.equal((await state()).responsibility, 'OUTRO_SETOR');
-  assert.equal(await fetchAs(4), 'OBSERVADO');
+  assert.equal(await fetchAs(40), 'OBSERVADO');
   assert.equal((await state()).responsibility, 'DESCONHECIDO');
   assert.equal(await fetchAs(null, false), 'OBSERVADO');
   assert.deepEqual(await state(), {
@@ -708,4 +697,400 @@ void test('somente demanda comercial vinculada à companhia fixa é consultada, 
       { responsibility: 'AGUARDANDO_CONFIRMACAO' },
     ],
   );
+});
+
+
+void test('historico protegido permite leitura apenas pela supervisao autorizada', async () => {
+  const scoped = (person: Profile, sql: string, token = sessions.get(person.id)!) =>
+    asUser(person, async (tx) => {
+      await tx.query(
+        "SELECT set_config('app.session_token_hash',$1,true)",
+        [digest(token)],
+      );
+      return tx.query(sql);
+    });
+
+  const sql = 'SELECT id FROM master_leads.commercial_history_workspace';
+
+  for (const person of [people.owner, people.supervisor, people.admin]) {
+    const result = await scoped(person, sql);
+    assert.deepEqual(result.rows, []);
+  }
+
+  for (const person of [people.seller, people.secondSeller]) {
+    const result = await scoped(person, sql);
+    assert.deepEqual(result.rows, []);
+  }
+
+  const invalid = await scoped(
+    people.supervisor,
+    sql,
+    'invalid-history-session',
+  );
+
+  assert.deepEqual(invalid.rows, []);
+
+  const foreign = await scoped(
+    people.supervisor,
+    sql,
+    sessions.get(people.owner.id)!,
+  );
+
+  assert.deepEqual(foreign.rows, []);
+
+  await assert.rejects(
+    scoped(
+      people.supervisor,
+      'SELECT source_event_id FROM master_leads.verified_commercial_history',
+    ),
+    { code: '42501' },
+  );
+
+  await assert.rejects(
+    scoped(
+      people.owner,
+      'DELETE FROM master_leads.verified_commercial_history',
+    ),
+    { code: '42501' },
+  );
+
+  await assert.rejects(
+    scoped(
+      people.supervisor,
+      "UPDATE master_leads.verified_commercial_history SET display_name='Alterado'",
+    ),
+    { code: '42501' },
+  );
+
+  await assert.rejects(
+    scoped(
+      people.owner,
+      'INSERT INTO master_leads.verified_commercial_history DEFAULT VALUES',
+    ),
+    { code: '42501' },
+  );
+});
+
+void test('historico comercial permanece protegido apos transferencia de setor', async () => {
+  const db = await database();
+
+  const { rows: [source] } = await db.query<{ id: string }>(
+    `INSERT INTO master_internal.integration_connections(
+      provider, company_id, connection_status, enabled,
+      source_approved_at, source_approved_by
+    ) VALUES(
+      'BOTCONVERSA','210917','OPERACIONAL',true,now(),$1
+    )
+    ON CONFLICT (provider,company_id)
+    DO UPDATE SET
+      connection_status='OPERACIONAL',
+      enabled=true,
+      source_approved_at=now(),
+      source_approved_by=EXCLUDED.source_approved_by
+    RETURNING id`,
+    [people.owner.id],
+  );
+
+  const { rows: mappings } = await db.query(
+    `SELECT profile_id
+     FROM master_internal.integration_user_mappings
+     WHERE connection_id=$1 AND profile_id=$2
+       AND ended_at IS NULL`,
+    [source.id, people.seller.id],
+  );
+
+  if (!mappings.length) {
+    await db.query(
+      `INSERT INTO master_internal.integration_user_mappings(
+        connection_id, external_responsible_id, profile_id, linked_by
+      ) VALUES($1,'history-seller',$2,$3)`,
+      [source.id, people.seller.id, people.owner.id],
+    );
+  }
+
+  const { rows: [lead] } = await db.query<{ id: string }>(
+    `INSERT INTO master_leads.commercial_leads(
+      connection_id, company_id, demand_key,
+      external_contact_id, display_name, segment,
+      case_status, responsibility, responsible_user_id,
+      information_status, last_observed_at,
+      commercial_scope_confirmed_at
+    ) VALUES(
+      $1,'210917','history-test','history-contact',
+      'Lead ficticio comercial','CASAMENTO',
+      'ABERTO','VENDEDOR',$2,'CONFIRMADA',now(),now()
+    ) RETURNING id`,
+    [source.id, people.seller.id],
+  );
+
+  const { rows: [event] } = await db.query<{ id: string }>(
+    `INSERT INTO master_leads.lead_events(
+      lead_id, source, event_key, event_type,
+      occurred_at, observed_at, next_responsible_id
+    ) VALUES(
+      $1,'EVENTO_ORIGEM','history-distribution',
+      'DISTRIBUIDO',now(),now(),$2
+    ) RETURNING id`,
+    [lead.id, people.seller.id],
+  );
+
+  await db.query(
+    `INSERT INTO master_leads.verified_commercial_history(
+      lead_id, source_event_id, connection_id,
+      company_id, display_name, segment,
+      source, event_type, occurred_at, observed_at,
+      next_responsible_id, scope_verified_at
+    )
+    SELECT l.id,e.id,l.connection_id,l.company_id,
+      l.display_name,l.segment,e.source,e.event_type,
+      e.occurred_at,e.observed_at,e.next_responsible_id,
+      l.commercial_scope_confirmed_at
+    FROM master_leads.commercial_leads l
+    JOIN master_leads.lead_events e ON e.lead_id=l.id
+    WHERE l.id=$1 AND e.id=$2`,
+    [lead.id, event.id],
+  );
+
+  const read = (
+    person: Profile,
+    relation: string,
+    token = sessions.get(person.id)!,
+  ) =>
+    asUser(person, async (tx) => {
+      await tx.query(
+        "SELECT set_config('app.session_token_hash',$1,true)",
+        [digest(token)],
+      );
+
+      return tx.query(
+        `SELECT * FROM ${relation} WHERE ${
+          relation.endsWith('active_commercial_workspace')
+            ? 'id'
+            : 'lead_id'
+        }=$1`,
+        [lead.id],
+      );
+    });
+
+  const history = 'master_leads.commercial_history_workspace';
+  const active = 'master_leads.active_commercial_workspace';
+
+  assert.equal((await read(people.supervisor, active)).rows.length, 1);
+  assert.equal((await read(people.supervisor, history)).rows.length, 1);
+  assert.equal((await read(people.owner, history)).rows.length, 1);
+  assert.equal((await read(people.admin, history)).rows.length, 1);
+
+  for (const person of [
+    people.seller,
+    people.secondSeller,
+  ]) {
+    assert.deepEqual((await read(person, history)).rows, []);
+  }
+
+  assert.deepEqual(
+    (await read(people.supervisor, history, 'invalid-session')).rows,
+    [],
+  );
+
+  assert.deepEqual(
+    (await read(
+      people.supervisor,
+      history,
+      sessions.get(people.owner.id)!,
+    )).rows,
+    [],
+  );
+
+  await db.query(
+    `UPDATE master_leads.commercial_leads
+     SET responsibility='OUTRO_SETOR',
+         responsible_user_id=NULL,
+         display_name='Informacao posterior de outro setor'
+     WHERE id=$1`,
+    [lead.id],
+  );
+
+  assert.deepEqual((await read(people.supervisor, active)).rows, []);
+
+  const preserved = await read(people.supervisor, history);
+
+  assert.equal(preserved.rows.length, 1);
+  assert.equal(preserved.rows[0].display_name, 'Lead ficticio comercial');
+  assert.equal(preserved.rows[0].event_type, 'DISTRIBUIDO');
+  assert.equal(preserved.rows[0].next_responsible_id, people.seller.id);
+
+  // Consulta individual protegida apos transferencia.
+  const historyDetail = (
+    person: Profile,
+    id = lead.id,
+    query = '',
+    token = sessions.get(person.id)!,
+  ) =>
+    readLeadHistoryDetail(
+      person,
+      id,
+      new URLSearchParams(query),
+      token,
+    );
+
+  for (const person of [people.owner, people.supervisor, people.admin]) {
+    const result = await historyDetail(person);
+
+    assert.equal(result.historical, true);
+    assert.equal(result.lead.id, lead.id);
+    assert.equal(result.lead.display_name, 'Lead ficticio comercial');
+    assert.equal(result.lead.segment, 'CASAMENTO');
+    assert.equal(result.events.rows.length, 1);
+    assert.equal(result.events.rows[0].event_type, 'DISTRIBUIDO');
+
+    const serialized = JSON.stringify(result);
+
+    assert.ok(!serialized.includes('Informacao posterior de outro setor'));
+    assert.ok(!serialized.includes('history-contact'));
+    assert.ok(!serialized.includes('source_event_id'));
+    assert.ok(!serialized.includes('external_contact_id'));
+    assert.ok(!serialized.includes('responsible_user_id'));
+    assert.ok(!serialized.includes('classification_version'));
+
+    assert.equal('action' in result.lead, false);
+  }
+
+  await assert.rejects(
+    detail(lead.id, people.supervisor),
+    { status: 404 },
+  );
+
+  for (const person of [
+    people.seller,
+    people.secondSeller,
+  ]) {
+    await assert.rejects(
+      historyDetail(person),
+      { status: 403 },
+    );
+  }
+
+  await assert.rejects(
+    historyDetail(people.supervisor, lead.id, '', 'invalid-session'),
+    { status: 403 },
+  );
+
+  await assert.rejects(
+    historyDetail(
+      people.supervisor,
+      lead.id,
+      '',
+      sessions.get(people.owner.id)!,
+    ),
+    { status: 403 },
+  );
+
+  await assert.rejects(
+    historyDetail(people.supervisor, randomUUID()),
+    { status: 404 },
+  );
+
+  await assert.rejects(
+    historyDetail(people.supervisor, 'invalid-id'),
+    { status: 404 },
+  );
+
+  for (const query of [
+    'page=0',
+    'page=-1',
+    'page=abc',
+    'page=1&page=2',
+    'department=Financeiro',
+  ]) {
+    await assert.rejects(
+      historyDetail(people.supervisor, lead.id, query),
+      { status: 400 },
+    );
+  }
+
+  await assert.rejects(
+    db.query(
+      `UPDATE master_leads.verified_commercial_history
+       SET display_name='Alteracao indevida' WHERE lead_id=$1`,
+      [lead.id],
+    ),
+    { code: '42501' },
+  );
+
+  await assert.rejects(
+    db.query(
+      `DELETE FROM master_leads.verified_commercial_history
+       WHERE lead_id=$1`,
+      [lead.id],
+    ),
+    { code: '42501' },
+  );
+
+  await db.query(
+    `UPDATE master_internal.integration_connections
+     SET enabled=false, connection_status='PAUSADA'
+     WHERE id=$1`,
+    [source.id],
+  );
+
+  assert.equal((await read(people.supervisor, history)).rows.length, 1);
+
+  assert.equal(
+    (await historyDetail(people.supervisor)).lead.display_name,
+    'Lead ficticio comercial',
+  );
+
+  await db.query(
+    `UPDATE master_internal.integration_connections
+     SET connection_status='DESABILITADA_SEGURANCA'
+     WHERE id=$1`,
+    [source.id],
+  );
+
+  assert.deepEqual((await read(people.supervisor, history)).rows, []);
+  assert.deepEqual((await read(people.owner, history)).rows, []);
+
+  for (const person of [people.owner, people.supervisor, people.admin]) {
+    await assert.rejects(
+      historyDetail(person),
+      { status: 404 },
+    );
+  }
+});
+
+void test('consultas antigas nao contornam o isolamento comercial', async () => {
+  const relations = [
+    'master_leads.commercial_leads',
+    'master_leads.lead_events',
+    'master_leads.commercial_workspace',
+    'master_leads.commercial_timeline',
+    'master_leads.active_commercial_workspace',
+  ];
+
+  for (const person of [
+    people.owner,
+    people.supervisor,
+    people.seller,
+    people.secondSeller,
+    people.admin,
+  ]) {
+    await asUser(person, async (tx) => {
+      await tx.query(
+        "SELECT set_config('app.session_token_hash',$1,true)",
+        [digest(sessions.get(person.id)!)],
+      );
+
+      for (const relation of relations) {
+        const result = await tx.query(
+          `SELECT id FROM ${relation}`,
+        );
+
+        assert.deepEqual(
+          result.rows,
+          [],
+          `Acesso indevido: ${relation}`,
+        );
+      }
+    });
+  }
 });

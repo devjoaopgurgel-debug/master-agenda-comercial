@@ -7,6 +7,7 @@ import {
   type AuditRow,
   type IntegrationStatus,
   type MappingRow,
+  type SyncSummary,
   type PermissionRow,
   type TechnicalTab,
   type TechnicalView,
@@ -65,7 +66,7 @@ export function readTechnicalView(
         }
         case 'vinculos': {
           const { rows } = await tx.query<MappingRow>(
-            'SELECT * FROM master_internal.technical_user_mappings($1)',
+            'SELECT * FROM master_internal.commercial_mapping_directory($1)',
             [offset],
           );
           return { tab, mappings: pageOf(rows, page) };
@@ -81,7 +82,16 @@ export function readTechnicalView(
           const { rows } = await tx.query<IntegrationStatus>(
             'SELECT * FROM master_internal.technical_integration_status()',
           );
-          return { tab, integration: rows[0] ?? null };
+          const integration = rows[0] ?? null;
+          if (tab === 'sincronizacao') {
+            const {
+              rows: [simulation],
+            } = await tx.query<SyncSummary>(
+              'SELECT * FROM master_internal.commercial_sync_summary()',
+            );
+            return { tab, integration, simulation: simulation ?? null };
+          }
+          return { tab, integration };
         }
       }
     },

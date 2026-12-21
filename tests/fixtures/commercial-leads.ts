@@ -14,14 +14,25 @@ export async function seedCommercialLeadFixtures(
   db: Db,
   people: People,
   now = new Date(),
+  operational = false,
 ) {
   const { owner, supervisor, seller, secondSeller, admin } = people;
+  const company = operational ? "210917" : "90401";
   const at = (minutes: number) => new Date(now.valueOf() - minutes * 60_000);
   const {
     rows: [connection],
   } = await db.query<{ id: string }>(
-    "INSERT INTO master_internal.integration_connections(provider,company_id,source_approved_at,source_approved_by) VALUES('BOTCONVERSA','90401',$1,$2) RETURNING id",
-    [at(28_800), owner],
+    `INSERT INTO master_internal.integration_connections(
+      provider,company_id,source_approved_at,source_approved_by,
+      connection_status,enabled
+    ) VALUES('BOTCONVERSA',$1,$2,$3,$4,$5) RETURNING id`,
+    [
+      company,
+      at(28_800),
+      owner,
+      operational ? 'OPERACIONAL' : 'AGUARDANDO_HOMOLOGACAO',
+      operational,
+    ],
   );
   const {
     rows: [blocked],
@@ -61,7 +72,7 @@ export async function seedCommercialLeadFixtures(
       ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
       [
         options.otherSource ? blocked.id : connection.id,
-        options.otherSource ? '90402' : '90401',
+        options.otherSource ? '90402' : company,
         key,
         options.externalContact ?? 'fake-contact-' + key,
         name,
@@ -73,10 +84,27 @@ export async function seedCommercialLeadFixtures(
         responsibility,
         responsible,
         options.info ?? 'CONFIRMADA',
-        at(options.observedMinutes ?? 10),
+        at(options.observedMinutes ?? (operational ? 1 : 10)),
         options.own ?? false,
       ],
     );
+    if (
+      operational &&
+      !options.otherSource &&
+      (options.status ?? 'ABERTO') === 'ABERTO' &&
+      (options.info ?? 'CONFIRMADA') === 'CONFIRMADA' &&
+      ['SUPERVISAO', 'VENDEDOR'].includes(responsibility) &&
+      responsible &&
+      (options.observedMinutes ?? 1) < 5
+    ) {
+      await db.query(
+        `UPDATE master_leads.commercial_leads
+         SET commercial_scope_confirmed_at=last_observed_at
+         WHERE id=$1`,
+        [lead.id],
+      );
+    }
+
     await event(lead.id, 'CAPTADO', 4500, null, null, { source: 'CAPTACAO' });
     return lead.id;
   }
@@ -94,10 +122,10 @@ export async function seedCommercialLeadFixtures(
     } = {},
   ) {
     const source = options.source ?? 'EVENTO_ORIGEM';
-    await db.query(
+    const { rows: [created] } = await db.query<{ id: string }>(
       `INSERT INTO master_leads.lead_events(lead_id,source,event_key,event_type,
         occurred_at,observed_at,previous_responsible_id,next_responsible_id,actor_user_id)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
       [
         id,
         source,
@@ -110,6 +138,63 @@ export async function seedCommercialLeadFixtures(
         options.actor ?? null,
       ],
     );
+
+    // Synthetic historical evidence, exclusively for isolated tests.
+    if (
+      operational &&
+      type !== 'RESPONSAVEL_DESCONHECIDO' &&
+      [previous, next, options.actor ?? null].every(
+        (person) =>
+          person === null ||
+          [supervisor, seller, secondSeller].includes(person),
+      )
+    ) {
+      await db.query(
+        `INSERT INTO master_leads.verified_commercial_history(
+          lead_id,source_event_id,connection_id,company_id,
+          display_name,segment,services,event_date,
+          source,event_type,occurred_at,observed_at,
+          previous_responsible_id,next_responsible_id,actor_user_id,
+          scope_verified_at,
+          previous_name,next_name,actor_name,
+          previous_kind,next_kind
+        )
+        SELECT l.id,e.id,l.connection_id,l.company_id,
+          l.display_name,l.segment,l.services,l.event_date,
+          e.source,e.event_type,e.occurred_at,e.observed_at,
+          e.previous_responsible_id,e.next_responsible_id,e.actor_user_id,
+          e.observed_at,
+          CASE
+            WHEN e.previous_responsible_id=$3 THEN 'supervisor'
+            WHEN e.previous_responsible_id=$4 THEN 'seller'
+            WHEN e.previous_responsible_id=$5 THEN 'secondSeller'
+          END,
+          CASE
+            WHEN e.next_responsible_id=$3 THEN 'supervisor'
+            WHEN e.next_responsible_id=$4 THEN 'seller'
+            WHEN e.next_responsible_id=$5 THEN 'secondSeller'
+          END,
+          CASE
+            WHEN e.actor_user_id=$3 THEN 'supervisor'
+            WHEN e.actor_user_id=$4 THEN 'seller'
+            WHEN e.actor_user_id=$5 THEN 'secondSeller'
+          END,
+          CASE
+            WHEN e.previous_responsible_id=$3 THEN 'SUPERVISAO'
+            WHEN e.previous_responsible_id IN ($4,$5) THEN 'VENDEDOR'
+          END,
+          CASE
+            WHEN e.next_responsible_id=$3 THEN 'SUPERVISAO'
+            WHEN e.next_responsible_id IN ($4,$5) THEN 'VENDEDOR'
+          END
+        FROM master_leads.commercial_leads l
+        JOIN master_leads.lead_events e ON e.lead_id=l.id
+        WHERE l.id=$1 AND e.id=$2
+          AND l.company_id='210917'
+          AND l.demand_key NOT IN ('capture','unknown','unmapped')`,
+        [id, created.id, supervisor, seller, secondSeller],
+      );
+    }
   }
 
   const pending = await demand(

@@ -38,6 +38,7 @@ let rejected = false,
   refresh = 'lab-refresh-1';
 const calls: string[] = [];
 let beforeRefreshResponse: (() => Promise<void>) | undefined;
+let rotationFault: 'missing' | 'unchanged' | null = null;
 const server = createServer(async (request, response) => {
   const reply = (data: unknown, status = 200) => {
     response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -52,7 +53,9 @@ const server = createServer(async (request, response) => {
       input.get('client_secret') !== 'lab-client-secret'
     )
       return reply({}, 400);
-    if (input.get('grant_type') === 'refresh_token') {
+    const renewing = input.get('grant_type') === 'refresh_token';
+    const previousRefresh = refresh;
+    if (renewing) {
       refreshes++;
       await pause(110);
       if (rejected || input.get('refresh_token') !== refresh)
@@ -70,7 +73,12 @@ const server = createServer(async (request, response) => {
       return reply({}, 400);
     return reply({
       access_token: access,
-      refresh_token: refresh,
+      refresh_token:
+        renewing && rotationFault === 'missing'
+          ? undefined
+          : renewing && rotationFault === 'unchanged'
+            ? previousRefresh
+            : refresh,
       token_type: 'Bearer',
       expires_in: 3600,
       authorization: { company, mode },
@@ -480,6 +488,34 @@ void test('renovação em trânsito não restaura credenciais desconectadas, sub
     } finally {
       release();
       beforeRefreshResponse = undefined;
+    }
+  }
+});
+
+void test('refresh omitido ou reutilizado após rotação exige novo consentimento e nunca é repetido', async () => {
+  for (const fault of ['missing', 'unchanged'] as const) {
+    await authorize();
+    await db.query(
+      'UPDATE master_internal.mcp_credentials SET expires_at=now() WHERE connection_id=$1',
+      [connection],
+    );
+    rotationFault = fault;
+    const prior = refreshes;
+    try {
+      await assert.rejects(client.catalog(owner), { status: 409 });
+      assert.equal(refreshes, prior + 1);
+      await assert.rejects(client.catalog(owner), { status: 409 });
+      assert.equal(refreshes, prior + 1);
+      assert.deepEqual(
+        (
+          await db.query(
+            'SELECT status,ciphertext FROM master_internal.mcp_credentials',
+          )
+        ).rows,
+        [{ status: 'REAUTENTICACAO', ciphertext: null }],
+      );
+    } finally {
+      rotationFault = null;
     }
   }
 });

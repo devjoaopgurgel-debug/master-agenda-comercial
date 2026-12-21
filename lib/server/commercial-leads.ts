@@ -9,6 +9,7 @@ import {
   type LeadDetail,
   type LeadEntry,
   type LeadHistory,
+  type LeadHistoricalDetail,
   type LeadOverview,
   type LeadPerson,
   type LeadTab,
@@ -139,16 +140,28 @@ const base = `WITH f AS (
     $3::text AS segment, $4::text AS service, $5::text AS state, $6::text AS q,
     $7::uuid AS seller
 ), eligible AS (
-  SELECT w.* FROM master_leads.commercial_workspace w CROSS JOIN f
+  SELECT w.* FROM master_leads.active_commercial_workspace w CROSS JOIN f
   WHERE (f.segment IS NULL OR coalesce(w.segment,'SEM_SEGMENTO') = f.segment)
     AND (f.service IS NULL OR f.service = ANY(w.services))
     AND (f.state IS NULL OR w.state = f.state)
     AND (f.q IS NULL OR strpos(lower(coalesce(w.display_name,'')),lower(f.q)) > 0
       OR strpos(w.id::text,lower(f.q)) = 1)
 ), timeline AS (
-  SELECT e.*, w.display_name, coalesce(w.segment,'SEM_SEGMENTO') AS segment
-  FROM master_leads.commercial_timeline e JOIN eligible w ON w.id = e.lead_id
-  WHERE e.event_at <= statement_timestamp()
+  SELECT e.*, coalesce(e.segment,'SEM_SEGMENTO') AS commercial_segment
+  FROM master_leads.commercial_history_workspace e CROSS JOIN f
+  WHERE e.event_at <= statement_timestamp() AND e.scope_verified_at <= statement_timestamp()
+    AND (f.segment IS NULL OR coalesce(e.segment,'SEM_SEGMENTO') = f.segment)
+    AND (f.service IS NULL OR f.service = ANY(e.services))
+    AND (f.q IS NULL OR strpos(lower(coalesce(e.display_name,'')),lower(f.q)) > 0
+      OR strpos(e.lead_id::text,lower(f.q)) = 1)
+    AND (f.state IS NULL OR EXISTS (
+      SELECT 1 FROM eligible w WHERE w.id=e.lead_id
+    ))
+), operational_timeline AS (
+  SELECT e.id,e.lead_id,e.source,e.event_type,e.event_at,e.confirmed,
+    e.previous_id,e.next_id,e.previous_kind,e.next_kind
+  FROM master_leads.commercial_history_workspace e JOIN eligible w ON w.id=e.lead_id
+  WHERE e.event_at<=statement_timestamp() AND e.scope_verified_at<=statement_timestamp()
 ), period_events AS (
   SELECT e.* FROM timeline e CROSS JOIN f WHERE e.event_at >= f.from_at AND e.event_at < f.to_at
 ), commercial_events AS (
@@ -171,11 +184,11 @@ const latestQueue = `LEFT JOIN LATERAL (
   SELECT e.event_at AS queue_at,
     CASE WHEN e.source = 'CLASSIFICACAO_LOCAL' THEN 'LOCAL'
          WHEN e.confirmed THEN 'CONFIRMADO' ELSE 'DETECTADO' END AS queue_basis
-  FROM timeline e
+  FROM operational_timeline e
   WHERE e.lead_id = w.id AND e.next_id = w.responsible_id AND e.next_kind = 'SUPERVISAO'
     AND e.event_type IN ('ATRIBUICAO_CONFIRMADA','RETORNO_SUPERVISAO','RETORNO_PENDENCIA','REABERTO')
     AND (e.event_type <> 'ATRIBUICAO_CONFIRMADA' OR e.previous_id IS DISTINCT FROM e.next_id)
-    AND NOT EXISTS (SELECT 1 FROM timeline later WHERE later.lead_id=w.id AND later.event_at > e.event_at
+    AND NOT EXISTS (SELECT 1 FROM operational_timeline later WHERE later.lead_id=w.id AND later.event_at > e.event_at
       AND later.event_type IN ('DISTRIBUIDO','REDISTRIBUIDO','ENCAMINHADO_OUTRO_SETOR',
        'RESPONSAVEL_DESCONHECIDO','ENCERRADO'))
   ORDER BY e.event_at DESC, e.id DESC LIMIT 1
@@ -184,12 +197,12 @@ const latestQueue = `LEFT JOIN LATERAL (
 const entryColumns = `w.id, w.display_name, w.segment, w.services, w.event_date::text, w.captured_at,
   w.last_observed_at, w.responsible_name, w.state,
   CASE WHEN w.information_status='CONFIRMADA' AND
-    w.last_observed_at < statement_timestamp() - interval '24 hours'
+    w.last_observed_at < statement_timestamp() - interval '5 minutes'
     THEN 'DESATUALIZADA' ELSE w.information_status END AS information_status,
   w.classification_version,
   q.queue_at, q.queue_basis,
   CASE WHEN w.state='PENDENCIA' THEN floor(extract(epoch FROM (statement_timestamp()-q.queue_at))/60)::int END AS wait_minutes,
-  (SELECT max(event_at) FROM timeline e WHERE e.lead_id=w.id AND e.event_type='ATENDIMENTO_PROPRIO'
+  (SELECT max(event_at) FROM operational_timeline e WHERE e.lead_id=w.id AND e.event_type='ATENDIMENTO_PROPRIO'
      AND w.state='ATENDIMENTO_PROPRIO') AS assumed_at,
   (SELECT next_name FROM commercial_events e WHERE e.lead_id=w.id AND e.confirmed
      ORDER BY event_at,id LIMIT 1) AS first_seller,
@@ -199,7 +212,7 @@ const entryColumns = `w.id, w.display_name, w.segment, w.services, w.event_date:
   CASE WHEN w.responsible_id=public.master_user() AND w.state IN ('PENDENCIA','ATENDIMENTO_PROPRIO')
     THEN CASE WHEN w.state='PENDENCIA' THEN 'assumir' ELSE 'retornar' END END AS action,
   coalesce(w.information_status <> 'CONFIRMADA'
-    OR w.last_observed_at NOT BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp(),true)
+    OR w.last_observed_at NOT BETWEEN statement_timestamp()-interval '5 minutes' AND statement_timestamp(),true)
     AS operation_blocked`;
 
 const eventColumns = `id, lead_id, display_name, event_type, source, event_at, occurred_at, observed_at,
@@ -209,9 +222,14 @@ const overviewQuery =
   base +
   `,
 received AS (
-  SELECT w.* FROM eligible w CROSS JOIN f WHERE w.captured_at >= f.from_at
-    AND w.captured_at < f.to_at AND w.captured_at <= statement_timestamp()
-    AND (f.seller IS NULL OR EXISTS (SELECT 1 FROM period_dispatch e WHERE e.lead_id=w.id))
+  SELECT DISTINCT ON (e.lead_id)
+    e.lead_id AS id, e.event_at AS captured_at
+  FROM period_events e CROSS JOIN f
+  WHERE e.event_type='CAPTADO' AND e.source='CAPTACAO'
+    AND (f.seller IS NULL OR EXISTS (
+      SELECT 1 FROM period_dispatch d WHERE d.lead_id=e.lead_id
+    ))
+  ORDER BY e.lead_id,e.event_at,e.id
 ), first_dispatch AS (
   SELECT DISTINCT ON (lead_id) * FROM commercial_events WHERE confirmed ORDER BY lead_id, event_at, id
 ), first_delays AS (
@@ -243,7 +261,7 @@ received AS (
   SELECT e.next_id AS id, max(e.next_name) AS name, count(DISTINCT e.lead_id) AS "uniqueLeads",
     count(*) AS events, count(*) FILTER (WHERE e.event_type='REDISTRIBUIDO') AS reassigned,
     (SELECT count(*) FROM period_returns r WHERE r.previous_id=e.next_id) AS returned,
-    array_agg(DISTINCT e.segment ORDER BY e.segment) AS segments
+    array_agg(DISTINCT e.commercial_segment ORDER BY e.commercial_segment) AS segments
   FROM period_dispatch e GROUP BY e.next_id
   UNION ALL
   SELECT r.previous_id, max(r.previous_name), 0, 0, 0, count(*), '{}'::text[]
@@ -267,7 +285,7 @@ SELECT jsonb_build_object(
   'states',coalesce((SELECT jsonb_agg(item ORDER BY item.state) FROM
     (SELECT state,count(*) FROM eligible GROUP BY state) item),'[]'),
   'segments',coalesce((SELECT jsonb_agg(item ORDER BY item.count DESC,item.segment) FROM
-    (SELECT segment,count(DISTINCT lead_id) FROM period_dispatch GROUP BY segment) item),'[]'),
+    (SELECT commercial_segment AS segment,count(DISTINCT lead_id) FROM period_dispatch GROUP BY commercial_segment) item),'[]'),
   'trend',coalesce((SELECT jsonb_agg(item ORDER BY item.date) FROM
     (SELECT calendar.day::date::text AS date,coalesce(sum(received),0) AS received,
        coalesce(sum(distributed),0) AS distributed FROM f
@@ -309,8 +327,22 @@ export function readLeadView(
       ];
       const operational = granted.includes('leads:self-service');
       const { rows: sellers } =
-        await tx.query<LeadPerson>(`SELECT DISTINCT profile_id AS id,name
-      FROM master_internal.lead_commercial_parties() WHERE kind='VENDEDOR' ORDER BY name, id`);
+        await tx.query<LeadPerson>(`SELECT profile_id AS id,max(name) AS name
+      FROM (
+        SELECT profile_id,name
+        FROM master_internal.lead_commercial_parties()
+        WHERE kind='VENDEDOR'
+        UNION ALL
+        SELECT next_id AS profile_id,next_name AS name
+        FROM master_leads.commercial_history_workspace
+        WHERE next_kind='VENDEDOR'
+          AND next_id IS NOT NULL AND next_name IS NOT NULL
+        UNION ALL
+        SELECT previous_id AS profile_id,previous_name AS name
+        FROM master_leads.commercial_history_workspace
+        WHERE previous_kind='VENDEDOR'
+          AND previous_id IS NOT NULL AND previous_name IS NOT NULL
+      ) parties GROUP BY profile_id ORDER BY name,id`);
       if (
         filter.seller &&
         !sellers.some((seller) => seller.id === filter.seller)
@@ -380,7 +412,7 @@ export function readLeadView(
         ORDER BY e.event_at DESC,e.id DESC LIMIT 1
       ) recent ON true
       WHERE ` +
-          (distributed ? 'recent.event_at IS NOT NULL' : 'w.state=$9') +
+          (distributed ? "w.state='DISTRIBUIDO' AND (f.seller IS NULL OR w.responsible_id=f.seller)" : 'w.state=$9') +
           `
       ORDER BY ` +
           (distributed
@@ -451,10 +483,10 @@ export function readLeadDetail(
       const { rows: events } = await tx.query<LeadHistory>(
         `SELECT ` +
           eventColumns +
-          ` FROM (
-      SELECT e.*,w.display_name FROM master_leads.commercial_timeline e
-      JOIN master_leads.commercial_workspace w ON w.id=e.lead_id WHERE e.lead_id=$1
-    ) h ORDER BY event_at DESC,id DESC LIMIT 16 OFFSET $2`,
+          ` FROM master_leads.commercial_history_workspace
+          WHERE lead_id=$1 AND event_at<=statement_timestamp()
+            AND scope_verified_at<=statement_timestamp()
+          ORDER BY event_at DESC,id DESC LIMIT 16 OFFSET $2`,
         [id, (index - 1) * pageSize],
       );
       return {
@@ -509,6 +541,79 @@ export function changeLeadClassification(
         }
       }
       return { ok: true };
+    },
+    sessionToken,
+  );
+}
+
+
+export function readLeadHistoryDetail(
+  user: Profile,
+  id: string,
+  input: URLSearchParams,
+  sessionToken?: string,
+): Promise<LeadHistoricalDetail> {
+  return withSpecialCapability(
+    user,
+    'leads:read',
+    async (tx) => {
+      if (!z.uuid().safeParse(id).success)
+        throw new HttpError(404, 'Demanda não encontrada.');
+
+      const parsed = pageSchema.safeParse(input.get('page') ?? '1');
+
+      if (
+        !parsed.success ||
+        [...input.keys()].some((key) => key !== 'page') ||
+        input.getAll('page').length > 1
+      )
+        throw new HttpError(400, 'Página inválida.');
+
+      const index = parsed.data;
+
+      const { rows: [lead] } = await tx.query<{
+        id: string;
+        display_name: string | null;
+        segment: LeadEntry['segment'];
+        services: LeadEntry['services'];
+        event_date: string | null;
+        scope_verified_at: string;
+      }>(
+        `SELECT
+          lead_id AS id,
+          display_name,
+          segment,
+          services,
+          event_date::text,
+          scope_verified_at
+        FROM master_leads.commercial_history_workspace
+        WHERE lead_id=$1
+          AND event_at<=statement_timestamp()
+          AND scope_verified_at<=statement_timestamp()
+        ORDER BY scope_verified_at DESC, event_at DESC, id DESC
+        LIMIT 1`,
+        [id],
+      );
+
+      if (!lead)
+        throw new HttpError(404, 'Demanda não encontrada.');
+
+      const { rows: events } = await tx.query<LeadHistory>(
+        `SELECT ${eventColumns}
+        FROM master_leads.commercial_history_workspace
+        WHERE lead_id=$1
+          AND event_at<=statement_timestamp()
+          AND scope_verified_at<=statement_timestamp()
+        ORDER BY event_at DESC,id DESC
+        LIMIT 16 OFFSET $2`,
+        [id, (index - 1) * pageSize],
+      );
+
+      return {
+        historical: true as const,
+        lead,
+        events: page(events, index),
+      };
     },
     sessionToken,
   );

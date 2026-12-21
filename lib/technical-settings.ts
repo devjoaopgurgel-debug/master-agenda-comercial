@@ -31,6 +31,8 @@ export const auditActions = {
   FONTE_DESABILITADA: 'Fonte desabilitada',
   MAPEAMENTO_CRIADO: 'Vínculo criado',
   MAPEAMENTO_ENCERRADO: 'Vínculo encerrado',
+  MAPEAMENTO_EXCLUSIVIDADE_CONFIRMADA: 'Exclusividade comercial confirmada',
+  MAPEAMENTO_SUSPENSO: 'Vínculo suspenso',
 } as const;
 
 export const connectionLabels = {
@@ -61,12 +63,15 @@ export type MappingRow = {
   classification: 'SUPERVISAO' | 'VENDEDOR' | 'FORA_OPERACAO';
   active: boolean;
   updated_at: string;
+  exclusive_confirmed_at: string | null;
+  suspended_at: string | null;
+  ended_at: string | null;
 };
 
 export type PermissionRow = {
   display_name: string;
-  access_kind: 'TECHNICAL_OWNER' | 'LEAD_SUPERVISOR';
-  granted_at: string;
+  access_kind: 'TECHNICAL_OWNER' | 'ADMIN';
+  granted_at: string | null;
 };
 
 export type AuditRow = {
@@ -76,10 +81,25 @@ export type AuditRow = {
   recorded_at: string;
 };
 
+export type SyncSummary = {
+  status: 'EXECUTANDO' | 'CONCLUIDA' | 'PARCIAL' | 'FALHA' | 'EXPIRADA';
+  started_at: string;
+  finished_at: string | null;
+  observations: number;
+  failures: number;
+  discarded: number;
+  pages: number;
+};
+
 export type TechnicalView =
   | {
-      tab: 'visao-geral' | 'integracoes' | 'sincronizacao' | 'diagnostico';
+      tab: 'visao-geral' | 'integracoes' | 'diagnostico';
       integration: IntegrationStatus | null;
+    }
+  | {
+      tab: 'sincronizacao';
+      integration: IntegrationStatus | null;
+      simulation: SyncSummary | null;
     }
   | { tab: 'vinculos'; mappings: PagedRows<MappingRow> }
   | { tab: 'permissoes'; permissions: PermissionRow[] }

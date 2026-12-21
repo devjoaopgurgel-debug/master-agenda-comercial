@@ -22,6 +22,7 @@ import {
   plannedCompany,
   technicalTabs,
   type IntegrationStatus,
+  type SyncSummary,
   type TechnicalTab,
   type TechnicalView,
 } from '@/lib/technical-settings';
@@ -114,8 +115,8 @@ function Prerequisites() {
     <Panel title="Requisitos de ativação">
       <ol className="technical-checklist">
         <li>
-          Homologar a origem dos eventos e os limites de acesso ao departamento
-          comercial.
+          Homologar a exclusividade comercial dos responsáveis vinculados e a
+          origem das observações.
         </li>
         <li>
           Aprovar o procedimento de autorização corporativa, reconexão e
@@ -157,8 +158,8 @@ function Overview({ integration }: { integration: IntegrationStatus | null }) {
           <div className="technical-note">
             <ShieldCheck size={18} aria-hidden="true" />
             <p>
-              A autorização Somente leitura precisa ser homologada para
-              confirmar o isolamento por departamento.
+              O consentimento de leitura abrange a empresa inteira. A
+              exclusividade comercial dos vínculos exige homologação.
             </p>
           </div>
         </Panel>
@@ -193,7 +194,10 @@ function Integrations({
                 'Disponíveis após uma autorização validada',
               ],
               ['Ferramentas autorizadas', 'Nenhuma'],
-              ['Isolamento comercial', 'Pendente de homologação na origem'],
+              [
+                'Isolamento comercial',
+                'Exclusividade por responsável · aguardando homologação',
+              ],
               [
                 'Último acontecimento técnico',
                 integration?.last_operation_at
@@ -213,7 +217,7 @@ function Integrations({
               ['Sincronização', 'Pausar, retomar e sincronizar agora'],
               [
                 'Privacidade',
-                'Somente leitura permite consulta. O isolamento por departamento exige validação própria.',
+                'Somente leitura abrange a companhia. O isolamento comercial depende dos vínculos confirmados.',
               ],
             ]}
           />
@@ -291,7 +295,7 @@ function Mappings({
   return (
     <Panel
       title="Usuários vinculados"
-      description="A classificação reflete o perfil interno atual. Vínculos identificam atendentes e não concedem acesso à Master Agenda."
+      description="A classificação reflete o perfil interno atual. A exclusividade exige confirmação administrativa expressa."
     >
       {mappings.rows.length ? (
         <ul className="technical-records">
@@ -300,7 +304,11 @@ function Mappings({
               <header>
                 <strong>{row.display_name}</strong>
                 <span>
-                  {row.active ? 'Vínculo ativo' : 'Vínculo encerrado'}
+                  {row.ended_at
+                    ? 'Vínculo encerrado'
+                    : row.suspended_at
+                      ? 'Vínculo suspenso'
+                      : 'Vínculo ativo'}
                 </span>
               </header>
               <Facts
@@ -310,9 +318,12 @@ function Mappings({
                   ['Identificador externo', row.external_id],
                   ['Companhia', row.company_id],
                   [
-                    row.active ? 'Criado em' : 'Encerrado em',
-                    timestamp(row.updated_at),
+                    'Exclusividade comercial',
+                    row.exclusive_confirmed_at
+                      ? 'Confirmada em ' + timestamp(row.exclusive_confirmed_at)
+                      : 'Aguardando confirmação',
                   ],
+                  ['Última atualização', timestamp(row.updated_at)],
                 ]}
               />
             </li>
@@ -320,20 +331,31 @@ function Mappings({
         </ul>
       ) : (
         <Empty>
-          Nenhum vínculo nesta página. Os vínculos serão cadastrados após
+          Nenhum vínculo nesta página. Os vínculos reais serão cadastrados após
           homologação do fornecedor.
         </Empty>
       )}
       <Pagination {...mappings} onPage={onPage} />
+      <p className="technical-panel-note">
+        O cadastro, a confirmação e a suspensão estão preparados para ensaios
+        isolados. O diretório real e as alterações pela interface dependem de
+        homologação.
+      </p>
     </Panel>
   );
 }
 
-function Sync({ integration }: { integration: IntegrationStatus | null }) {
+function Sync({
+  integration,
+  simulation,
+}: {
+  integration: IntegrationStatus | null;
+  simulation: SyncSummary | null;
+}) {
   return (
     <Panel
       title="Sincronização"
-      description="A sincronização ainda não está disponível. Não há processamento nem coleta que mantenha os dados atualizados."
+      description="Fundação de sincronização disponível em laboratório isolado. A execução real depende de homologação."
     >
       <Facts
         items={[
@@ -342,11 +364,36 @@ function Sync({ integration }: { integration: IntegrationStatus | null }) {
             'Aprovação da fonte',
             integration?.source_approved ? 'Registrada' : 'Pendente',
           ],
-          ['Última execução', 'Nenhuma execução disponível'],
-          ['Última execução bem-sucedida', 'Sem registro'],
+          [
+            'Última simulação',
+            simulation
+              ? timestamp(simulation.started_at) +
+                ' · ' +
+                {
+                  EXECUTANDO: 'Em andamento',
+                  CONCLUIDA: 'Concluída',
+                  PARCIAL: 'Parcial',
+                  FALHA: 'Falha',
+                  EXPIRADA: 'Expirada',
+                }[simulation.status]
+              : 'Sem registro',
+          ],
+          [
+            'Observações na última simulação',
+            simulation?.observations ?? 'Sem registro',
+          ],
           ['Próxima execução', 'Sem agendamento'],
-          ['Frequência', 'A definir após homologação'],
-          ['Registros processados e falhas', 'Sem histórico de execução'],
+          ['Frequência proposta', '60 segundos · sujeita a homologação'],
+          [
+            'Páginas, falhas e descartes',
+            simulation
+              ? [
+                  simulation.pages,
+                  simulation.failures,
+                  simulation.discarded,
+                ].join(' / ')
+              : 'Sem registro',
+          ],
         ]}
       />
     </Panel>
@@ -361,8 +408,8 @@ function Permissions({
   return (
     <>
       <Panel
-        title="Identidades com acesso especial"
-        description="Concessões vigentes para contas administrativas ativas. Consulta restrita à identidade técnica."
+        title="Administradores e proprietário técnico"
+        description="Permissões comerciais derivadas do perfil ADMIN. O acesso técnico é exclusivo do proprietário."
       >
         {permissions.length ? (
           <ul className="technical-records">
@@ -370,12 +417,12 @@ function Permissions({
               <li key={index}>
                 <header>
                   <strong>{row.display_name}</strong>
-                  <span>{timestamp(row.granted_at)}</span>
+                  {row.granted_at && <span>{timestamp(row.granted_at)}</span>}
                 </header>
                 <p>
                   {row.access_kind === 'TECHNICAL_OWNER'
                     ? 'Identidade técnica'
-                    : 'Supervisão de leads'}
+                    : 'Administrador comercial'}
                 </p>
               </li>
             ))}
@@ -389,15 +436,15 @@ function Permissions({
           items={[
             [
               'Identidade técnica',
-              'Central de Leads e consulta de integrações, vínculos, sincronização, permissões, segurança, auditoria e diagnóstico.',
+              'Todas as atribuições comerciais do ADMIN e acesso exclusivo às integrações, vínculos, sincronização, segurança e auditoria técnica.',
             ],
             [
-              'Supervisão de leads',
-              'Acesso à Central de Leads e classificação local de atendimento próprio.',
+              'ADMIN',
+              'Administração comercial, Central de Leads e atendimento próprio quando houver vínculo confirmado.',
             ],
             [
-              'Demais perfis',
-              'Acesso às funções comerciais habituais. Permissões especiais dependem de concessão individual e aprovação corporativa.',
+              'VENDEDOR',
+              'Acesso aos próprios registros comerciais e leads elegíveis.',
             ],
           ]}
         />
@@ -570,7 +617,9 @@ function SettingsContent({ tab }: { tab: TechnicalTab }) {
         content = <Mappings mappings={data.mappings} onPage={setPage} />;
         break;
       case 'sincronizacao':
-        content = <Sync integration={data.integration} />;
+        content = (
+          <Sync integration={data.integration} simulation={data.simulation} />
+        );
         break;
       case 'permissoes':
         content = <Permissions permissions={data.permissions} />;

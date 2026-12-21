@@ -1,13 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useLeadRequest } from './use-lead-request';
+import { leadSegments, leadServices, type LeadEntry } from '@/lib/commercial-leads';
 import { Inbox, RefreshCw, ShieldCheck } from 'lucide-react';
 
 type Lead = {
   id: string;
   display_name: string | null;
-  segment: string | null;
-  services: string[];
+  segment: LeadEntry['segment'];
+  services: LeadEntry['services'];
   event_date: string | null;
   captured_at: string;
   last_observed_at: string;
@@ -39,101 +41,11 @@ function formatDate(value: string | null, withTime = false) {
 }
 
 export function SellerLeads() {
-  const [data, setData] = useState<LeadResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    let active = true;
-    let controller: AbortController | undefined;
-
-    async function load() {
-      controller?.abort();
-
-      const request = new AbortController();
-      controller = request;
-
-      setLoading(true);
-      setError('');
-      setData(null);
-
-      const timeout = window.setTimeout(() => request.abort(), 10000);
-
-      try {
-        const response = await fetch('/api/meus-leads', {
-          cache: 'no-store',
-          credentials: 'same-origin',
-          signal: request.signal,
-        });
-
-        if (!response.ok) {
-          throw new Error('Consulta indisponível.');
-        }
-
-        const result: LeadResponse = await response.json();
-
-        if (active && controller === request && !request.signal.aborted) {
-          setData(result);
-        }
-      } catch {
-        if (active && controller === request) {
-          setData(null);
-          setError('Não foi possível confirmar seus leads. Tente novamente.');
-        }
-      } finally {
-        window.clearTimeout(timeout);
-
-        if (active && controller === request) {
-          setLoading(false);
-        }
-      }
-    }
-
-    function hide() {
-      controller?.abort();
-      controller = undefined;
-      setData(null);
-      setLoading(false);
-    }
-
-    function onVisibility() {
-      if (document.visibilityState === 'visible') {
-        void load();
-      } else {
-        hide();
-      }
-    }
-
-    function onOffline() {
-      hide();
-      setError('Sem conexão. Seus leads foram ocultados.');
-    }
-
-    function onOnline() {
-      if (document.visibilityState === 'visible') void load();
-    }
-
-    if (document.visibilityState === 'visible') void load();
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void load();
-    }, 30000);
-
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
-
-    return () => {
-      active = false;
-      controller?.abort();
-      window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
-  }, [revision]);
-
+  const { result } = useLeadRequest<LeadResponse>('/api/meus-leads', revision);
+  const data = result?.data;
+  const loading = !result;
+  const error = result?.error;
   return (
     <section className="lead-center" aria-busy={loading}>
       <div className="lead-integration">
@@ -158,7 +70,7 @@ export function SellerLeads() {
 
       {loading ? (
         <output className="lead-empty">
-          Confirmando seus leads...
+          Confirmando seus leads…
         </output>
       ) : error ? (
         <div className="lead-empty" role="alert">
@@ -196,11 +108,11 @@ export function SellerLeads() {
                   <dl className="lead-facts">
                     <div>
                       <dt>Segmento</dt>
-                      <dd>{lead.segment || 'Não informado'}</dd>
+                      <dd>{leadSegments[lead.segment ?? 'SEM_SEGMENTO']}</dd>
                     </div>
                     <div>
                       <dt>Serviços</dt>
-                      <dd>{lead.services.join(', ') || 'Não informado'}</dd>
+                      <dd>{lead.services.map((service) => leadServices[service]).join(', ') || 'Não informado'}</dd>
                     </div>
                     <div>
                       <dt>Data do evento</dt>

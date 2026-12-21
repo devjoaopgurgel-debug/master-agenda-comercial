@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type SubmitEvent, type ReactNode } from 'react';
+import { useState, type SubmitEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -22,11 +22,13 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { api } from './api';
+import { useLeadRequest } from './use-lead-request';
 import { LeadOverviewPanel } from './lead-overview';
 import {
   leadDuration,
   leadEvents,
   leadInformation,
+  leadIntegrationStates,
   leadPeriods,
   leadSegments,
   leadServices,
@@ -34,6 +36,7 @@ import {
   leadStates,
   leadTabs,
   type LeadDetail,
+  type LeadHistoricalDetail,
   type LeadEntry,
   type LeadHistory,
   type LeadPage,
@@ -51,7 +54,7 @@ const icons = {
 };
 const descriptions = {
   'visao-geral':
-    'Recebimentos e distribuição no período. A fila e a composição mostram o último estado conhecido.',
+    'Recebimentos e distribuição no período. A fila mostra somente demandas comerciais com confirmação vigente.',
   pendencias:
     'Demandas abertas atribuídas à supervisão, em ordem de entrada na fila.',
   distribuidos:
@@ -511,36 +514,6 @@ function HistoryRows({
   );
 }
 
-function useLeadRequest<T>(url: string, revision: number) {
-  const key = url + '#' + revision;
-  const [result, setResult] = useState<{
-    key: string;
-    data?: T;
-    error?: string;
-    last?: T;
-  }>();
-  useEffect(() => {
-    const controller = new AbortController();
-    api<T>(url, { signal: controller.signal, cache: 'no-store' })
-      .then((data) => {
-        if (!controller.signal.aborted) setResult({ key, data });
-      })
-      .catch((error: Error) => {
-        if (!controller.signal.aborted)
-          setResult((previous) => ({
-            key,
-            error: error.message,
-            last: previous?.data ?? previous?.last,
-          }));
-      });
-    return () => controller.abort();
-  }, [url, key]);
-  return {
-    result: result?.key === key ? result : undefined,
-    last: result?.data ?? result?.last,
-  };
-}
-
 function LeadDetailDialog({
   id,
   revision,
@@ -605,6 +578,69 @@ function LeadDetailDialog({
   );
 }
 
+function LeadHistoricalDialog({
+  id,
+  revision,
+  onClose,
+}: {
+  id: string;
+  revision: number;
+  onClose: () => void;
+}) {
+  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const { result } = useLeadRequest<LeadHistoricalDetail>(
+    '/api/leads/historico/' + id + '?page=' + page,
+    revision + retry,
+  );
+
+  const lead = result?.data?.lead;
+  const events = result?.data?.events;
+
+  return (
+    <Dialog open onOpenChange={(open) => {
+      if (!open) onClose();
+    }}>
+      <DialogContent className="master-dialog lead-detail">
+        <DialogTitle>
+          {lead ? leadName(lead.display_name) : 'Histórico comercial'}
+        </DialogTitle>
+        <DialogDescription>
+          Registro comercial preservado. Não representa o estado atual do cliente.
+        </DialogDescription>
+
+        {!result ? (
+          <Loading />
+        ) : result.error ? (
+          <div className="alert error" role="alert">
+            {result.error}
+            <button type="button" onClick={() => setRetry(retry + 1)}>
+              Tentar novamente
+            </button>
+          </div>
+        ) : lead && events ? (
+          <>
+            <span className="lead-record-id">{lead.id}</span>
+            <Facts items={[
+              ['Segmento', leadSegments[lead.segment ?? 'SEM_SEGMENTO']],
+              ['Serviços', lead.services.length
+                ? lead.services.map((service) => leadServices[service]).join(', ')
+                : 'Não informados'],
+              ['Data do evento', lead.event_date
+                ? shortDate(lead.event_date)
+                : 'Não informada'],
+              ['Registro comercial verificado em', formatDate(lead.scope_verified_at)],
+            ]} />
+            <h3>Histórico comercial da demanda</h3>
+            <HistoryRows events={events.rows} />
+            <Pagination {...events} onPage={setPage} />
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function LeadWorkspace({ tab }: { tab: LeadTab }) {
   const [draft, setDraft] = useState(emptyFilters);
   const [applied, setApplied] = useState(emptyFilters);
@@ -612,8 +648,9 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState('');
   const [command, setCommand] = useState<{
-    lead: LeadEntry;
+    leadId: string;
     requestId: string;
+    lease: symbol;
   }>();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -635,14 +672,20 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
     if (applied[key].trim()) params.set(key, applied[key].trim());
   }
   if (tab !== 'visao-geral') params.set('page', String(page));
-  const { result, last } = useLeadRequest<LeadView>(
+  const { result, snapshot, isCurrent } = useLeadRequest<LeadView>(
     '/api/leads/' + tab + '?' + params,
     revision,
   );
   const data = result?.data;
+  const lease = snapshot.status === 'ready' ? snapshot.lease : undefined;
+  const currentRows = data && data.tab !== 'historico' && data.tab !== 'visao-geral'
+    ? data.leads.rows : [];
+  const commandLead = command && isCurrent(command.lease)
+    ? currentRows.find((row) => row.id === command.leadId) : undefined;
+  const validCommand = commandLead?.action && command ? { ...command, lead: commandLead } : undefined;
   const runAction = async () => {
-    if (!command?.lead.action || busy) return;
-    const { lead, requestId } = command;
+    if (!validCommand?.lead.action || busy || !isCurrent(validCommand.lease)) return;
+    const { lead, requestId } = validCommand;
     setBusy(true);
     setFeedback({});
     try {
@@ -679,7 +722,11 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
   const begin = (lead: LeadEntry) => {
     setDetail('');
     setFeedback({});
-    setCommand({ lead, requestId: crypto.randomUUID() });
+    const currentLead = currentRows.find((row) => row.id === lead.id);
+    if (!lease || !isCurrent(lease) || !currentLead?.action ||
+        currentLead.classification_version !== lead.classification_version ||
+        currentLead.action !== lead.action) return;
+    setCommand({ leadId: currentLead.id, requestId: crypto.randomUUID(), lease });
   };
   let rows: LeadPage<LeadEntry> | LeadPage<LeadHistory> | undefined;
   if (data?.tab === 'historico') rows = data.events;
@@ -693,14 +740,14 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
             <strong>
               {data.demo
                 ? 'Ambiente de demonstração · dados fictícios'
-                : data.integration === 'DESABILITADA'
-                  ? 'Integração desabilitada'
-                  : 'Integração não configurada'}
+                : leadIntegrationStates[data.integration]}
             </strong>
             <p>
               {data.demo
                 ? 'Conjunto local de homologação. A captação e a sincronização reais estão desativadas.'
-                : 'Sem captação ou sincronização automática. A ausência de registros locais não indica que a fila do BotConversa está vazia.'}
+                : data.integration === 'OPERACIONAL'
+                  ? 'Integração habilitada. Os dados exibidos dependem da última observação comercial verificada.'
+                  : 'A ausência de registros locais não indica que a fila do BotConversa está vazia.'}
             </p>
           </div>
         </aside>
@@ -711,7 +758,7 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
       </div>
       <LeadFilters
         tab={tab}
-        sellers={last?.sellers ?? []}
+        sellers={data?.sellers ?? []}
         draft={draft}
         onDraft={setDraft}
         onApply={(ev) => {
@@ -728,7 +775,7 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
       {feedback.success && (
         <output className="alert success">{feedback.success}</output>
       )}
-      {feedback.error && !command && (
+      {feedback.error && !validCommand && (
         <div className="alert error" role="alert">
           {feedback.error}
         </div>
@@ -770,7 +817,15 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
           </>
         )
       )}
-      {detail && (
+      {detail && tab === 'historico' && (
+        <LeadHistoricalDialog
+          key={detail}
+          id={detail}
+          revision={revision}
+          onClose={() => setDetail('')}
+        />
+      )}
+      {detail && tab !== 'historico' && (
         <LeadDetailDialog
           key={detail}
           id={detail}
@@ -779,7 +834,7 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
           onAction={begin}
         />
       )}
-      {command?.lead.action && (
+      {validCommand?.lead.action && (
         <Dialog
           open
           onOpenChange={(open) => {
@@ -787,9 +842,9 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
           }}
         >
           <DialogContent className="master-dialog confirmation-dialog">
-            <DialogTitle>{actionLabel[command.lead.action]}?</DialogTitle>
+            <DialogTitle>{actionLabel[validCommand.lead.action]}?</DialogTitle>
             <DialogDescription>
-              {leadName(command.lead.display_name)}. A classificação será
+              {leadName(validCommand.lead.display_name)}. A classificação será
               alterada somente na Master Agenda.
             </DialogDescription>
             {feedback.error && (

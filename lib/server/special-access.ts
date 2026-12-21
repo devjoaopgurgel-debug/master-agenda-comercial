@@ -6,6 +6,7 @@ import { readSessionToken } from './session-cookie';
 const capabilities = {
   TECHNICAL_OWNER: [
     'leads:read',
+    'leads:self-service',
     'technical:settings',
     'technical:integrations',
     'technical:sync',

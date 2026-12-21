@@ -329,7 +329,7 @@ void test('new observation invalidates previous commercial confirmation', async 
   try {
     await db.query(
       `UPDATE master_leads.commercial_leads
-       SET last_observed_at=now()-interval '1 second'
+       SET last_observed_at=now()
        WHERE id=$1`,
       [ownLead],
     );
@@ -477,5 +477,437 @@ void test('seller service rejects forged user identity', async () => {
       sessions.get(people.seller.id),
     ),
     { status: 401 },
+  );
+});
+
+async function readSupervisorScope(
+  name: string,
+  id = ownLead,
+  token = sessions.get(people[name].id) ?? '',
+) {
+  return asUser(people[name], async (tx) => {
+    await tx.query(
+      "SELECT set_config('app.session_token_hash',$1,true)",
+      [token ? digest(token) : ''],
+    );
+
+    const result = await tx.query<{ allowed: boolean }>(
+      'SELECT master_internal.lead_active_commercial_scope($1) AS allowed',
+      [id],
+    );
+
+    return result.rows[0].allowed;
+  });
+}
+
+void test('prepare isolated supervisor identities', async () => {
+  const db = await database();
+  const hash = await hashPassword(password);
+
+  for (const name of ['supervisor', 'admin']) {
+    const { rows: [profile] } = await db.query<Profile>(
+      `INSERT INTO profiles(
+        name,email,password_hash,role,phone
+      ) VALUES($1,$2,$3,'ADMIN','11999999999')
+      RETURNING id,name,email,role,active,status,phone,commercial_area`,
+      [name, name + '@supervisor-test.example', hash],
+    );
+
+    people[name] = profile;
+  }
+
+  await db.query(
+    `INSERT INTO master_internal.special_access(profile_id,access_kind)
+     VALUES($1,'TECHNICAL_OWNER'),($2,'LEAD_SUPERVISOR')`,
+    [people.owner.id, people.supervisor.id],
+  );
+
+  for (const name of ['owner', 'supervisor', 'admin']) {
+    const session = await authenticate({
+      email: people[name].email,
+      password,
+    });
+
+    sessions.set(people[name].id, session.raw);
+  }
+
+  await db.query(
+    `INSERT INTO master_internal.integration_user_mappings(
+       connection_id,external_responsible_id,profile_id,linked_by
+     ) VALUES($1,'supervisor',$2,$3)`,
+    [connection, people.supervisor.id, people.owner.id],
+  );
+
+  await restoreOwnLead();
+});
+
+void test('authorized supervisor and technical owner validate commercial scope', async () => {
+  for (const name of ['supervisor', 'owner', 'admin']) {
+    assert.equal(await readSupervisorScope(name), true);
+    assert.equal(await readSupervisorScope(name, otherLead), true);
+  }
+});
+
+void test('ordinary users and invalid sessions cannot validate supervisor scope', async () => {
+  for (const name of ['seller', 'secondSeller']) {
+    assert.equal(await readSupervisorScope(name), false);
+  }
+
+  assert.equal(
+    await readSupervisorScope('supervisor', ownLead, ''),
+    false,
+  );
+
+  assert.equal(
+    await readSupervisorScope('supervisor', ownLead, 'invalid-token'),
+    false,
+  );
+
+  assert.equal(
+    await readSupervisorScope(
+      'supervisor',
+      ownLead,
+      sessions.get(people.owner.id),
+    ),
+    false,
+  );
+});
+
+void test('supervisor scope rejects disabled integration', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      'UPDATE master_internal.integration_connections SET enabled=false WHERE id=$1',
+      [connection],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+  } finally {
+    await db.query(
+      'UPDATE master_internal.integration_connections SET enabled=true WHERE id=$1',
+      [connection],
+    );
+  }
+});
+
+void test('supervisor scope rejects expired and future observations', async () => {
+  const db = await database();
+
+  try {
+    for (const minutes of [-10, 10]) {
+      await db.query(
+        `UPDATE master_leads.commercial_leads
+         SET last_observed_at=now()+($2::int * interval '1 minute')
+         WHERE id=$1`,
+        [ownLead, minutes],
+      );
+
+      await confirmFixtureScope(ownLead);
+
+      assert.equal(await readSupervisorScope('supervisor'), false);
+    }
+  } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('supervisor scope rejects closed and unconfirmed leads', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      "UPDATE master_leads.commercial_leads SET case_status='ENCERRADO' WHERE id=$1",
+      [ownLead],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+
+    await db.query(
+      "UPDATE master_leads.commercial_leads SET case_status='ABERTO' WHERE id=$1",
+      [ownLead],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+  } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('supervisor scope hides outside sector and requires confirmed commercial return', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET responsibility='OUTRO_SETOR',
+           responsible_user_id=NULL
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET responsibility='SUPERVISAO',
+           responsible_user_id=$2,
+           last_observed_at=now()
+       WHERE id=$1`,
+      [ownLead, people.supervisor.id],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+
+    await confirmFixtureScope(ownLead);
+
+    assert.equal(await readSupervisorScope('supervisor'), true);
+    assert.deepEqual(await readOwn('seller'), []);
+  } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('supervisor scope rejects ended responsible mapping', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_internal.integration_user_mappings
+       SET ended_at=now()
+       WHERE connection_id=$1 AND profile_id=$2`,
+      [connection, people.seller.id],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+  } finally {
+    await db.query(
+      `UPDATE master_internal.integration_user_mappings
+       SET ended_at=NULL
+       WHERE connection_id=$1 AND profile_id=$2`,
+      [connection, people.seller.id],
+    );
+  }
+});
+
+void test('supervisor scope rejects mappings newer than commercial observation', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET last_observed_at=now()-interval '1 minute'
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
+    await db.query(
+      `UPDATE master_internal.integration_user_mappings
+       SET linked_at=now()
+       WHERE connection_id=$1 AND profile_id=$2`,
+      [connection, people.seller.id],
+    );
+
+    assert.equal(await readSupervisorScope('supervisor'), false);
+  } finally {
+    await restoreOwnLead();
+  }
+
+  assert.equal(await readSupervisorScope('supervisor'), true);
+});
+
+
+async function readActiveWorkspace(
+  name: string,
+  token = sessions.get(people[name].id) ?? '',
+) {
+  return asUser(people[name], async (tx) => {
+    await tx.query(
+      "SELECT set_config('app.session_token_hash',$1,true)",
+      [token ? digest(token) : ''],
+    );
+
+    const result = await tx.query<{ id: string }>(
+      'SELECT id FROM master_leads.active_commercial_workspace ORDER BY id',
+    );
+
+    return result.rows.map((row) => row.id);
+  });
+}
+
+void test('active workspace exposes confirmed leads to authorized supervision', async () => {
+  await restoreOwnLead();
+
+  const expected = [ownLead, otherLead].sort();
+
+  assert.deepEqual(await readActiveWorkspace('supervisor'), expected);
+  assert.deepEqual(await readActiveWorkspace('owner'), expected);
+  assert.deepEqual(await readActiveWorkspace('admin'), expected);
+});
+
+void test('active workspace denies ordinary users and invalid sessions', async () => {
+  for (const name of ['seller', 'secondSeller']) {
+    assert.deepEqual(await readActiveWorkspace(name), []);
+  }
+
+  assert.deepEqual(
+    await readActiveWorkspace('supervisor', 'invalid-token'),
+    [],
+  );
+
+  assert.deepEqual(
+    await readActiveWorkspace(
+      'supervisor',
+      sessions.get(people.owner.id),
+    ),
+    [],
+  );
+});
+
+void test('active workspace removes leads transferred outside commercial scope', async () => {
+  const db = await database();
+
+  await restoreOwnLead();
+
+  assert.ok(
+    (await readActiveWorkspace('supervisor')).includes(ownLead),
+  );
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET responsibility='OUTRO_SETOR',
+           responsible_user_id=NULL
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    assert.deepEqual(
+      await readActiveWorkspace('supervisor'),
+      [otherLead],
+    );
+
+    assert.deepEqual(
+      await readActiveWorkspace('owner'),
+      [otherLead],
+    );
+  } finally {
+    await restoreOwnLead();
+  }
+
+  assert.ok(
+    (await readActiveWorkspace('supervisor')).includes(ownLead),
+  );
+});
+
+void test('active workspace hides stale and closed leads', async () => {
+  const db = await database();
+
+  try {
+    await db.query(
+      `UPDATE master_leads.commercial_leads
+       SET last_observed_at=now()-interval '10 minutes'
+       WHERE id=$1`,
+      [ownLead],
+    );
+
+    await confirmFixtureScope(ownLead);
+
+    assert.deepEqual(
+      await readActiveWorkspace('supervisor'),
+      [otherLead],
+    );
+
+    await restoreOwnLead();
+
+    await db.query(
+      "UPDATE master_leads.commercial_leads SET case_status='ENCERRADO' WHERE id=$1",
+      [ownLead],
+    );
+
+    assert.deepEqual(
+      await readActiveWorkspace('supervisor'),
+      [otherLead],
+    );
+  } finally {
+    await restoreOwnLead();
+  }
+});
+
+void test('active workspace hides all leads when integration is disabled', async () => {
+  const db = await database();
+
+  assert.equal(
+    (await readActiveWorkspace('supervisor')).length,
+    2,
+  );
+
+  try {
+    await db.query(
+      'UPDATE master_internal.integration_connections SET enabled=false WHERE id=$1',
+      [connection],
+    );
+
+    assert.deepEqual(await readActiveWorkspace('supervisor'), []);
+    assert.deepEqual(await readActiveWorkspace('owner'), []);
+  } finally {
+    await db.query(
+      'UPDATE master_internal.integration_connections SET enabled=true WHERE id=$1',
+      [connection],
+    );
+  }
+});
+
+
+void test('replacement mapping requires fresh commercial confirmation', async () => {
+  const db = await database();
+
+  await restoreOwnLead();
+
+  assert.deepEqual(
+    (await readOwn('seller')).map((row) => row.id),
+    [ownLead],
+  );
+
+  assert.equal(await readSupervisorScope('supervisor'), true);
+
+  await db.transaction(async (tx) => {
+    await tx.query(
+      `UPDATE master_internal.integration_user_mappings
+       SET ended_at=now()
+       WHERE connection_id=$1 AND profile_id=$2
+         AND ended_at IS NULL`,
+      [connection, people.seller.id],
+    );
+
+    await tx.query(
+      `INSERT INTO master_internal.integration_user_mappings(
+         connection_id, external_responsible_id,
+         profile_id, linked_by, linked_at
+       ) VALUES($1,'replacement-seller',$2,$3,now())`,
+      [connection, people.seller.id, people.owner.id],
+    );
+  });
+
+  assert.deepEqual(await readOwn('seller'), []);
+  assert.equal(await readSupervisorScope('supervisor'), false);
+
+  assert.ok(
+    !(await readActiveWorkspace('supervisor')).includes(ownLead),
+  );
+
+  await restoreOwnLead();
+
+  assert.deepEqual(
+    (await readOwn('seller')).map((row) => row.id),
+    [ownLead],
+  );
+
+  assert.equal(await readSupervisorScope('supervisor'), true);
+
+  assert.ok(
+    (await readActiveWorkspace('supervisor')).includes(ownLead),
   );
 });

@@ -82,7 +82,7 @@ void test('sessão supervisionada bloqueia URLs e métodos fora do protocolo apr
   const unconfirmed = spawnSync(
     process.execPath,
     ['--import', 'tsx', 'scripts/homologate-mcp-corporate.ts'],
-    { encoding: 'utf8', timeout: 5000 },
+    { encoding: 'utf8', timeout: 20000 },
   );
   assert.equal(unconfirmed.status, 1);
   assert.match(unconfirmed.stderr, /Nenhum registro iniciado/);

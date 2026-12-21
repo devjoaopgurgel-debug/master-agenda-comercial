@@ -137,8 +137,19 @@ export type LeadOverview = {
     segments: LeadSegment[];
   }[];
 };
+export const leadIntegrationStates = {
+  NAO_CONFIGURADA: 'Integração não configurada',
+  AGUARDANDO_HOMOLOGACAO: 'Aguardando homologação',
+  OPERACIONAL: 'Integração habilitada',
+  PAUSADA: 'Integração pausada',
+  REAUTENTICACAO_NECESSARIA: 'Reautenticação necessária',
+  DESCONECTADA: 'Integração desconectada',
+  DESABILITADA_SEGURANCA: 'Desabilitada por segurança',
+  DESABILITADA: 'Integração desabilitada',
+} as const;
+
 export type LeadView = {
-  integration: 'DESABILITADA' | 'NAO_CONFIGURADA';
+  integration: keyof typeof leadIntegrationStates;
   demo: boolean;
   sellers: LeadPerson[];
   from: string;
@@ -152,6 +163,19 @@ export type LeadView = {
     }
 );
 export type LeadDetail = { lead: LeadEntry; events: LeadPage<LeadHistory> };
+
+export type LeadHistoricalDetail = {
+  historical: true;
+  lead: {
+    id: string;
+    display_name: string | null;
+    segment: LeadEntry['segment'];
+    services: LeadEntry['services'];
+    event_date: string | null;
+    scope_verified_at: string;
+  };
+  events: LeadPage<LeadHistory>;
+};
 
 export function leadDuration(minutes: number | null) {
   if (minutes === null) return 'Sem horário conhecido';
