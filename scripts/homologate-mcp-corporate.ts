@@ -20,6 +20,7 @@ import {
 } from '../lib/server/mcp-homologation';
 import { collectMcpCatalog } from '../lib/server/mcp-local-transport';
 import { McpVault, type Sealed } from '../lib/server/mcp-crypto';
+import { requireCorporateMcpExecution } from '../lib/mcp-preparation';
 
 const formContent = 'application/x-www-form-urlencoded';
 const labToken = z.object({
@@ -43,6 +44,7 @@ const labToken = z.object({
     .optional(),
 });
 async function main() {
+  requireCorporateMcpExecution();
   const [flag, baselineFile] = process.argv.slice(2);
   if (flag !== '--supervisionado' || !baselineFile || !process.stdin.isTTY)
     throw new Error(

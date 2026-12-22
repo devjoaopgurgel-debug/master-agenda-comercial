@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { after, before, test } from 'node:test';
@@ -10,6 +10,10 @@ import { database, closeDatabase, asUser, type Db } from '../lib/server/db';
 import { hashPassword } from '../lib/server/security';
 import { McpVault } from '../lib/server/mcp-crypto';
 import { LocalMcpAuthorization } from '../lib/server/mcp-oauth';
+import { readTechnicalView } from '../lib/server/technical-settings';
+import { connectionLabels } from '../lib/technical-settings';
+import { simulateMcpSafetyTransition } from '../lib/server/mcp-safety-simulation';
+import { recordSimulatedCommercialObservation } from '../lib/server/simulated-commercial-history';
 import {
   localEndpoint,
   listLocalMcpCatalog,
@@ -39,6 +43,8 @@ let rejected = false,
 const calls: string[] = [];
 let beforeRefreshResponse: (() => Promise<void>) | undefined;
 let rotationFault: 'missing' | 'unchanged' | null = null;
+let mcpDenied = false;
+let beforeCatalogResponse: (() => Promise<void>) | undefined;
 const server = createServer(async (request, response) => {
   const reply = (data: unknown, status = 200) => {
     response.writeHead(status, { 'Content-Type': 'application/json' });
@@ -85,7 +91,7 @@ const server = createServer(async (request, response) => {
     });
   }
   if (request.url === '/mcp') {
-    if (request.headers.authorization !== 'Bearer ' + access)
+    if (mcpDenied || request.headers.authorization !== 'Bearer ' + access)
       return reply({}, 401);
     if (request.method === 'DELETE') {
       calls.push('DELETE');
@@ -116,6 +122,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (msg.method === 'tools/list') {
+      await beforeCatalogResponse?.();
       const result = {
         jsonrpc: '2.0',
         id: msg.id,
@@ -518,4 +525,243 @@ void test('refresh omitido ou reutilizado após rotação exige novo consentimen
       rotationFault = null;
     }
   }
+});
+
+void test('diagnóstico mínimo e recusa MCP invalidam somente a autorização atual', async () => {
+  await authorize();
+  assert.deepEqual(await client.diagnostics(owner), {
+    status: 'AUTORIZADA',
+    expired: false,
+    reserved: false,
+    reservationExpired: false,
+  });
+  for (const actor of actors.slice(1))
+    await assert.rejects(client.diagnostics(actor), { status: 403 });
+  mcpDenied = true;
+  const previous = refreshes;
+  try {
+    await assert.rejects(client.catalog(owner), { status: 409 });
+  } finally {
+    mcpDenied = false;
+  }
+  assert.equal((await client.diagnostics(owner)).status, 'REAUTENTICACAO');
+  await assert.rejects(client.catalog(owner), { status: 409 });
+  assert.equal(refreshes, previous);
+});
+
+void test('perda após rotação antes da persistência mantém reserva e não repete token anterior', async () => {
+  await authorize();
+  await db.query(
+    'UPDATE master_internal.mcp_credentials SET expires_at=now() WHERE connection_id=$1',
+    [connection],
+  );
+  let fail = true;
+  const intercepted: Db = {
+    ...db,
+    transaction: (fn) =>
+      db.transaction((tx) =>
+        fn({
+          ...tx,
+          query: async <T>(sql: string, params?: unknown[]) => {
+            if (fail && sql.includes('SET ciphertext=$2,expires_at=')) {
+              fail = false;
+              throw new Error('Falha fictícia de persistência');
+            }
+            return tx.query<T>(sql, params);
+          },
+        }),
+      ),
+  };
+  const faultClient = new LocalMcpAuthorization(
+    intercepted,
+    vault,
+    connection,
+    config(),
+  );
+  const previous = refreshes;
+  await assert.rejects(faultClient.catalog(owner), { status: 409 });
+  assert.equal(refreshes, previous + 1);
+  assert.equal((await client.diagnostics(owner)).reserved, true);
+  await assert.rejects(client.catalog(owner), { status: 409 });
+  await db.query(
+    'UPDATE master_internal.mcp_credentials SET refresh_until=now() WHERE connection_id=$1',
+    [connection],
+  );
+  await assert.rejects(client.catalog(owner), { status: 409 });
+  assert.equal(refreshes, previous + 1);
+  assert.equal((await client.diagnostics(owner)).status, 'REAUTENTICACAO');
+});
+
+void test('resposta de catálogo em trânsito é descartada após substituição da autorização', async () => {
+  await authorize();
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  beforeCatalogResponse = () => {
+    entered();
+    return waiting;
+  };
+  const pending = assert.rejects(client.catalog(owner), { status: 409 });
+  await started;
+  try {
+    await authorize();
+    release();
+    await pending;
+  } finally {
+    release();
+    beforeCatalogResponse = undefined;
+  }
+  assert.equal((await client.diagnostics(owner)).status, 'AUTORIZADA');
+});
+
+void test('pausa invalida prova e rodada, preserva histórico; preparação é desabilitada; emergência não reabre', async () => {
+  await authorize();
+  const transition = (action: string) =>
+    simulateMcpSafetyTransition(owner, { connectionId: connection, action });
+  for (const actor of actors.slice(1))
+    await assert.rejects(
+      simulateMcpSafetyTransition(actor, {
+        connectionId: connection,
+        action: 'PAUSAR',
+      }),
+      { status: 403 },
+    );
+  await assert.rejects(
+    simulateMcpSafetyTransition(
+      { ...owner, sessionToken: actors[1].sessionToken },
+      { connectionId: connection, action: 'PAUSAR' },
+    ),
+    { status: 403 },
+  );
+  await db.query(
+    `UPDATE master_internal.integration_connections SET enabled=true,connection_status='OPERACIONAL',source_approved_at=now(),source_approved_by=$2,responsibility_scope_mode='SIMULACAO' WHERE id=$1`,
+    [connection, owner.user.id],
+  );
+  const diagnostic = await readTechnicalView(
+    owner.user,
+    'diagnostico',
+    new URLSearchParams(),
+    owner.sessionToken,
+  );
+  assert.equal(diagnostic.tab, 'diagnostico');
+  assert.equal(diagnostic.integration?.connection_status, 'OPERACIONAL');
+  assert.equal(diagnostic.integration?.enabled, true);
+  assert.equal(diagnostic.mcp.external, 'BLOQUEADA');
+  assert.equal(diagnostic.mcp.realToolsAuthorized, 0);
+  assert.equal(diagnostic.mcp.lifecycle, 'SOMENTE_SIMULACAO');
+  assert.equal(
+    connectionLabels.OPERACIONAL,
+    'Operacional · execução real bloqueada',
+  );
+  await assert.rejects(client.catalog(owner), { status: 403 });
+  await db.query(
+    'INSERT INTO master_internal.integration_user_mappings(connection_id,external_responsible_id,profile_id,linked_by) VALUES($1,$2,$3,$4)',
+    [connection, '17', actors[1].user.id, owner.user.id],
+  );
+  const {
+    rows: [lead],
+  } = await db.query<{ id: string }>(
+    `INSERT INTO master_leads.commercial_leads(connection_id,company_id,demand_key,external_contact_id,captured_at) VALUES($1,'210917','901','901',now()-interval '1 minute') RETURNING id`,
+    [connection],
+  );
+  await recordSimulatedCommercialObservation({
+    id: randomUUID(),
+    leadId: lead.id,
+    companyId: '210917',
+    contactId: '901',
+    observedAt: new Date(),
+    scope: 'COMERCIAL',
+    caseStatus: 'ABERTO',
+    externalResponsibleId: '17',
+    snapshot: {
+      displayName: 'Contato fictício',
+      segment: null,
+      services: [],
+      eventDate: null,
+    },
+  });
+  const beforeHistory = (
+    await db.query(
+      'SELECT * FROM master_leads.verified_commercial_history WHERE lead_id=$1',
+      [lead.id],
+    )
+  ).rows;
+  assert.ok(beforeHistory.length > 0);
+  await db.query(
+    `INSERT INTO master_internal.commercial_sync_runs(connection_id,expires_at,status) VALUES($1,now()+interval '1 minute','EXECUTANDO')`,
+    [connection],
+  );
+  assert.equal((await transition('PAUSAR')).status, 'PAUSADA');
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT information_status,commercial_scope_confirmed_at FROM master_leads.commercial_leads WHERE id=$1',
+        [lead.id],
+      )
+    ).rows,
+    [
+      {
+        information_status: 'DESATUALIZADA',
+        commercial_scope_confirmed_at: null,
+      },
+    ],
+  );
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT * FROM master_leads.verified_commercial_history WHERE lead_id=$1',
+        [lead.id],
+      )
+    ).rows,
+    beforeHistory,
+  );
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT status FROM master_internal.commercial_sync_runs WHERE connection_id=$1',
+        [connection],
+      )
+    ).rows,
+    [{ status: 'PARCIAL' }],
+  );
+  await assert.rejects(client.begin(owner), { status: 409 });
+  assert.equal((await client.diagnostics(owner)).status, 'REAUTENTICACAO');
+  assert.equal((await transition('PREPARAR_HOMOLOGACAO')).enabled, false);
+  await authorize();
+  assert.equal(
+    (await transition('REQUERER_REAUTENTICACAO')).status,
+    'REAUTENTICACAO_NECESSARIA',
+  );
+  await assert.rejects(client.catalog(owner), { status: 409 });
+  await transition('PREPARAR_HOMOLOGACAO');
+  await authorize();
+  assert.equal((await transition('DESCONECTAR')).status, 'DESCONECTADA');
+  await transition('PREPARAR_HOMOLOGACAO');
+  await authorize();
+  assert.equal(
+    (await transition('DESLIGAR_SEGURANCA')).status,
+    'DESABILITADA_SEGURANCA',
+  );
+  await assert.rejects(transition('PREPARAR_HOMOLOGACAO'), { status: 409 });
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT enabled,responsibility_scope_mode,responsibility_scope_valid_from FROM master_internal.integration_connections WHERE id=$1',
+        [connection],
+      )
+    ).rows,
+    [
+      {
+        enabled: false,
+        responsibility_scope_mode: 'DESABILITADA',
+        responsibility_scope_valid_from: null,
+      },
+    ],
+  );
+  assert.equal((await client.diagnostics(owner)).status, 'DESCONECTADA_LOCAL');
+  await assert.rejects(client.begin(owner), { status: 409 });
 });

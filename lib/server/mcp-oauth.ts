@@ -8,7 +8,11 @@ import {
   listLocalMcpCatalog,
   localEndpoint,
   readLimited,
+  schemaFingerprint,
+  McpAuthorizationRejected,
+  rehearseLocalMcpTools,
 } from './mcp-local-transport';
+import { requireIsolatedMcpSimulation } from './mcp-subscriber-simulation';
 
 const verifierSchema = z.string().regex(/^[\w-]{43}$/);
 const opaque = z.string().regex(/^[\x21-\x7e]{1,8192}$/);
@@ -81,6 +85,7 @@ export class LocalMcpAuthorization {
     private readonly connectionId: string,
     config: Config,
   ) {
+    requireIsolatedMcpSimulation();
     const issuer = localEndpoint(config.issuer);
     for (const url of [
       config.authorizationEndpoint,
@@ -121,11 +126,19 @@ export class LocalMcpAuthorization {
   private async scoped<T>(
     actor: Actor,
     operation: (tx: Db) => Promise<T>,
+    allowBlocked = false,
   ): Promise<T> {
+    requireIsolatedMcpSimulation();
     const result = await this.db.transaction(async (tx) => {
       await tx.query(
         "SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",
         [actor.user.id, digest(actor.sessionToken)],
+      );
+      await tx.exec('SET LOCAL ROLE master_app');
+      const {
+        rows: [integration],
+      } = await tx.query<{ connection_status: string }>(
+        'SELECT connection_status FROM master_internal.technical_integration_status()',
       );
       await tx.exec('SET LOCAL ROLE master_mcp_runtime');
       const {
@@ -138,6 +151,13 @@ export class LocalMcpAuthorization {
         await this.audit(tx, 'ACESSO_NEGADO', null);
         return { allowed: false } as const;
       }
+      if (
+        !allowBlocked &&
+        !['NAO_CONFIGURADA', 'AGUARDANDO_HOMOLOGACAO'].includes(
+          integration?.connection_status,
+        )
+      )
+        throw new HttpError(409, 'Integração bloqueada.');
       return { allowed: true, value: await operation(tx) } as const;
     });
     if (!result.allowed) throw new HttpError(403, 'Acesso não autorizado.');
@@ -325,13 +345,13 @@ export class LocalMcpAuthorization {
     }
   }
 
-  private async reauth(tx: Db, actor: Actor) {
+  private async reauth(tx: Db, actor: Actor, event: Event = 'FALHA_RENOVACAO') {
     await tx.query(
       `UPDATE master_internal.mcp_credentials SET ciphertext=NULL,expires_at=NULL,
       refresh_id=NULL,refresh_until=NULL,status='REAUTENTICACAO' WHERE connection_id=$1`,
       [this.connectionId],
     );
-    await this.audit(tx, 'FALHA_RENOVACAO', actor.user.id);
+    await this.audit(tx, event, actor.user.id);
   }
 
   private async usableToken(actor: Actor) {
@@ -364,7 +384,12 @@ export class LocalMcpAuthorization {
         await this.reauth(tx, actor);
         return { status: 'REAUTH' } as const;
       }
-      if (row.fresh) return { status: 'OK', access: tokens.access } as const;
+      if (row.fresh)
+        return {
+          status: 'OK',
+          access: tokens.access,
+          generation: schemaFingerprint(row.ciphertext),
+        } as const;
       await tx.query(
         `UPDATE master_internal.mcp_credentials SET refresh_id=$2,
         refresh_until=clock_timestamp()+interval '15 seconds' WHERE connection_id=$1`,
@@ -372,7 +397,7 @@ export class LocalMcpAuthorization {
       );
       return { status: 'RENEW', refresh: tokens.refresh } as const;
     });
-    if (operation.status === 'OK') return operation.access;
+    if (operation.status === 'OK') return operation;
     if (operation.status === 'BUSY')
       throw new HttpError(409, 'Renovação em andamento.');
     if (operation.status === 'REAUTH') throw reauthorize();
@@ -384,7 +409,8 @@ export class LocalMcpAuthorization {
         grant_type: 'refresh_token',
         refresh_token: operation.refresh,
       });
-      if (!renewed.refresh_token || renewed.refresh_token === operation.refresh) renewed = undefined;
+      if (!renewed.refresh_token || renewed.refresh_token === operation.refresh)
+        renewed = undefined;
     } catch {
       /* A rejeição ou resposta ambígua requer nova autorização. */
     }
@@ -400,42 +426,129 @@ export class LocalMcpAuthorization {
         await this.reauth(tx, actor);
         return false;
       }
+      const protectedValue = this.protect(renewed, renewed.refresh_token!);
       await tx.query(
         `UPDATE master_internal.mcp_credentials SET ciphertext=$2,expires_at=clock_timestamp()+make_interval(secs=>$3),
         refresh_id=NULL,refresh_until=NULL WHERE connection_id=$1`,
-        [
-          this.connectionId,
-          this.protect(renewed, renewed.refresh_token!),
-          renewed.expires_in,
-        ],
+        [this.connectionId, protectedValue, renewed.expires_in],
       );
       await this.audit(tx, 'RENOVADA_SIMULACAO', actor.user.id);
-      return true;
+      return schemaFingerprint(protectedValue);
+    }).catch((error) => {
+      // A reserved refresh is never retried after an uncertain persistence result.
+      if (error instanceof HttpError) throw error;
+      throw reauthorize();
     });
     if (!applied || !renewed) throw reauthorize();
-    return renewed.access_token;
+    return { access: renewed.access_token, generation: applied };
+  }
+
+  private async validateGeneration(
+    actor: Actor,
+    generation: string,
+    rejected = false,
+  ) {
+    const valid = await this.scoped(actor, async (tx) => {
+      const {
+        rows: [row],
+      } = await tx.query<Credential & { fresh: boolean }>(
+        `SELECT *,expires_at>clock_timestamp() AS fresh FROM master_internal.mcp_credentials
+         WHERE connection_id=$1 FOR UPDATE`,
+        [this.connectionId],
+      );
+      if (
+        !row ||
+        row.status !== 'AUTORIZADA' ||
+        row.refresh_id ||
+        schemaFingerprint(row.ciphertext) !== generation
+      )
+        return false;
+      if (rejected) {
+        await this.reauth(tx, actor, 'FALHA_AUTORIZACAO');
+        return false;
+      }
+      return row.fresh;
+    });
+    if (!valid) throw reauthorize();
+  }
+
+  private async authorizedRequest<T>(
+    actor: Actor,
+    request: (access: string) => Promise<T>,
+  ) {
+    const { access, generation } = await this.usableToken(actor);
+    await this.validateGeneration(actor, generation);
+    let result: T;
+    try {
+      result = await request(access);
+    } catch (error) {
+      if (error instanceof McpAuthorizationRejected)
+        await this.validateGeneration(actor, generation, true);
+      throw error;
+    }
+    await this.validateGeneration(actor, generation);
+    return result;
   }
 
   async catalog(actor: Actor) {
-    return listLocalMcpCatalog(
-      this.config.resource,
-      await this.usableToken(actor),
+    return this.authorizedRequest(actor, (access) =>
+      listLocalMcpCatalog(this.config.resource, access),
+    );
+  }
+
+  async rehearseTools(actor: Actor, fixture: unknown) {
+    return this.authorizedRequest(actor, (access) =>
+      rehearseLocalMcpTools(this.config.resource, access, fixture),
+    );
+  }
+
+  async diagnostics(actor: Actor) {
+    return this.scoped(
+      actor,
+      async (tx) => {
+        const {
+          rows: [row],
+        } = await tx.query<{
+          status: Credential['status'];
+          expired: boolean;
+          reserved: boolean;
+          reservationExpired: boolean;
+        }>(
+          `SELECT status,coalesce(expires_at<=clock_timestamp(),false) AS expired,
+         refresh_id IS NOT NULL AS reserved,coalesce(refresh_until<=clock_timestamp(),false) AS "reservationExpired"
+         FROM master_internal.mcp_credentials WHERE connection_id=$1`,
+          [this.connectionId],
+        );
+        return (
+          row ?? {
+            status: 'NAO_AUTORIZADA' as const,
+            expired: false,
+            reserved: false,
+            reservationExpired: false,
+          }
+        );
+      },
+      true,
     );
   }
 
   async disconnect(actor: Actor) {
-    await this.scoped(actor, async (tx) => {
-      await tx.query(
-        'DELETE FROM master_internal.mcp_oauth_attempts WHERE connection_id=$1',
-        [this.connectionId],
-      );
-      await tx.query(
-        `INSERT INTO master_internal.mcp_credentials(connection_id,status) VALUES($1,'DESCONECTADA_LOCAL')
+    await this.scoped(
+      actor,
+      async (tx) => {
+        await tx.query(
+          'DELETE FROM master_internal.mcp_oauth_attempts WHERE connection_id=$1',
+          [this.connectionId],
+        );
+        await tx.query(
+          `INSERT INTO master_internal.mcp_credentials(connection_id,status) VALUES($1,'DESCONECTADA_LOCAL')
         ON CONFLICT(connection_id) DO UPDATE SET status='DESCONECTADA_LOCAL',ciphertext=NULL,expires_at=NULL,refresh_id=NULL,refresh_until=NULL`,
-        [this.connectionId],
-      );
-      await this.audit(tx, 'DESCONECTADA_LOCAL', actor.user.id);
-    });
+          [this.connectionId],
+        );
+        await this.audit(tx, 'DESCONECTADA_LOCAL', actor.user.id);
+      },
+      true,
+    );
     return {
       status: 'DESCONECTADA_LOCAL',
       remoteRevocation: 'NAO_SOLICITADA',

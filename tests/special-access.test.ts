@@ -190,6 +190,13 @@ void test('console técnico consulta somente a companhia prevista e valida pagin
   assert.equal(overview.integration?.enabled, false);
   assert.equal(overview.integration?.source_approved, false);
   assert.ok(overview.integration?.last_operation_at);
+  const diagnostics = await view('diagnostico');
+  assert.equal(diagnostics.tab,'diagnostico');
+  assert.equal(diagnostics.mcp.external,'BLOQUEADA');
+  assert.equal(diagnostics.mcp.historicalCount,64);
+  assert.equal(diagnostics.mcp.candidateTools.length,5);
+  assert.equal(diagnostics.mcp.realToolsAuthorized,0);
+  assert.equal(diagnostics.mcp.credentialStatus,'NAO_INSPECIONADA');
 
   const directory = await view('permissoes');
   assert.equal(directory.tab, 'permissoes');

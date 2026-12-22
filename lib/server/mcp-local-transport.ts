@@ -1,5 +1,15 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
+import { mcpCandidateTools, type McpCandidateTool } from '../mcp-preparation';
+import {
+  candidateCatalogCompatible,
+  type McpCatalogEntry,
+} from './mcp-historic-contract';
+import { SimulatedCommercialSource } from './mcp-commercial-simulation';
+import {
+  requireIsolatedMcpSimulation,
+  subscriberCompany,
+} from './mcp-subscriber-simulation';
 
 export function localEndpoint(value: string) {
   const url = new URL(value);
@@ -133,10 +143,37 @@ export function schemaFingerprint(input: unknown) {
     .digest('hex');
 }
 
-export async function collectMcpCatalog(
+type Catalog = { version: string; tools: McpCatalogEntry[] };
+type ToolCall = (name: McpCandidateTool, args: object) => Promise<unknown>;
+
+export class McpAuthorizationRejected extends Error {
+  constructor() {
+    super('Autorização MCP recusada.');
+  }
+}
+class RehearsalFailure extends Error {
+  constructor(
+    readonly category:
+      | 'CATALOGO_DIVERGENTE'
+      | 'COMPANHIA_DIVERGENTE'
+      | 'ACESSO_DIVERGENTE'
+      | 'DIRETORIO_INCOMPLETO'
+      | 'RESPONSAVEL_NAO_ELEGIVEL'
+      | 'BUSCA_INCOMPLETA'
+      | 'CONTATO_NAO_ENCONTRADO'
+      | 'DETALHE_DIVERGENTE'
+      | 'RESPOSTA_INCOMPATIVEL'
+      | 'FERRAMENTA_BLOQUEADA',
+  ) {
+    super(category);
+  }
+}
+
+async function withMcpCatalog<T>(
   request: (init: RequestInit) => Promise<Response>,
   accessToken: string,
   timeoutMs: number,
+  consume: (catalog: Catalog, call: ToolCall) => Promise<T>,
   signal?: AbortSignal,
 ) {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -151,7 +188,11 @@ export async function collectMcpCatalog(
   let closed: 'stateless' | 'closed' | 'unsupported' | 'unconfirmed' =
     'stateless';
   async function rpc(
-    method: 'initialize' | 'notifications/initialized' | 'tools/list',
+    method:
+      | 'initialize'
+      | 'notifications/initialized'
+      | 'tools/list'
+      | 'tools/call',
     params?: object,
   ) {
     const notification = method === 'notifications/initialized';
@@ -164,6 +205,8 @@ export async function collectMcpCatalog(
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     try {
+      if (response.status === 401 || response.status === 403)
+        throw new McpAuthorizationRejected();
       if (notification && response.status === 202) return;
       if (notification || !response.ok) throw new Error();
       const type = response.headers.get('content-type')?.split(';')[0];
@@ -238,15 +281,23 @@ export async function collectMcpCatalog(
         seen.add(cursor);
       }
     } while (cursor);
-    return {
+    const catalog = {
       version: initialized.protocolVersion,
       tools: [...tools.values()],
     };
+    return consume(catalog, (name, args) =>
+      rpc('tools/call', { name, arguments: args }),
+    );
   };
   let result: Awaited<ReturnType<typeof run>>;
   try {
     result = await run();
-  } catch {
+  } catch (error) {
+    if (
+      error instanceof McpAuthorizationRejected ||
+      error instanceof RehearsalFailure
+    )
+      throw error;
     throw new Error('Catálogo MCP indisponível ou incompatível.');
   } finally {
     if (headers.has('Mcp-Session-Id')) {
@@ -268,5 +319,203 @@ export async function collectMcpCatalog(
         .catch(() => {});
     }
   }
+  return { result, pages, closed };
+}
+
+// The corporate runner receives only the catalog. It cannot invoke any tool.
+export async function collectMcpCatalog(
+  request: (init: RequestInit) => Promise<Response>,
+  accessToken: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  const { result, pages, closed } = await withMcpCatalog(
+    request,
+    accessToken,
+    timeoutMs,
+    async (catalog) => catalog,
+    signal,
+  );
   return { ...result, pages, closed };
+}
+
+const positiveId = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+const fixturePlan = z.strictObject({
+  managerId: positiveId,
+  subscriberId: positiveId,
+});
+const pageNumber = z.number().int().min(1).max(20);
+const fixedCompany = z.literal(subscriberCompany);
+const directoryInput = z.strictObject({
+  company_id: fixedCompany,
+  page: pageNumber,
+  page_size: z.literal(30),
+});
+const searchInput = directoryInput.extend({
+  assigned_manager_id: positiveId,
+  case: z.literal('open'),
+});
+const detailInput = z.strictObject({
+  company_id: fixedCompany,
+  subscriber_id: positiveId,
+});
+const toolResult = z.object({
+  isError: z.boolean().optional(),
+  structuredContent: z.unknown(),
+});
+
+/**
+ * The sole tools/call entry point in this phase. It accepts an isolated local
+ * fixture only, uses the same bounded protocol as catalog discovery, checks
+ * historical schema fingerprints, and returns no contact or manager data.
+ * The metadata contracts below are deliberately synthetic until the provider
+ * proves the actual response shape at an authorized homologation.
+ */
+export async function rehearseLocalMcpTools(
+  endpoint: string,
+  accessToken: string,
+  input: unknown,
+  signal?: AbortSignal,
+) {
+  requireIsolatedMcpSimulation();
+  const url = localEndpoint(endpoint);
+  const plan = fixturePlan.safeParse(input);
+  if (!plan.success) throw new RehearsalFailure('FERRAMENTA_BLOQUEADA');
+  const { managerId, subscriberId } = plan.data;
+  const { result, pages, closed } = await withMcpCatalog(
+    (init) => fetch(url, { ...init, redirect: 'error' }),
+    accessToken,
+    15_000,
+    async (catalog, call) => {
+      if (!candidateCatalogCompatible(catalog.tools))
+        throw new RehearsalFailure('CATALOGO_DIVERGENTE');
+      const executed = new Set<McpCandidateTool>();
+      let denied: McpAuthorizationRejected | undefined;
+      async function invoke(name: McpCandidateTool, args: object) {
+        requireIsolatedMcpSimulation();
+        const allowed = (() => {
+          switch (name) {
+            case 'list_companies':
+              return z.strictObject({}).safeParse(args).success;
+            case 'get_connection_info':
+              return z
+                .strictObject({ company_id: fixedCompany })
+                .safeParse(args).success;
+            case 'list_managers':
+              return directoryInput.safeParse(args).success;
+            case 'search_subscribers': {
+              const parsed = searchInput.safeParse(args);
+              return (
+                parsed.success && parsed.data.assigned_manager_id === managerId
+              );
+            }
+            case 'get_subscriber': {
+              const parsed = detailInput.safeParse(args);
+              return (
+                parsed.success && parsed.data.subscriber_id === subscriberId
+              );
+            }
+            default:
+              return false;
+          }
+        })();
+        if (!allowed) throw new RehearsalFailure('FERRAMENTA_BLOQUEADA');
+        const reply = toolResult.safeParse(
+          await call(name, args).catch((error) => {
+            if (error instanceof McpAuthorizationRejected) denied = error;
+            throw error;
+          }),
+        );
+        if (
+          !reply.success ||
+          reply.data.isError ||
+          reply.data.structuredContent === undefined
+        )
+          throw new RehearsalFailure('RESPOSTA_INCOMPATIVEL');
+        executed.add(name);
+        return reply.data.structuredContent;
+      }
+
+      const companies = z
+        .object({ result: z.array(z.object({ id: fixedCompany })).length(1) })
+        .safeParse(await invoke('list_companies', {}));
+      if (!companies.success)
+        throw new RehearsalFailure('COMPANHIA_DIVERGENTE');
+      const connection = z
+        .object({ company_id: fixedCompany, mode: z.literal('read') })
+        .safeParse(
+          await invoke('get_connection_info', {
+            company_id: subscriberCompany,
+          }),
+        );
+      if (!connection.success) throw new RehearsalFailure('ACESSO_DIVERGENTE');
+
+      // Reuse the exact, minimized observation schemas of the sync simulator.
+      const source = new SimulatedCommercialSource({
+        companyId: subscriberCompany,
+        access: 'read',
+        invoke: (name, args) => invoke(name, args),
+      });
+      const seen = new Set<number>();
+      let eligible = false;
+      let complete = false;
+      let managerPages = 0;
+      for (let page = 1; page <= 20; page++) {
+        const batch = await source.managers(page);
+        if (denied) throw denied;
+        if (!batch) throw new RehearsalFailure('DIRETORIO_INCOMPLETO');
+        managerPages++;
+        for (const row of batch.rows) {
+          if (seen.has(row.id))
+            throw new RehearsalFailure('DIRETORIO_INCOMPLETO');
+          seen.add(row.id);
+          if (row.id === plan.data.managerId) eligible = row.eligible;
+        }
+        if (!batch.hasNext) {
+          complete = true;
+          break;
+        }
+      }
+      if (!complete) throw new RehearsalFailure('DIRETORIO_INCOMPLETO');
+      if (!eligible) throw new RehearsalFailure('RESPONSAVEL_NAO_ELEGIVEL');
+
+      let found = false;
+      let searchPages = 0;
+      const contacts = new Set<number>();
+      for (let page = 1; page <= 20; page++) {
+        const batch = await source.search(page, plan.data.managerId);
+        if (denied) throw denied;
+        if (!batch) throw new RehearsalFailure('BUSCA_INCOMPLETA');
+        searchPages++;
+        for (const row of batch.rows) {
+          if (contacts.has(row.id))
+            throw new RehearsalFailure('BUSCA_INCOMPLETA');
+          contacts.add(row.id);
+          if (row.id === plan.data.subscriberId) found = true;
+        }
+        if (found || !batch.hasNext) break;
+      }
+      if (!found) throw new RehearsalFailure('CONTATO_NAO_ENCONTRADO');
+      const detail = await source.detail(plan.data.subscriberId);
+      if (denied) throw denied;
+      if (
+        !detail ||
+        !detail.open ||
+        detail.responsibleId !== plan.data.managerId
+      )
+        throw new RehearsalFailure('DETALHE_DIVERGENTE');
+      return {
+        status: 'SIMULACAO_VALIDADA' as const,
+        company: subscriberCompany,
+        mode: 'read' as const,
+        catalogCount: catalog.tools.length,
+        version: catalog.version,
+        candidates: mcpCandidateTools.filter((name) => executed.has(name)),
+        managerPages,
+        searchPages,
+      };
+    },
+    signal,
+  );
+  return { ...result, catalogPages: pages, closed };
 }

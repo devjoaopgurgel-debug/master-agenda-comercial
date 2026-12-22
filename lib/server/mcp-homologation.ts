@@ -5,6 +5,7 @@ import { request } from 'node:https';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { readLimited, schemaFingerprint } from './mcp-local-transport';
+import { requireCorporateMcpExecution } from '../mcp-preparation';
 
 export const corporateMcp = 'https://mcp.botconversa.com.br/mcp/connector';
 export const issuer = 'https://backend.botconversa.com.br';
@@ -89,6 +90,8 @@ export async function corporateRequest(
   destination: string,
   init: RequestInit,
 ): Promise<Response> {
+  // Check before constructing a network request or resolving DNS.
+  requireCorporateMcpExecution();
   const method = init.method ?? 'GET';
   if (
     !isCorporateDestination(destination, method) ||

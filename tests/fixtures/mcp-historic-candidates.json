@@ -1,0 +1,1010 @@
+[
+  {
+    "name": "list_companies",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "result": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["result"],
+      "x-fastmcp-wrap-result": true
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "get_connection_info",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Company ID from list_companies. Required when this connection grants multiple companies."
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "search_subscribers",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "default": 1,
+          "description": "Page number, 1-based.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 15,
+          "description": "Rows per page, max 30.",
+          "maximum": 30,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "search_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substring of the contact's name or phone."
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substring of the phone number."
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substring of the email."
+        },
+        "first_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substring of the first name."
+        },
+        "last_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Substring of the last name."
+        },
+        "tag_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tag ids from list_tags; matches any of them."
+        },
+        "sequence_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sequence ids from list_sequences; matches any of them."
+        },
+        "campaign_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Campaign ids from list_campaigns; matches any of them."
+        },
+        "assigned_manager_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only contacts assigned to this agent (see list_managers)."
+        },
+        "is_assigned": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "True for contacts assigned to somebody, False for unassigned ones."
+        },
+        "case": {
+          "anyOf": [
+            {
+              "enum": ["open", "closed"],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only open, or only closed, conversations."
+        },
+        "case_close_reason_id": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Closed with this reason (see list_chat_close_reasons)."
+        },
+        "subscribed_after": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Joined on or after this day, as DD.MM.YYYY in the bot's own timezone."
+        },
+        "subscribed_before": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Joined on or before this day, as DD.MM.YYYY in the bot's own timezone."
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "enum": [1, 2],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only contacts of this channel: 1 = WhatsApp, 2 = Instagram. Omit for all."
+        },
+        "company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Company ID from list_companies. Required when this connection grants multiple companies."
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "description": "One row of search_subscribers.\n\nNarrower than get_subscriber on purpose: custom fields, sequences and kanban cards are\nper-subscriber reads.",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "phone": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Null for an Instagram contact, which has no phone."
+              },
+              "channel": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "The contact's channel: 1 = WhatsApp, 2 = Instagram."
+              },
+              "wa_username": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "instagram_username": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "full_name": {
+                "type": "string"
+              },
+              "first_name": {
+                "type": "string"
+              },
+              "last_name": {
+                "type": "string"
+              },
+              "email": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "created_at": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "is_case_opened": {
+                "type": "boolean"
+              },
+              "assigned_to": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "description": "User id of the agent, as returned by list_managers.",
+                        "type": "integer"
+                      },
+                      "full_name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id", "full_name"],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "tags": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "description": "Tag id as list_tags reports it — a TagType id, not a per-subscriber link id.",
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "name"],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "phone",
+              "full_name",
+              "first_name",
+              "last_name",
+              "created_at",
+              "is_case_opened"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["count"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "get_subscriber",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "subscriber_id": {
+          "description": "Subscriber id, as search_subscribers reports it.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Company ID from list_companies. Required when this connection grants multiple companies."
+        }
+      },
+      "required": ["subscriber_id"],
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "phone": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null for an Instagram contact, which has no phone."
+        },
+        "jid": {
+          "description": "Internal contact id. For an Instagram contact it is a synthetic <id>@instagram.local, not a WhatsApp id.",
+          "type": "string"
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The contact's channel: 1 = WhatsApp, 2 = Instagram."
+        },
+        "wa_username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "instagram_username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "full_name": {
+          "type": "string"
+        },
+        "first_name": {
+          "type": "string"
+        },
+        "last_name": {
+          "type": "string"
+        },
+        "email": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "opt_in_source": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the contact entered: 1 direct, 2 manual, 3 API, 4 Zapier, 5 webhook automation, 6 WhatsApp coexistence."
+        },
+        "is_case_opened": {
+          "type": "boolean"
+        },
+        "case_close_reason_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "assigned_to": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "description": "User id of the agent, as returned by list_managers.",
+                  "type": "integer"
+                },
+                "full_name": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "full_name"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "automation_paused": {
+          "description": "True while the bot is muted for this contact.",
+          "type": "boolean"
+        },
+        "automation_paused_till": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "When the pause expires. Null while paused means it never expires on its own."
+        },
+        "automation_paused_for_seconds": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Seconds left on the pause, or null when it has no expiry."
+        },
+        "tags": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Tag id as list_tags reports it — a TagType id, not a per-subscriber link id.",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "fields": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Custom field id as list_user_fields reports it.",
+                "type": "integer"
+              },
+              "key": {
+                "type": "string"
+              },
+              "type": {
+                "description": "One of String, Float, Date, DateTime — the format `value` is in.",
+                "type": "string"
+              },
+              "value": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Always a string. Dates are DD.MM.YYYY and datetimes DD.MM.YYYY HH:MM, the same formats set_subscriber_field accepts."
+              }
+            },
+            "required": ["id", "key", "type"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "sequences": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Sequence id as list_sequences reports it — a SequenceType id.",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "campaigns": {
+          "description": "Campaigns the subscriber is attributed to, by link click or by hand.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "Campaign id as list_campaigns reports it.",
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "name"],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "kanban": {
+          "items": {
+            "additionalProperties": false,
+            "description": "A board this subscriber actually has a card on; boards with no card for them are omitted.",
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "columns": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "position": {
+                      "type": "integer"
+                    },
+                    "is_final": {
+                      "type": "boolean"
+                    },
+                    "cards": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "position": {
+                            "type": "integer"
+                          },
+                          "created_at": {
+                            "format": "date-time",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "description",
+                          "position",
+                          "created_at"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": ["id", "name", "position", "is_final"],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": ["id", "name"],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "phone",
+        "jid",
+        "full_name",
+        "first_name",
+        "last_name",
+        "created_at",
+        "is_case_opened",
+        "automation_paused"
+      ],
+      "additionalProperties": false,
+      "description": "The full single-subscriber read."
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "list_managers",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "default": 1,
+          "description": "Page number, 1-based.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "page_size": {
+          "default": 15,
+          "description": "Rows per page, max 30.",
+          "maximum": 30,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "company_id": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Company ID from list_companies. Required when this connection grants multiple companies."
+        }
+      },
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "next": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "results": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "description": "User id. The same id assign_manager_to_subscriber accepts and the statistics tools report an agent's metrics under.",
+                "type": "integer"
+              },
+              "full_name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              },
+              "is_active": {
+                "description": "False for a deactivated account, which can still hold permissions.",
+                "type": "boolean"
+              },
+              "role": {
+                "enum": ["owner", "manager"],
+                "type": "string"
+              },
+              "can_receive_chats": {
+                "description": "False means assign_manager_to_subscriber will refuse this id.",
+                "type": "boolean"
+              },
+              "permissions": {
+                "additionalProperties": false,
+                "description": "What a team member is allowed to do, as the Team page of the web app sets it.\n\nEvery field is a plain on/off except `assign_chat`. The owner's permissions are all granted —\nthey have no permission row of their own to read.\n\nThese are what is granted to the person, not what they can reach today: company-wide page\nswitches are a second axis and are not folded in, so a granted permission in a company whose\npage is switched off still reads as granted.",
+                "properties": {
+                  "assign_chat": {
+                    "anyOf": [
+                      {
+                        "enum": ["everyone", "only_himself"],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Whose conversations they may assign: anyone's, or only to themselves."
+                  },
+                  "dashboard": {
+                    "type": "boolean"
+                  },
+                  "team_metrics": {
+                    "type": "boolean"
+                  },
+                  "audience": {
+                    "type": "boolean"
+                  },
+                  "campaigns": {
+                    "type": "boolean"
+                  },
+                  "live_chat": {
+                    "type": "boolean"
+                  },
+                  "automation": {
+                    "type": "boolean"
+                  },
+                  "broadcasts": {
+                    "type": "boolean"
+                  },
+                  "flows": {
+                    "type": "boolean"
+                  },
+                  "settings": {
+                    "type": "boolean"
+                  },
+                  "billing": {
+                    "type": "boolean"
+                  },
+                  "live_chat_all": {
+                    "type": "boolean"
+                  },
+                  "live_chat_my_busy": {
+                    "type": "boolean"
+                  },
+                  "live_chat_all_busy": {
+                    "type": "boolean"
+                  },
+                  "adding_new_managers": {
+                    "type": "boolean"
+                  },
+                  "contact_identifiers_visible": {
+                    "type": "boolean"
+                  },
+                  "can_take_assigned_contact": {
+                    "type": "boolean"
+                  },
+                  "integrations": {
+                    "type": "boolean"
+                  },
+                  "channel_management": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "assign_chat",
+                  "dashboard",
+                  "team_metrics",
+                  "audience",
+                  "campaigns",
+                  "live_chat",
+                  "automation",
+                  "broadcasts",
+                  "flows",
+                  "settings",
+                  "billing",
+                  "live_chat_all",
+                  "live_chat_my_busy",
+                  "live_chat_all_busy",
+                  "adding_new_managers",
+                  "contact_identifiers_visible",
+                  "can_take_assigned_contact",
+                  "integrations",
+                  "channel_management"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "full_name",
+              "email",
+              "is_active",
+              "role",
+              "can_receive_chats",
+              "permissions"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": ["count"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  }
+]

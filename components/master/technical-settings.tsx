@@ -525,9 +525,9 @@ function Audit({
 
 function Diagnostic({
   integration,
-}: {
-  integration: IntegrationStatus | null;
-}) {
+  mcp,
+  simulation,
+}: Extract<TechnicalView, { tab: 'diagnostico' }>) {
   return (
     <Panel
       title="Verificação local"
@@ -537,8 +537,29 @@ function Diagnostic({
         items={[
           ['Serviço de consulta', 'Disponível'],
           ['Leitura do cadastro', 'Verificada'],
-          ['Configuração BotConversa / MAJU', connectionLabel(integration)],
-          ['Sincronização e conexão externa', 'Indisponíveis nesta etapa'],
+          ['Cadastro local BotConversa / MAJU', connectionLabel(integration)],
+          [
+            'Transporte corporativo',
+            mcp.external === 'BLOQUEADA' ? 'Bloqueado' : 'Indisponível',
+          ],
+          [
+            'Catálogo histórico',
+            `${mcp.historicalCount} ferramentas registradas`,
+          ],
+          ['Candidatas à homologação', mcp.candidateTools.join(', ')],
+          [
+            'Ferramentas autorizadas para execução real',
+            String(mcp.realToolsAuthorized),
+          ],
+          ['Credenciais', 'Cofre não consultado nesta tela'],
+          [
+            'Pausa, desligamento e recuperação',
+            'Preparados para simulação isolada',
+          ],
+          [
+            'Última sincronização simulada',
+            simulation?.status ?? 'Sem execução registrada',
+          ],
           [
             'Homologação externa',
             'Depende de verificação corporativa do escopo comercial e da autorização.',
@@ -631,7 +652,7 @@ function SettingsContent({ tab }: { tab: TechnicalTab }) {
         content = <Audit audit={data.audit} onPage={setPage} />;
         break;
       case 'diagnostico':
-        content = <Diagnostic integration={data.integration} />;
+        content = <Diagnostic {...data} />;
         break;
     }
   }

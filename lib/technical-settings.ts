@@ -38,7 +38,7 @@ export const auditActions = {
 export const connectionLabels = {
   NAO_CONFIGURADA: 'Não configurada',
   AGUARDANDO_HOMOLOGACAO: 'Aguardando homologação',
-  OPERACIONAL: 'Operacional',
+  OPERACIONAL: 'Operacional · execução real bloqueada',
   PAUSADA: 'Pausada',
   REAUTENTICACAO_NECESSARIA: 'Reautenticação necessária',
   DESCONECTADA: 'Desconectada',
@@ -93,8 +93,21 @@ export type SyncSummary = {
 
 export type TechnicalView =
   | {
-      tab: 'visao-geral' | 'integracoes' | 'diagnostico';
+      tab: 'visao-geral' | 'integracoes';
       integration: IntegrationStatus | null;
+    }
+  | {
+      tab: 'diagnostico';
+      integration: IntegrationStatus | null;
+      mcp: {
+        external: 'BLOQUEADA';
+        historicalCount: number;
+        candidateTools: readonly string[];
+        realToolsAuthorized: 0;
+        credentialStatus: 'NAO_INSPECIONADA';
+        lifecycle: 'SOMENTE_SIMULACAO';
+      };
+      simulation: SyncSummary | null;
     }
   | {
       tab: 'sincronizacao';

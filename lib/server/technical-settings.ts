@@ -14,6 +14,10 @@ import {
 } from '../technical-settings';
 import { HttpError } from './security';
 import { withSpecialCapability } from './special-access';
+import {
+  historicalMcpCatalogCount,
+  mcpCandidateTools,
+} from '../mcp-preparation';
 
 function readFilters(tab: TechnicalTab, input: URLSearchParams) {
   const allowed =
@@ -83,12 +87,26 @@ export function readTechnicalView(
             'SELECT * FROM master_internal.technical_integration_status()',
           );
           const integration = rows[0] ?? null;
-          if (tab === 'sincronizacao') {
+          if (tab === 'sincronizacao' || tab === 'diagnostico') {
             const {
               rows: [simulation],
             } = await tx.query<SyncSummary>(
               'SELECT * FROM master_internal.commercial_sync_summary()',
             );
+            if (tab === 'diagnostico')
+              return {
+                tab,
+                integration,
+                simulation: simulation ?? null,
+                mcp: {
+                  external: 'BLOQUEADA',
+                  historicalCount: historicalMcpCatalogCount,
+                  candidateTools: mcpCandidateTools,
+                  realToolsAuthorized: 0,
+                  credentialStatus: 'NAO_INSPECIONADA',
+                  lifecycle: 'SOMENTE_SIMULACAO',
+                },
+              };
             return { tab, integration, simulation: simulation ?? null };
           }
           return { tab, integration };
