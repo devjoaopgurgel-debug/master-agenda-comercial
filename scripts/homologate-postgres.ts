@@ -17,7 +17,8 @@ import pg from 'pg';
 import { authenticate, forgot, sessionUser } from '../lib/server/auth';
 import { closeDatabase } from '../lib/server/db';
 import { hashPassword, digest, token } from '../lib/server/security';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { McpVault } from '../lib/server/mcp-crypto';
 import { changeLeadClassification, readLeadDetail, readLeadHistoryDetail, readLeadView } from '../lib/server/commercial-leads';
 import { getSpecialCapabilities } from '../lib/server/special-access';
 import { archiveMember, revokeSessions, saveMember } from '../lib/server/team';
@@ -228,7 +229,7 @@ try {
   }
   assert.ok(rehearsal);
   assert.deepEqual(await existingRecords(rehearsal.source), rehearsal.expected);
-  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 030');
+  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 031');
   assert.deepEqual(
     (
       await owner.query('SELECT name FROM schema_migrations ORDER BY name')
@@ -836,6 +837,47 @@ try {
   await assert.rejects(mappingCommand(technical,authorized.raw,'CRIAR',null,'202',supervisor.id,true),{code:'55000'});
   assert.equal((await owner.query("SELECT has_table_privilege('master_app','master_internal.commercial_sync_runs','SELECT') AS allowed")).rows[0].allowed,false);
   console.log('PostgreSQL · exclusividade explícita, suspensão, histórico com prova, ACLs e reserva única validados');
+  // A real, independent login exists only in this disposable cluster. It has
+  // no bypass, personal session, application role or direct table grants.
+  const servicePassword=token();
+  await bootstrap.query(`CREATE ROLE lab_mcp_service LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${servicePassword}'; GRANT master_mcp_service TO lab_mcp_service WITH INHERIT FALSE`);
+  const service=await connect('lab_mcp_service',servicePassword);
+  await service.query('SET ROLE master_mcp_service');
+  for(const statement of ['SELECT * FROM public.profiles','UPDATE public.profiles SET name=\'ficticio\'','SELECT * FROM public.appointments','SELECT * FROM master_internal.mcp_credentials','SELECT * FROM master_internal.integration_user_mappings','SELECT * FROM master_leads.verified_commercial_history','SELECT master_automation.approve_simulation(NULL,60)','SELECT master_automation.owner_stop(NULL,\'SEGURANCA\')','SELECT master_automation.apply_owner_observation(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)']) await assert.rejects(service.query(statement),{code:'42501'});
+  const slot=new Date(Math.floor(Date.now()/60000)*60000);
+  assert.equal((await service.query('SELECT result FROM master_automation.reserve_run($1,$2,55000)',[planned,slot])).rows[0].result,'BLOQUEADA');
+  await owner.query("UPDATE master_internal.integration_connections SET responsibility_scope_mode='SIMULACAO',enabled=true,connection_status='OPERACIONAL',source_approved_at=clock_timestamp(),source_approved_by=$2 WHERE id=$1",[planned,technical.id]);
+  const serviceVault=new McpVault('lab',new Map([['lab',randomBytes(32)]]));
+  await owner.query(`INSERT INTO master_internal.mcp_credentials(connection_id,ciphertext,expires_at,status) VALUES($1,$2,now()+interval '30 seconds','AUTORIZADA') ON CONFLICT(connection_id) DO UPDATE SET ciphertext=excluded.ciphertext,expires_at=excluded.expires_at,status='AUTORIZADA',refresh_id=NULL,refresh_until=NULL`,[planned,serviceVault.seal({fixture:true},'isolated-pg')]);
+  async function authorizeService(profile:Profile,raw:string){
+    await runtime.query('BEGIN');try{
+      await runtime.query("SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",[profile.id,digest(raw)]);
+      await runtime.query('SET LOCAL ROLE master_app');
+      const result=await runtime.query('SELECT master_automation.approve_simulation($1,60) AS approved',[planned]);
+      await runtime.query('COMMIT');return result.rows[0].approved;
+    }catch(error){await runtime.query('ROLLBACK');throw error;}
+  }
+  await assert.rejects(authorizeService(supervisor,signedIn[1]),{code:'42501'});
+  assert.equal(await authorizeService(technical,authorized.raw),true);
+  const {rows:[automated]}=await service.query('SELECT * FROM master_automation.reserve_run($1,$2,55000)',[planned,slot]);
+  assert.equal(automated.result,'RESERVADA');
+  const rotation=(await service.query('SELECT result,generation,refresh_id FROM master_automation.take_credential($1,90)',[automated.run_id])).rows[0];
+  assert.equal(rotation.result,'RENOVAR');
+  const renewed=serviceVault.seal({fixture:true,rotated:true},'isolated-pg');
+  assert.equal((await service.query('SELECT master_automation.finish_refresh($1,$2,$3,$4,600) AS ok',[automated.run_id,rotation.refresh_id,rotation.generation,{fixture:'not-an-envelope'}])).rows[0].ok,false);
+  assert.equal((await service.query('SELECT master_automation.finish_refresh($1,$2,$3,$4,600) AS ok',[automated.run_id,rotation.refresh_id,rotation.generation,renewed])).rows[0].ok,true);
+  assert.equal((await service.query('SELECT master_automation.finish_refresh($1,$2,$3,$4,600) AS ok',[automated.run_id,rotation.refresh_id,rotation.generation,renewed])).rows[0].ok,false);
+  const grant=(await service.query('SELECT result,generation FROM master_automation.take_credential($1,90)',[automated.run_id])).rows[0];
+  assert.notEqual(grant.generation,rotation.generation);
+  assert.equal(grant.result,'AUTORIZADA');
+  assert.equal((await service.query('SELECT master_automation.observe($1,$2,$3,$4,$5,true,$6) AS outcome',[automated.run_id,randomUUID(),'299001',new Date(),'201','Demanda de teste 031'])).rows[0].outcome,'COMERCIAL_CONFIRMADA');
+  assert.equal((await service.query('SELECT master_automation.checkpoint($1,NULL,NULL,\'{}\',1,0,0,1,5,NULL) AS ok',[automated.run_id])).rows[0].ok,true);
+  assert.equal((await service.query('SELECT result FROM master_automation.reserve_run($1,$2,55000)',[planned,slot])).rows[0].result,'REPETIDA');
+  assert.equal((await service.query("SELECT master_automation.stop_service_run($1,'SEGURANCA',$2) AS ok",[automated.run_id,grant.generation])).rows[0].ok,true);
+  assert.equal((await service.query('SELECT master_automation.check_run($1) AS ok',[automated.run_id])).rows[0].ok,false);
+  assert.equal((await owner.query("SELECT count(*)::int AS total FROM master_leads.verified_commercial_history h JOIN master_leads.commercial_leads l ON l.id=h.lead_id WHERE l.external_contact_id='299001'")).rows[0].total,2);
+  assert.equal((await owner.query("SELECT enabled FROM master_internal.integration_connections WHERE id=$1",[planned])).rows[0].enabled,false);
+  console.log('PostgreSQL · 031: login de serviço independente, ACLs, consentimento de fixture, reserva, observação, idempotência e desligamento validados');
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));

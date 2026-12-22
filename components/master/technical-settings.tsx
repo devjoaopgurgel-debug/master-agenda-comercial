@@ -23,6 +23,7 @@ import {
   technicalTabs,
   type IntegrationStatus,
   type SyncSummary,
+  type AutomatedSyncSummary,
   type TechnicalTab,
   type TechnicalView,
 } from '@/lib/technical-settings';
@@ -348,52 +349,135 @@ function Mappings({
 function Sync({
   integration,
   simulation,
+  automation,
 }: {
   integration: IntegrationStatus | null;
   simulation: SyncSummary | null;
+  automation: AutomatedSyncSummary | null;
 }) {
   return (
+    <>
+      <Panel
+        title="Sincronização"
+        description="Fundação de sincronização disponível em laboratório isolado. A execução real depende de homologação."
+      >
+        <Facts
+          items={[
+            ['Estado', 'Desativada'],
+            [
+              'Aprovação da fonte',
+              integration?.source_approved ? 'Registrada' : 'Pendente',
+            ],
+            [
+              'Última simulação',
+              simulation
+                ? timestamp(simulation.started_at) +
+                  ' · ' +
+                  {
+                    EXECUTANDO: 'Em andamento',
+                    CONCLUIDA: 'Concluída',
+                    PARCIAL: 'Parcial',
+                    FALHA: 'Falha',
+                    EXPIRADA: 'Expirada',
+                  }[simulation.status]
+                : 'Sem registro',
+            ],
+            [
+              'Observações na última simulação',
+              simulation?.observations ?? 'Sem registro',
+            ],
+            ['Próxima execução', 'Sem agendamento'],
+            ['Frequência proposta', '60 segundos · sujeita a homologação'],
+            [
+              'Páginas, falhas e descartes',
+              simulation
+                ? [
+                    simulation.pages,
+                    simulation.failures,
+                    simulation.discarded,
+                  ].join(' / ')
+                : 'Sem registro',
+            ],
+          ]}
+        />
+      </Panel>
+      <AutomationSummary automation={automation} />
+    </>
+  );
+}
+
+function AutomationSummary({
+  automation,
+}: {
+  automation: AutomatedSyncSummary | null;
+}) {
+  const measured = !!automation?.last_started;
+  return (
     <Panel
-      title="Sincronização"
-      description="Fundação de sincronização disponível em laboratório isolado. A execução real depende de homologação."
+      title="Execução automatizada"
+      description="Indicadores técnicos do laboratório. O agendamento e a conexão externa permanecem bloqueados."
     >
       <Facts
         items={[
-          ['Estado', 'Desativada'],
           [
-            'Aprovação da fonte',
-            integration?.source_approved ? 'Registrada' : 'Pendente',
+            'Identidade de serviço',
+            automation?.service_enabled
+              ? 'Aprovada para simulação'
+              : 'Preparada · desativada',
           ],
           [
-            'Última simulação',
-            simulation
-              ? timestamp(simulation.started_at) +
-                ' · ' +
-                {
-                  EXECUTANDO: 'Em andamento',
-                  CONCLUIDA: 'Concluída',
-                  PARCIAL: 'Parcial',
-                  FALHA: 'Falha',
-                  EXPIRADA: 'Expirada',
-                }[simulation.status]
+            'Intervalo previsto',
+            `${automation?.interval_seconds ?? 60} segundos`,
+          ],
+          [
+            'Última rodada',
+            automation?.last_started
+              ? `${timestamp(automation.last_started)} · ${automation.last_status ?? 'Sem estado'}`
+              : 'Sem execução',
+          ],
+          [
+            'Sinal da execução local',
+            automation?.heartbeat === 'RECENTE'
+              ? 'Recente'
+              : automation?.heartbeat === 'ATRASADA'
+                ? 'Atrasado'
+                : 'Sem registro',
+          ],
+          [
+            'Última observação registrada',
+            automation?.last_success
+              ? timestamp(automation.last_success)
               : 'Sem registro',
           ],
           [
-            'Observações na última simulação',
-            simulation?.observations ?? 'Sem registro',
+            'Duração da rodada',
+            automation?.duration_ms != null
+              ? `${(automation.duration_ms / 1000).toFixed(1)} s`
+              : 'Sem medição',
           ],
-          ['Próxima execução', 'Sem agendamento'],
-          ['Frequência proposta', '60 segundos · sujeita a homologação'],
           [
-            'Páginas, falhas e descartes',
-            simulation
-              ? [
-                  simulation.pages,
-                  simulation.failures,
-                  simulation.discarded,
-                ].join(' / ')
-              : 'Sem registro',
+            'Maior latência de consulta',
+            automation?.max_latency_ms != null
+              ? `${automation.max_latency_ms} ms`
+              : 'Sem medição',
           ],
+          [
+            'Observações / falhas / descartes',
+            measured
+              ? `${automation.observations} / ${automation.failures} / ${automation.discarded}`
+              : 'Sem medição',
+          ],
+          [
+            'Cobertura confirmada',
+            measured
+              ? `${automation.fresh_total} de ${automation.known_total}`
+              : 'Sem medição',
+          ],
+          [
+            'Confirmações sem validade',
+            measured ? String(automation.expired_total) : 'Sem medição',
+          ],
+          ['Agendamento externo', 'Bloqueado'],
         ]}
       />
     </Panel>
@@ -527,46 +611,50 @@ function Diagnostic({
   integration,
   mcp,
   simulation,
+  automation,
 }: Extract<TechnicalView, { tab: 'diagnostico' }>) {
   return (
-    <Panel
-      title="Verificação local"
-      description="A consulta verifica o serviço autenticado e o acesso ao cadastro da integração no banco local da aplicação."
-    >
-      <Facts
-        items={[
-          ['Serviço de consulta', 'Disponível'],
-          ['Leitura do cadastro', 'Verificada'],
-          ['Cadastro local BotConversa / MAJU', connectionLabel(integration)],
-          [
-            'Transporte corporativo',
-            mcp.external === 'BLOQUEADA' ? 'Bloqueado' : 'Indisponível',
-          ],
-          [
-            'Catálogo histórico',
-            `${mcp.historicalCount} ferramentas registradas`,
-          ],
-          ['Candidatas à homologação', mcp.candidateTools.join(', ')],
-          [
-            'Ferramentas autorizadas para execução real',
-            String(mcp.realToolsAuthorized),
-          ],
-          ['Credenciais', 'Cofre não consultado nesta tela'],
-          [
-            'Pausa, desligamento e recuperação',
-            'Preparados para simulação isolada',
-          ],
-          [
-            'Última sincronização simulada',
-            simulation?.status ?? 'Sem execução registrada',
-          ],
-          [
-            'Homologação externa',
-            'Depende de verificação corporativa do escopo comercial e da autorização.',
-          ],
-        ]}
-      />
-    </Panel>
+    <>
+      <Panel
+        title="Verificação local"
+        description="A consulta verifica o serviço autenticado e o acesso ao cadastro da integração no banco local da aplicação."
+      >
+        <Facts
+          items={[
+            ['Serviço de consulta', 'Disponível'],
+            ['Leitura do cadastro', 'Verificada'],
+            ['Cadastro local BotConversa / MAJU', connectionLabel(integration)],
+            [
+              'Transporte corporativo',
+              mcp.external === 'BLOQUEADA' ? 'Bloqueado' : 'Indisponível',
+            ],
+            [
+              'Catálogo histórico',
+              `${mcp.historicalCount} ferramentas registradas`,
+            ],
+            ['Candidatas à homologação', mcp.candidateTools.join(', ')],
+            [
+              'Ferramentas autorizadas para execução real',
+              String(mcp.realToolsAuthorized),
+            ],
+            ['Credenciais', 'Cofre não consultado nesta tela'],
+            [
+              'Pausa, desligamento e recuperação',
+              'Preparados para simulação isolada',
+            ],
+            [
+              'Última sincronização simulada',
+              simulation?.status ?? 'Sem execução registrada',
+            ],
+            [
+              'Homologação externa',
+              'Depende de verificação corporativa do escopo comercial e da autorização.',
+            ],
+          ]}
+        />
+      </Panel>
+      <AutomationSummary automation={automation} />
+    </>
   );
 }
 
@@ -639,7 +727,11 @@ function SettingsContent({ tab }: { tab: TechnicalTab }) {
         break;
       case 'sincronizacao':
         content = (
-          <Sync integration={data.integration} simulation={data.simulation} />
+          <Sync
+            integration={data.integration}
+            simulation={data.simulation}
+            automation={data.automation}
+          />
         );
         break;
       case 'permissoes':

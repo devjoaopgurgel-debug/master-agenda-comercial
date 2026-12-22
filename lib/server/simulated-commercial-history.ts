@@ -68,11 +68,7 @@ async function lockCommercialObservation(tx: Db) {
   );
 }
 
-async function applyObservation(
-  tx: Db,
-  o: z.infer<typeof observationSchema>,
-  exclusive?: { mappingId?: string; validFrom: Date },
-) {
+async function applyObservation(tx: Db, o: z.infer<typeof observationSchema>) {
   const {
     rows: [lead],
   } = await tx.query<CurrentLead>(
@@ -132,7 +128,6 @@ async function applyObservation(
     (p) => p.external_responsible_id === o.externalResponsibleId,
   );
   const previous = parties.find((p) => p.id === lead.responsible_user_id);
-  const exclusiveMappingId = exclusive?.mappingId;
   const previousVerified =
     lead.case_status === 'ABERTO' &&
     lead.information_status === 'CONFIRMADA' &&
@@ -142,8 +137,6 @@ async function applyObservation(
       new Date(lead.commercial_scope_confirmed_at).valueOf() &&
     previous &&
     new Date(previous.linked_at) <= new Date(lead.last_observed_at) &&
-    (!exclusive ||
-      new Date(lead.last_observed_at) >= new Date(exclusive.validFrom)) &&
     (!lead.commercial_scope_mapping_id ||
       (previous.mapping_id === lead.commercial_scope_mapping_id &&
         previous.exclusive_confirmed_at &&
@@ -171,28 +164,8 @@ async function applyObservation(
 
   const current =
     o.scope === 'COMERCIAL' && o.caseStatus === 'ABERTO' && o.snapshot
-      ? mapped &&
-        (!exclusiveMappingId || mapped.mapping_id === exclusiveMappingId)
-        ? mapped
-        : undefined
+      ? mapped
       : undefined;
-  if (exclusive && o.snapshot) {
-    // The source supplies no verified segment/service/date. Preserve a
-    // currently proven snapshot, or restore the last immutable commercial
-    // snapshot after expiry, suspension, closure or non-commercial reentry.
-    // Never restore mutable fields of an unverified lead.
-    const trusted = previousVerified ? lead : lastHistory;
-    o = {
-      ...o,
-      snapshot: {
-        ...o.snapshot,
-        displayName: o.snapshot.displayName ?? trusted?.display_name ?? null,
-        segment: trusted?.segment ?? null,
-        services: trusted?.services ?? [],
-        eventDate: trusted?.event_date ?? null,
-      },
-    };
-  }
   const responsibility =
     current?.kind ??
     (o.scope === 'OUTRO_SETOR' ? 'OUTRO_SETOR' : 'DESCONHECIDO');
@@ -219,7 +192,7 @@ async function applyObservation(
   if (current)
     await tx.query(
       'UPDATE master_leads.commercial_leads SET commercial_scope_confirmed_at=last_observed_at,commercial_scope_mapping_id=$2 WHERE id=$1',
-      [lead.id, exclusiveMappingId ?? null],
+      [lead.id, null],
     );
 
   async function append(
@@ -267,9 +240,7 @@ async function applyObservation(
         after?.id ?? null,
         current ? o.observedAt : lead.commercial_scope_confirmed_at,
         recorded,
-        current
-          ? (exclusiveMappingId ?? null)
-          : lead.commercial_scope_mapping_id,
+        current ? null : lead.commercial_scope_mapping_id,
         before?.name ?? null,
         after?.name ?? null,
         before?.kind ?? null,
@@ -309,7 +280,7 @@ async function applyObservation(
   ) {
     // Only the previous, still-confirmed commercial state is used for an
     // exit. No fields from the outside/closed observation are persisted.
-    const snapshot = exclusive ? lead : lastHistory;
+    const snapshot = lastHistory;
     await append(
       o.scope === 'OUTRO_SETOR' ? 'ENCAMINHADO_OUTRO_SETOR' : 'ENCERRADO',
       {
@@ -348,118 +319,22 @@ export async function recordSimulatedOwnerObservation(value: unknown) {
   requireIsolatedMcpSimulation();
   const o = ownerObservation.parse(value);
   const db = await database();
-  return db.transaction(async (tx) => {
-    await lockCommercialObservation(tx);
-    const {
-      rows: [source],
-    } = await tx.query<{ id: string; responsibility_scope_valid_from: Date }>(
-      `
-      SELECT c.id,c.responsibility_scope_valid_from FROM master_internal.integration_connections c
-      JOIN master_internal.commercial_sync_runs r ON r.connection_id=c.id
-      WHERE c.id=$1 AND c.company_id=$2 AND c.provider='BOTCONVERSA'
-        AND c.authorization_mode='SOMENTE_LEITURA' AND c.enabled
-        AND c.connection_status='OPERACIONAL' AND c.source_approved_at IS NOT NULL
-        AND c.source_approved_by IS NOT NULL AND c.responsibility_scope_mode='SIMULACAO'
-        AND r.id=$3 AND r.status='EXECUTANDO' AND r.expires_at>clock_timestamp()
-        AND r.started_at>=c.responsibility_scope_valid_from AND $4::timestamptz>=c.responsibility_scope_valid_from
-      FOR SHARE OF c,r`,
-      [o.connectionId, o.companyId, o.runId, o.observedAt],
-    );
-    if (!source) return 'NAO_ELEGIVEL';
-    const now = new Date();
-    if (o.observedAt > now || now.valueOf() - o.observedAt.valueOf() > 300_000)
-      return 'DESATUALIZADA';
-
-    const {
-      rows: [mapping],
-    } = await tx.query<{ id: string; eligible: boolean }>(
-      `
-      SELECT m.id,
-        m.ended_at IS NULL AND m.suspended_at IS NULL
-        AND m.linked_at<=$3 AND m.exclusive_confirmed_at<=$3
-        AND p.active AND p.status='ATIVO'
-        AND p.role IN ('ADMIN','VENDEDOR') AS eligible
-      FROM master_internal.integration_user_mappings m
-      JOIN public.profiles p ON p.id=m.profile_id
-      WHERE m.connection_id=$1 AND m.external_responsible_id=$2 AND m.ended_at IS NULL
-      FOR SHARE OF m,p`,
-      [source.id, o.externalResponsibleId, o.observedAt],
-    );
-    const mappingId =
-      mapping?.eligible && !o.confirmedOutside ? mapping.id : undefined;
-    const scope = mappingId
-      ? 'COMERCIAL'
-      : o.confirmedOutside && !mapping && o.externalResponsibleId !== null
-        ? 'OUTRO_SETOR'
-        : 'DESCONHECIDO';
-    const { rows: existing } = await tx.query<{
-      id: string;
-      segment: Snapshot['segment'];
-      services: Snapshot['services'];
-      event_date: string | null;
-      commercial_scope_confirmed_at: Date | null;
-      case_status: string;
-    }>(
-      `SELECT id,segment,services,event_date::text,commercial_scope_confirmed_at,case_status
-      FROM master_leads.commercial_leads WHERE connection_id=$1 AND external_contact_id=$2
-      FOR UPDATE`,
-      [source.id, o.contactId],
-    );
-    if (existing.length > 1) {
-      // A subscriber observation cannot select a particular opportunity.
-      // Hide ambiguous active demands without rewriting identity, the
-      // assignment, the last observation or the verified history.
-      await tx.query(
-        `UPDATE master_leads.commercial_leads SET information_status='DESATUALIZADA'
-        WHERE connection_id=$1 AND external_contact_id=$2
-          AND case_status='ABERTO' AND responsibility IN ('SUPERVISAO','VENDEDOR')
-          AND (last_observed_at IS NULL OR last_observed_at<=$3)`,
-        [source.id, o.contactId, o.observedAt],
-      );
-      return 'MULTIPLAS_DEMANDAS';
-    }
-    const existingLead = existing[0];
-    if (!existingLead && (!mappingId || o.caseStatus !== 'ABERTO'))
-      return 'FORA_DA_FILA';
-    const leadId =
-      existingLead?.id ??
-      (
-        await tx.query<{ id: string }>(
-          `
-      INSERT INTO master_leads.commercial_leads
-        (connection_id,company_id,demand_key,external_contact_id,captured_at)
-      VALUES($1,$2,$3,$4,$5) RETURNING id`,
-          [
-            source.id,
-            o.companyId,
-            'mcp-subscriber:' + o.contactId,
-            o.contactId,
-            o.observedAt,
-          ],
-        )
-      ).rows[0].id;
-    return applyObservation(
-      tx,
-      {
-        id: o.id,
-        leadId,
-        companyId: o.companyId,
-        contactId: o.contactId,
-        observedAt: o.observedAt,
-        scope,
-        caseStatus: o.caseStatus,
-        externalResponsibleId: o.externalResponsibleId,
-        snapshot:
-          mappingId && o.caseStatus === 'ABERTO'
-            ? {
-                displayName: o.displayName,
-                segment: null,
-                services: [],
-                eventDate: null,
-              }
-            : null,
-      },
-      { mappingId, validFrom: source.responsibility_scope_valid_from },
-    );
-  });
+  const {
+    rows: [result],
+  } = await db.query<{ outcome: string }>(
+    `SELECT master_automation.apply_owner_observation(id,$3,$4,$5,$6,$7,$8,$9) AS outcome
+     FROM master_internal.commercial_sync_runs WHERE id=$1 AND connection_id=$2 AND service_generation IS NULL`,
+    [
+      o.runId,
+      o.connectionId,
+      o.id,
+      o.contactId,
+      o.observedAt,
+      o.externalResponsibleId,
+      o.caseStatus === 'ABERTO',
+      o.displayName,
+      o.confirmedOutside,
+    ],
+  );
+  return result?.outcome ?? 'NAO_ELEGIVEL';
 }

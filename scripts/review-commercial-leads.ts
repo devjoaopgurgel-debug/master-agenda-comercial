@@ -69,11 +69,18 @@ await db.query(
 );
 // The technical owner has no commercial mapping in this fixture. Reuse that
 // identity for the unverified event, without introducing a fifth preview user.
-await seedCommercialLeadFixtures(
+const demo = await seedCommercialLeadFixtures(
   db,
   { ...people, admin: people.owner },
   new Date(),
   true,
+);
+// Only a fictitious diagnostic record: no service credential or approval is
+// created for this disk-backed preview and no scheduled task is executed.
+await db.query(
+  `INSERT INTO master_internal.commercial_sync_runs(connection_id,started_at,expires_at,finished_at,status,observations,failures,discarded,pages,service_generation,scheduled_slot,max_latency_ms)
+  VALUES($1,clock_timestamp()-interval '25 seconds',clock_timestamp()+interval '30 seconds',clock_timestamp()-interval '12 seconds','PARCIAL',7,1,1,3,gen_random_uuid(),date_trunc('minute',clock_timestamp())-interval '1 minute',1200)`,
+  [demo.connection],
 );
 await closeDatabase();
 console.log('Prévia comercial isolada: http://127.0.0.1:' + port);

@@ -91,6 +91,25 @@ export type SyncSummary = {
   pages: number;
 };
 
+export type AutomatedSyncSummary = {
+  service_enabled: boolean;
+  interval_seconds: number;
+  last_started: string | null;
+  last_finished: string | null;
+  last_status: SyncSummary['status'] | null;
+  last_success: string | null;
+  heartbeat: 'SEM_REGISTRO' | 'ATRASADA' | 'RECENTE';
+  observations: number;
+  failures: number;
+  pages: number;
+  discarded: number;
+  duration_ms: number | null;
+  max_latency_ms: number | null;
+  known_total: number;
+  fresh_total: number;
+  expired_total: number;
+};
+
 export type TechnicalView =
   | {
       tab: 'visao-geral' | 'integracoes';
@@ -108,11 +127,13 @@ export type TechnicalView =
         lifecycle: 'SOMENTE_SIMULACAO';
       };
       simulation: SyncSummary | null;
+      automation: AutomatedSyncSummary | null;
     }
   | {
       tab: 'sincronizacao';
       integration: IntegrationStatus | null;
       simulation: SyncSummary | null;
+      automation: AutomatedSyncSummary | null;
     }
   | { tab: 'vinculos'; mappings: PagedRows<MappingRow> }
   | { tab: 'permissoes'; permissions: PermissionRow[] }

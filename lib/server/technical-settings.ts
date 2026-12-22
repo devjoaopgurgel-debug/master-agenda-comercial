@@ -8,6 +8,7 @@ import {
   type IntegrationStatus,
   type MappingRow,
   type SyncSummary,
+  type AutomatedSyncSummary,
   type PermissionRow,
   type TechnicalTab,
   type TechnicalView,
@@ -93,11 +94,17 @@ export function readTechnicalView(
             } = await tx.query<SyncSummary>(
               'SELECT * FROM master_internal.commercial_sync_summary()',
             );
+            const {
+              rows: [automation],
+            } = await tx.query<AutomatedSyncSummary>(
+              'SELECT * FROM master_automation.diagnostics()',
+            );
             if (tab === 'diagnostico')
               return {
                 tab,
                 integration,
                 simulation: simulation ?? null,
+                automation: automation ?? null,
                 mcp: {
                   external: 'BLOQUEADA',
                   historicalCount: historicalMcpCatalogCount,
@@ -107,7 +114,12 @@ export function readTechnicalView(
                   lifecycle: 'SOMENTE_SIMULACAO',
                 },
               };
-            return { tab, integration, simulation: simulation ?? null };
+            return {
+              tab,
+              integration,
+              simulation: simulation ?? null,
+              automation: automation ?? null,
+            };
           }
           return { tab, integration };
         }

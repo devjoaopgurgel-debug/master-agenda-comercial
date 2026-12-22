@@ -68,36 +68,17 @@ export async function simulateMcpSafetyTransition(
         409,
         'Desligamento de segurança exige nova aprovação.',
       );
-    await tx.query(
-      `UPDATE master_internal.integration_connections SET enabled=false,connection_status=$2,
-      responsibility_scope_mode='DESABILITADA',source_approved_at=NULL,source_approved_by=NULL WHERE id=$1`,
-      [connectionId, target],
-    );
-    await tx.query(
-      `UPDATE master_leads.commercial_leads SET information_status='DESATUALIZADA',
-      commercial_scope_confirmed_at=NULL,commercial_scope_mapping_id=NULL
-      WHERE connection_id=$1 AND (commercial_scope_confirmed_at IS NOT NULL OR information_status='CONFIRMADA')`,
-      [connectionId],
-    );
-    await tx.query(
-      `UPDATE master_internal.commercial_sync_runs SET status='PARCIAL',finished_at=clock_timestamp()
-      WHERE connection_id=$1 AND status='EXECUTANDO'`,
-      [connectionId],
-    );
-    await tx.query(
-      'DELETE FROM master_internal.mcp_oauth_attempts WHERE connection_id=$1',
-      [connectionId],
-    );
-    // Even a pause discards the local grant, so no ambiguous refresh is reused.
-    const credentialStatus =
-      action === 'DESCONECTAR' || action === 'DESLIGAR_SEGURANCA'
-        ? 'DESCONECTADA_LOCAL'
-        : 'REAUTENTICACAO';
-    await tx.query(
-      `UPDATE master_internal.mcp_credentials SET status=$2,ciphertext=NULL,expires_at=NULL,
-      refresh_id=NULL,refresh_until=NULL WHERE connection_id=$1`,
-      [connectionId, credentialStatus],
-    );
+    const reason = {
+      PAUSAR: 'PAUSA',
+      DESLIGAR_SEGURANCA: 'SEGURANCA',
+      REQUERER_REAUTENTICACAO: 'REAUTENTICACAO',
+      DESCONECTAR: 'DESCONECTADA',
+      PREPARAR_HOMOLOGACAO: 'PREPARADA',
+    }[action];
+    await tx.query('SELECT master_automation.disable_source($1,$2)', [
+      connectionId,
+      reason,
+    ]);
     await tx.query(
       'INSERT INTO master_internal.integration_audit_log(connection_id,actor_id,action) VALUES($1,$2,$3)',
       [
