@@ -85,8 +85,11 @@ export class SimulatedCommercialSource {
     tool: CommercialFixtureTool,
     input: ToolInput,
     schema: T,
+    remainingMs = this.timeoutMs,
   ) {
     this.assertContext();
+    const timeout = Math.floor(Math.min(this.timeoutMs, remainingMs));
+    if (!Number.isFinite(timeout) || timeout <= 0) return null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
@@ -94,7 +97,7 @@ export class SimulatedCommercialSource {
         new Promise<never>((_, reject) => {
           timer = setTimeout(
             () => reject(new Error('Timeout')),
-            this.timeoutMs,
+            timeout,
           );
         }),
       ]);
@@ -107,7 +110,7 @@ export class SimulatedCommercialSource {
     }
   }
 
-  async search(page: number, managerId: number) {
+  async search(page: number, managerId: number, remainingMs?: number) {
     if (
       !Number.isInteger(page) ||
       page < 1 ||
@@ -125,6 +128,7 @@ export class SimulatedCommercialSource {
         case: 'open',
       },
       pageOf(subscriber),
+      remainingMs,
     );
     // Do not trust a filtered page whose result conflicts with its filter.
     if (
@@ -140,12 +144,13 @@ export class SimulatedCommercialSource {
     return { rows: reply.results, hasNext: reply.next !== null };
   }
 
-  async detail(id: number) {
+  async detail(id: number, remainingMs?: number) {
     if (!stableId.safeParse(id).success) return null;
     const row = await this.project(
       'get_subscriber',
       { company_id: subscriberCompany, subscriber_id: id },
       subscriber,
+      remainingMs,
     );
     return row?.id === id ? row : null;
   }

@@ -23,7 +23,10 @@ import {
   listSimulatedManagers,
 } from '../lib/server/commercial-mapping-simulation';
 import { synchronizeSimulatedCommercialLeads } from '../lib/server/mcp-commercial-sync';
-import { recordSimulatedOwnerObservation } from '../lib/server/simulated-commercial-history';
+import {
+  recordSimulatedOwnerObservation,
+  recordSimulatedCommercialObservation,
+} from '../lib/server/simulated-commercial-history';
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -697,6 +700,149 @@ void test('observações antigas, duplicação da mesma observação e lease exp
     'EXPIRADA',
   );
 });
+void test('metadados verificados sobrevivem a vencimento, saída, encerramento, reentrada e atualização de nome', async () => {
+  const db = await database();
+  const {
+    rows: [entry],
+  } = await db.query<{ id: string }>(
+    `INSERT INTO master_leads.commercial_leads(connection_id,company_id,demand_key,external_contact_id,captured_at)
+     VALUES($1,'210917','metadata-fixture','6100',now()-interval '1 hour') RETURNING id`,
+    [connectionId],
+  );
+  assert.equal(
+    await recordSimulatedCommercialObservation({
+      id: randomUUID(),
+      leadId: entry.id,
+      companyId: '210917',
+      contactId: '6100',
+      observedAt: new Date(),
+      scope: 'COMERCIAL',
+      caseStatus: 'ABERTO',
+      externalResponsibleId: '101',
+      snapshot: {
+        displayName: 'Metadados fictícios',
+        segment: 'CASAMENTO',
+        services: ['BUFFET'],
+        eventDate: '2027-08-12',
+      },
+    }),
+    'COMERCIAL_CONFIRMADA',
+  );
+  const metadata = async () =>
+    (
+      await db.query(
+        'SELECT segment,services,event_date::text AS event_date FROM master_leads.commercial_leads WHERE id=$1',
+        [entry.id],
+      )
+    ).rows[0];
+  const expected = await metadata();
+  const assertSame = async () => {
+    assert.equal((await lead(6100)).id, entry.id);
+    assert.deepEqual(await metadata(), expected);
+  };
+  await change(6100, 101, true, 'Nome fictício atualizado');
+  await assertSame();
+  await db.query(
+    "UPDATE master_leads.commercial_leads SET last_observed_at=now()-interval '6 minutes' WHERE id=$1",
+    [entry.id],
+  );
+  await sync();
+  await assertSame();
+  await change(6100, 900, true, 'DADO PRIVADO NO INTERVALO');
+  await assertSame();
+  // An unverified mutable change must not contaminate the restored snapshot.
+  await db.query(
+    "UPDATE master_leads.commercial_leads SET segment='CORPORATIVO',services=ARRAY['OUTRO'],event_date='2028-01-01' WHERE id=$1",
+    [entry.id],
+  );
+  await change(6100, 102, true, 'Retorno fictício');
+  await assertSame();
+  await change(6100, 102, false, 'DADO PRIVADO ENCERRADO');
+  await change(6100, 102, true, 'Reabertura fictícia');
+  await assertSame();
+  assert.equal(await seller('seller', entry.id), true);
+  assert.equal(await seller('second', entry.id), false);
+  const {
+    rows: [number],
+  } = await db.query<{ count: number }>(
+    "SELECT count(*)::int AS count FROM master_leads.commercial_leads WHERE connection_id=$1 AND external_contact_id='6100'",
+    [connectionId],
+  );
+  assert.equal(number.count, 1);
+  assert.ok(!JSON.stringify(await history(entry.id)).includes('DADO PRIVADO'));
+});
+
+void test('ambiguidade de identidade bloqueia as filas sem atribuir, mesclar ou criar outra demanda', async () => {
+  const db = await database();
+  const first = await change(6101, 102, true, 'Primeira demanda fictícia');
+  assert.equal(await seller('seller', first.id), true);
+  const before = await history(first.id);
+  await db.query(
+    `INSERT INTO master_leads.commercial_leads(connection_id,company_id,demand_key,external_contact_id,display_name,captured_at)
+     VALUES($1,'210917','segundo-ciclo-ficticio','6101','Outra oportunidade fictícia',now())`,
+    [connectionId],
+  );
+  contacts.set(6101, {
+    responsible: 103,
+    open: true,
+    name: 'Não selecionar automaticamente',
+  });
+  await sync();
+  assert.equal(await seller('seller', first.id), false);
+  assert.equal(await seller('second', first.id), false);
+  const { rows } = await db.query<{
+    id: string;
+    responsibility: string;
+    information_status: string;
+  }>(
+    "SELECT id,responsibility,information_status FROM master_leads.commercial_leads WHERE connection_id=$1 AND external_contact_id='6101'",
+    [connectionId],
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(
+    rows.find((row) => row.id === first.id)?.responsibility,
+    'VENDEDOR',
+  );
+  assert.equal(
+    rows.find((row) => row.id === first.id)?.information_status,
+    'DESATUALIZADA',
+  );
+  assert.deepEqual((await history(first.id)).events, before.events);
+});
+
+void test('checkpoint de execução é persistido antes de iniciar a próxima consulta pontual', async () => {
+  const db = await database();
+  let queries = 0;
+  let checked = false;
+  hook = async (tool) => {
+    if (tool !== 'get_subscriber' || ++queries !== 2) return;
+    const {
+      rows: [run],
+    } = await db.query<{ known_after: string | null; status: string }>(
+      "SELECT known_after,status FROM master_internal.commercial_sync_runs WHERE connection_id=$1 AND status='EXECUTANDO'",
+      [connectionId],
+    );
+    checked = !!run?.known_after;
+  };
+  try {
+    await sync({ knownBatch: 2, discoveryPages: 1 });
+  } finally {
+    hook = undefined;
+  }
+  assert.equal(queries >= 2, true);
+  assert.equal(checked, true);
+});
+
+void test('adaptador simulado limita individualmente uma resposta que não chega', async () => {
+  const unavailableSource = new SimulatedCommercialSource({
+    companyId: 210917,
+    access: 'read',
+    invoke: () => new Promise(() => {}),
+  });
+  assert.equal(await unavailableSource.detail(6100, 5), null);
+  assert.equal(await unavailableSource.search(1, 101, 5), null);
+});
+
 void test('fencing rejeita observação sem reserva, auditoria não contém dados privados e sessão revogada impede administração', async () => {
   const db = await database();
   assert.equal(

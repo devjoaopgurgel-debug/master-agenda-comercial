@@ -286,3 +286,34 @@ A prévia manual foi ajustada para quatro identidades fictícias (proprietário,
 Escopo da consolidação local: todas as alterações das fases 20.3–20.5 e migrations 025–030, sobre ec02b13, na feature/maju-mcp-integration. A etapa 20.7 do CRM WEB poderá partir do commit de consolidação nesse mesmo checkout. OAuth real, sincronização externa, push, merge e deploy permanecem fora desta autorização.
 
 Validação final após aprovação: smoke HTTP das quatro identidades da prévia aprovado, sem ADMIN adicional. Testes direcionados de supervisão, controle de acesso e sincronização simulada: 24/24. Lint e typecheck aprovados. As validações completas de 197 testes, build e PostgreSQL 17 da etapa anterior permanecem registradas acima.
+
+## Fase 20.7 — Otimização da sincronização simulada
+
+- Base inicial consolidada e limpa na branch `feature/maju-mcp-integration`, HEAD `88115ea607ba80723855009a13553cc8a15a3a85`. O release de referência em produção permanece 129dd21, sem acesso remoto. Foram revisados a Fase 20.6, o catálogo histórico de 64 ferramentas e os runbooks 20.4, 05A, 05B.2, Central de Leads, Configurações do Sistema e release.
+- A migration 030 e as permissões ADMIN/VENDEDOR foram preservadas. A compatibilidade de vinculação, exclusividade, sessões, RLS, Meus Leads, Central, histórico, proprietário técnico e cofre permanece validada pelos testes anteriores. Nenhum ADMIN recebe vínculo externo automaticamente.
+- O motor compartilhado da sincronização simulada agora separa 24 s de consultas de conhecidos, 18 s de descoberta, 8 s para persistência/controle e 5 s para conclusão. Reserva metade da persistência para descoberta, alterna cursor circular com observação mais antiga, retoma páginas por responsável, não inicia consulta sem tempo para o timeout integral e registra checkpoints após unidades tratadas. Confirmação atual de página reaproveita a informação de um conhecido não alcançado no lote, enquanto discrepâncias de estado ou responsável exigem reconsulta. Falha não confirma transferência ou fechamento.
+- A observação mínima continua restrita a ID, nome, responsável, estado e horário. Metadados comerciais comprovados são preservados da prova vigente ou restaurados do último snapshot imutável. Após múltiplas demandas encontradas para um mesmo contato, bloqueia-se a visibilidade ambígua sem reatribuir, unir ou criar nova demanda. Mudança de nome e reabertura mantêm a identidade atual. A separação definitiva de contato, ciclo de atendimento e oportunidade permanece proposta a aprovar, sem nova migration.
+- A homologação de capacidade exercitou 50, 100, 250, 500 e 1.000 leads virtuais com três latências (0,1/1,2/4,5 s) e três a vinte responsáveis. Todos os 15 cenários fizeram descoberta em cada ciclo, mas a validade de cinco minutos não sustentou 500 leads na latência mais alta nem 1.000 em nenhuma das latências. O pior cenário alcançou 585 observações vencidas e descobriu o novo lead em 581,2 s cumulativos. A política de falha fechada foi mantida. O relatório específico contém a tabela integral, os critérios de homologação e a comparação com a arquitetura anterior.
+
+### Verificações finais da 20.7
+
+| Comando | Resultado |
+|---|---|
+| pnpm.cmd run test | 212 testes aprovados, zero falhas, zero ignorados (197 anteriores e 15 adicionais), cerca de 64,9 s |
+| pnpm.cmd run typecheck | Código 0 |
+| pnpm.cmd run lint | Código 0 |
+| pnpm.cmd run build --webpack | Código 0, Next.js 16.3.4 |
+| pnpm.cmd exec tsx scripts/homologate-postgres.ts 'C:/Program Files/PostgreSQL/17/bin' | Código 0, migrations 001–030, RLS, ACLs, sessões, cofre, histórico, vinculações, concorrência e backup/restauração fictícios; cluster descartável encerrado |
+| git diff --check | Código 0, avisos normais LF/CRLF no Windows |
+
+Arquivos: lib/server/mcp-commercial-cycle.ts (novo), lib/server/mcp-commercial-sync.ts, lib/server/mcp-commercial-simulation.ts, lib/server/simulated-commercial-history.ts, tests/commercial-sync-capacity.test.ts (novo), tests/commercial-mcp-sync.test.ts, docs/mcp-fase-20-7.md (novo) e este relatório. HEAD mantido, alterações disponíveis para revisão local, sem commit, push, merge ou deploy. Todas as migrations históricas e a produção foram preservadas.
+
+**Pendências:** aprovação da identidade das demandas e de eventual migration futura, limpeza dos quatro registros OAuth antigos, autorização e homologação 05B.2/05B.3, comprovação da abrangência do consentimento e dos schemas atuais, ferramentas e prova operacional 05C, limites reais, cobertura, retenção e aprovação da sincronização antes de qualquer uso real. Adicionar ao funil permanece reservado.
+
+**Fase 20.7 — execução e validação locais concluídas. A integração real continua desativada.** Consulte [o relatório técnico 20.7](mcp-fase-20-7.md).
+
+### Aprovação e consolidação local da Fase 20.7
+
+CRM WEB e João aprovaram tecnicamente o conjunto dos oito arquivos. Revisão final: 39 testes direcionados aprovados, zero falhas (capacidade, sincronização, permissões e upgrade da 030), lint e typecheck aprovados. O relatório anterior registra 212 testes gerais, build e PostgreSQL 17 aprovados. Sem alterações de lógica nesta revisão e sem nova migration.
+
+A separação entre identidade permanente do cliente, ciclo de atendimento e demanda comercial permanece uma proposta conceitual. A identidade inequívoca da negociação e a implementação estrutural de demandas múltiplas dependem de decisão específica. Nenhuma migration 031 ou etapa manual adicional para Georgiana. Papéis ADMIN e VENDEDOR preservados, acesso técnico exclusivo de João Pedro e integração externa desativada. Consolidação autorizada somente em commit local, sem push, merge, deploy, OAuth real ou alteração de produção.

@@ -36,6 +36,7 @@ type CurrentLead = {
   company_id: string;
   external_contact_id: string;
   captured_at: Date;
+  display_name: string | null;
   segment: Snapshot['segment'];
   services: Snapshot['services'];
   event_date: string | null;
@@ -132,15 +133,13 @@ async function applyObservation(
   );
   const previous = parties.find((p) => p.id === lead.responsible_user_id);
   const exclusiveMappingId = exclusive?.mappingId;
-  const previousScope =
+  const previousVerified =
     lead.case_status === 'ABERTO' &&
     lead.information_status === 'CONFIRMADA' &&
     lead.last_observed_at &&
     lead.commercial_scope_confirmed_at &&
     new Date(lead.last_observed_at).valueOf() ===
       new Date(lead.commercial_scope_confirmed_at).valueOf() &&
-    new Date(lead.last_observed_at).valueOf() >=
-      o.observedAt.valueOf() - 300_000 &&
     previous &&
     new Date(previous.linked_at) <= new Date(lead.last_observed_at) &&
     (!exclusive ||
@@ -150,6 +149,10 @@ async function applyObservation(
         previous.exclusive_confirmed_at &&
         new Date(previous.exclusive_confirmed_at) <=
           new Date(lead.last_observed_at)));
+  const previousScope =
+    previousVerified &&
+    new Date(lead.last_observed_at!).valueOf() >=
+      o.observedAt.valueOf() - 300_000;
   const {
     rows: [lastHistory],
   } = await tx.query<{
@@ -173,14 +176,20 @@ async function applyObservation(
         ? mapped
         : undefined
       : undefined;
-  if (exclusive && o.snapshot && previousScope) {
+  if (exclusive && o.snapshot) {
+    // The source supplies no verified segment/service/date. Preserve a
+    // currently proven snapshot, or restore the last immutable commercial
+    // snapshot after expiry, suspension, closure or non-commercial reentry.
+    // Never restore mutable fields of an unverified lead.
+    const trusted = previousVerified ? lead : lastHistory;
     o = {
       ...o,
       snapshot: {
         ...o.snapshot,
-        segment: lead.segment,
-        services: lead.services,
-        eventDate: lead.event_date,
+        displayName: o.snapshot.displayName ?? trusted?.display_name ?? null,
+        segment: trusted?.segment ?? null,
+        services: trusted?.services ?? [],
+        eventDate: trusted?.event_date ?? null,
       },
     };
   }
@@ -298,14 +307,16 @@ async function applyObservation(
     (o.scope === 'OUTRO_SETOR' ||
       (o.scope === 'COMERCIAL' && o.caseStatus === 'ENCERRADO'))
   ) {
-    // Only the last verified commercial snapshot is used for an exit.
+    // Only the previous, still-confirmed commercial state is used for an
+    // exit. No fields from the outside/closed observation are persisted.
+    const snapshot = exclusive ? lead : lastHistory;
     await append(
       o.scope === 'OUTRO_SETOR' ? 'ENCAMINHADO_OUTRO_SETOR' : 'ENCERRADO',
       {
-        displayName: lastHistory.display_name,
-        segment: lastHistory.segment,
-        services: lastHistory.services,
-        eventDate: lastHistory.event_date,
+        displayName: snapshot.display_name,
+        segment: snapshot.segment,
+        services: snapshot.services,
+        eventDate: snapshot.event_date,
       },
       previous,
     );
@@ -394,7 +405,19 @@ export async function recordSimulatedOwnerObservation(value: unknown) {
       FOR UPDATE`,
       [source.id, o.contactId],
     );
-    if (existing.length > 1) return 'MULTIPLAS_DEMANDAS';
+    if (existing.length > 1) {
+      // A subscriber observation cannot select a particular opportunity.
+      // Hide ambiguous active demands without rewriting identity, the
+      // assignment, the last observation or the verified history.
+      await tx.query(
+        `UPDATE master_leads.commercial_leads SET information_status='DESATUALIZADA'
+        WHERE connection_id=$1 AND external_contact_id=$2
+          AND case_status='ABERTO' AND responsibility IN ('SUPERVISAO','VENDEDOR')
+          AND (last_observed_at IS NULL OR last_observed_at<=$3)`,
+        [source.id, o.contactId, o.observedAt],
+      );
+      return 'MULTIPLAS_DEMANDAS';
+    }
     const existingLead = existing[0];
     if (!existingLead && (!mappingId || o.caseStatus !== 'ABERTO'))
       return 'FORA_DA_FILA';
