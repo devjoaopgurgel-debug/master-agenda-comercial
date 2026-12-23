@@ -93,6 +93,7 @@ export type SyncSummary = {
 
 export type AutomatedSyncSummary = {
   service_enabled: boolean;
+  real_state?: 'BLOQUEADA' | 'PREPARADA' | 'AUTORIZADA' | 'COTA_BLOQUEADA';
   interval_seconds: number;
   last_started: string | null;
   last_finished: string | null;
@@ -119,12 +120,12 @@ export type TechnicalView =
       tab: 'diagnostico';
       integration: IntegrationStatus | null;
       mcp: {
-        external: 'BLOQUEADA';
+        external: 'BLOQUEADA' | 'AUTORIZADA';
         historicalCount: number;
         candidateTools: readonly string[];
-        realToolsAuthorized: 0;
+        realToolsAuthorized: 0 | 5;
         credentialStatus: 'NAO_INSPECIONADA';
-        lifecycle: 'SOMENTE_SIMULACAO';
+        lifecycle: 'SOMENTE_SIMULACAO' | 'CORPORATIVA';
       };
       simulation: SyncSummary | null;
       automation: AutomatedSyncSummary | null;

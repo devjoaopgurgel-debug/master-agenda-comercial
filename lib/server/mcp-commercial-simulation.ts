@@ -66,19 +66,20 @@ export type CommercialMcpFixture = {
   invoke: (tool: CommercialFixtureTool, input: ToolInput) => unknown;
 };
 
-export class SimulatedCommercialSource {
+export class CommercialSource {
   constructor(
     private readonly fixture: CommercialMcpFixture,
     private readonly timeoutMs = 4_500,
+    private readonly authorize: () => void,
   ) {}
 
   assertContext() {
-    requireIsolatedMcpSimulation();
+    this.authorize();
     if (
       this.fixture.companyId !== subscriberCompany ||
       this.fixture.access !== 'read'
     )
-      throw new Error('Contexto de origem simulado incompatível.');
+      throw new Error('Contexto de origem incompatível.');
   }
 
   private async project<T extends z.ZodType>(
@@ -95,10 +96,7 @@ export class SimulatedCommercialSource {
       const result = await Promise.race([
         Promise.resolve().then(() => this.fixture.invoke(tool, input)),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('Timeout')),
-            timeout,
-          );
+          timer = setTimeout(() => reject(new Error('Timeout')), timeout);
         }),
       ]);
       const parsed = schema.safeParse(result);
@@ -170,5 +168,11 @@ export class SimulatedCommercialSource {
     )
       return null;
     return { rows: reply.results, hasNext: reply.next !== null };
+  }
+}
+
+export class SimulatedCommercialSource extends CommercialSource {
+  constructor(fixture: CommercialMcpFixture, timeoutMs = 4_500) {
+    super(fixture, timeoutMs, requireIsolatedMcpSimulation);
   }
 }

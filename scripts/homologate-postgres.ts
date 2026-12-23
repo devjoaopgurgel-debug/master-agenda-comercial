@@ -229,7 +229,7 @@ try {
   }
   assert.ok(rehearsal);
   assert.deepEqual(await existingRecords(rehearsal.source), rehearsal.expected);
-  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 031');
+  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 032');
   assert.deepEqual(
     (
       await owner.query('SELECT name FROM schema_migrations ORDER BY name')
@@ -878,6 +878,33 @@ try {
   assert.equal((await owner.query("SELECT count(*)::int AS total FROM master_leads.verified_commercial_history h JOIN master_leads.commercial_leads l ON l.id=h.lead_id WHERE l.external_contact_id='299001'")).rows[0].total,2);
   assert.equal((await owner.query("SELECT enabled FROM master_internal.integration_connections WHERE id=$1",[planned])).rows[0].enabled,false);
   console.log('PostgreSQL · 031: login de serviço independente, ACLs, consentimento de fixture, reserva, observação, idempotência e desligamento validados');
+
+  // 032: the real-mode slot is separately fenced by owner approval, a trusted
+  // dispatch and a validated quota reading. All credentials/data here are fake.
+  await owner.query("UPDATE master_internal.integration_connections SET connection_status='PAUSADA' WHERE id=$1",[planned]);
+  await runtime.query('BEGIN');
+  try {
+    await runtime.query("SELECT set_config('app.user_id',$1,true),set_config('app.session_token_hash',$2,true)",[technical.id,digest(authorized.raw)]);
+    await runtime.query('SET LOCAL ROLE master_app');
+    assert.equal((await runtime.query('SELECT master_automation.prepare_real($1) AS ok',[planned])).rows[0].ok,true);
+    await runtime.query('SELECT master_internal.manage_commercial_mapping($1,$2,$3,$4,$5)',['ENCERRAR',replacement,null,null,false]);
+    await runtime.query('SELECT master_internal.manage_commercial_mapping($1,$2,$3,$4,$5)',['CRIAR',null,'201',supervisor.id,true]);
+    assert.equal((await runtime.query('SELECT master_automation.approve_real($1,$2,600) AS ok',[planned,serviceVault.seal({fixture:true},'isolated-real-pg')])).rows[0].ok,true);
+    await runtime.query('COMMIT');
+  } catch(error) { await runtime.query('ROLLBACK'); throw error; }
+  const realSlot=new Date(Math.floor(Date.now()/120000)*120000);
+  await assert.rejects(service.query('SELECT master_automation.allocate_dispatch($1,$2)',[planned,realSlot]),{code:'42501'});
+  await assert.rejects(service.query('SELECT master_automation.reserve_run_core($1,$2,55000)',[planned,realSlot]),{code:'42501'});
+  assert.equal((await owner.query('SELECT master_automation.allocate_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,true);
+  assert.equal((await owner.query('SELECT master_automation.allocate_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,false);
+  assert.equal((await service.query('SELECT result FROM master_automation.reserve_real_run($1,$2,55000)',[planned,realSlot])).rows[0].result,'BLOQUEADA');
+  assert.equal((await service.query('SELECT master_automation.claim_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,true);
+  assert.equal((await service.query('SELECT master_automation.record_quota($1,$2,100,1000,700000000) AS ok',[planned,realSlot])).rows[0].ok,false);
+  assert.equal((await service.query('SELECT result FROM master_automation.reserve_real_run($1,$2,55000)',[planned,realSlot])).rows[0].result,'BLOQUEADA');
+  assert.equal((await owner.query('SELECT quota_blocked FROM master_internal.mcp_service_control WHERE connection_id=$1',[planned])).rows[0].quota_blocked,true);
+  console.log('PostgreSQL · 032: preparação real fictícia, ACLs, despacho único e bloqueio de franquia validados');
+
+
 } finally {
   await closeDatabase();
   await Promise.allSettled(clients.map((client) => client.end()));

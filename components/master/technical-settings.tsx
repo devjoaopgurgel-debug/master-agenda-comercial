@@ -210,7 +210,7 @@ function Integrations({
         </Panel>
         <Panel
           title="Operações pendentes"
-          description="A fundação do cliente MCP está em validação local. A conexão corporativa e a sincronização permanecem desabilitadas."
+          description="A execução corporativa depende de autorização técnica e dos controles de segurança da integração."
         >
           <Facts
             items={[
@@ -369,7 +369,9 @@ function Sync({
               integration?.source_approved ? 'Registrada' : 'Pendente',
             ],
             [
-              'Última simulação',
+              automation?.real_state === 'AUTORIZADA'
+                ? 'Última rodada'
+                : 'Última simulação',
               simulation
                 ? timestamp(simulation.started_at) +
                   ' · ' +
@@ -383,7 +385,7 @@ function Sync({
                 : 'Sem registro',
             ],
             [
-              'Observações na última simulação',
+              'Observações na última rodada',
               simulation?.observations ?? 'Sem registro',
             ],
             ['Próxima execução', 'Sem agendamento'],
@@ -415,19 +417,23 @@ function AutomationSummary({
   return (
     <Panel
       title="Execução automatizada"
-      description="Indicadores técnicos do laboratório. O agendamento e a conexão externa permanecem bloqueados."
+      description="Indicadores técnicos da sincronização e dos controles do serviço."
     >
       <Facts
         items={[
           [
             'Identidade de serviço',
-            automation?.service_enabled
-              ? 'Aprovada para simulação'
-              : 'Preparada · desativada',
+            automation?.real_state === 'AUTORIZADA'
+              ? 'Aprovada para execução real'
+              : automation?.real_state === 'COTA_BLOQUEADA'
+                ? 'Bloqueada por limite de consumo'
+                : automation?.service_enabled
+                  ? 'Aprovada para simulação'
+                  : 'Preparada · desativada',
           ],
           [
             'Intervalo previsto',
-            `${automation?.interval_seconds ?? 60} segundos`,
+            `${automation?.interval_seconds ?? 120} segundos`,
           ],
           [
             'Última rodada',
@@ -436,7 +442,7 @@ function AutomationSummary({
               : 'Sem execução',
           ],
           [
-            'Sinal da execução local',
+            'Sinal da execução',
             automation?.heartbeat === 'RECENTE'
               ? 'Recente'
               : automation?.heartbeat === 'ATRASADA'
@@ -626,7 +632,9 @@ function Diagnostic({
             ['Cadastro local BotConversa / MAJU', connectionLabel(integration)],
             [
               'Transporte corporativo',
-              mcp.external === 'BLOQUEADA' ? 'Bloqueado' : 'Indisponível',
+              mcp.external === 'BLOQUEADA'
+                ? 'Bloqueado'
+                : 'Autorizado pelo proprietário',
             ],
             [
               'Catálogo histórico',
@@ -638,12 +646,11 @@ function Diagnostic({
               String(mcp.realToolsAuthorized),
             ],
             ['Credenciais', 'Cofre não consultado nesta tela'],
+            ['Pausa, desligamento e recuperação', 'Controles preparados'],
             [
-              'Pausa, desligamento e recuperação',
-              'Preparados para simulação isolada',
-            ],
-            [
-              'Última sincronização simulada',
+              mcp.lifecycle === 'CORPORATIVA'
+                ? 'Última sincronização registrada'
+                : 'Última sincronização simulada',
               simulation?.status ?? 'Sem execução registrada',
             ],
             [

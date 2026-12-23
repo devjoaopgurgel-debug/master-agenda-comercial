@@ -1,0 +1,5 @@
+project_id = "master-agenda-comercial"
+
+[functions.maju-sync]
+verify_jwt = false
+entrypoint = "./functions/maju-sync/index.js"

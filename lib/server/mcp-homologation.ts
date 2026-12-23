@@ -1,7 +1,10 @@
+import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BlockList } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import { request } from 'node:https';
+import { checkServerIdentity } from 'node:tls';
 import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { readLimited, schemaFingerprint } from './mcp-local-transport';
@@ -90,8 +93,27 @@ export async function corporateRequest(
   destination: string,
   init: RequestInit,
 ): Promise<Response> {
-  // Check before constructing a network request or resolving DNS.
   requireCorporateMcpExecution();
+  return requestOfficial(destination, init);
+}
+
+// The scheduled client is restricted to the existing token and MCP endpoints.
+// Registration and the supervised OAuth runner remain separately blocked.
+export function requestWorkerMcp(destination: string, init: RequestInit) {
+  if (
+    process.env.MCP_SYNC_ENABLED !== 'true' ||
+    process.env.NODE_ENV === 'test'
+  )
+    throw new Error('Execução externa do serviço bloqueada.');
+  if (destination !== corporateMcp && destination !== tokenEndpoint)
+    throw new Error('Destino de serviço bloqueado.');
+  return requestOfficial(destination, init);
+}
+
+async function requestOfficial(
+  destination: string,
+  init: RequestInit,
+): Promise<Response> {
   const method = init.method ?? 'GET';
   if (
     !isCorporateDestination(destination, method) ||
@@ -135,9 +157,12 @@ export async function corporateRequest(
   if (signal.aborted) throw new CorporateOAuthError('PRAZO_EXCEDIDO');
   if (blocked.check(answer.address))
     throw new CorporateOAuthError('DESTINO_BLOQUEADO');
+  const pinned = new URL(url);
+  pinned.hostname = answer.address;
+  headers.set('Host', url.hostname);
   return new Promise((resolve, reject) => {
     const outbound = request(
-      url,
+      pinned,
       {
         method,
         headers: Object.fromEntries(headers.entries()),
@@ -145,11 +170,11 @@ export async function corporateRequest(
         agent: false,
         rejectUnauthorized: true,
         signal,
-        // Keep the validated address for this request while TLS still verifies the official hostname.
-        lookup: (_host, options, callback) => {
-          if (options.all) callback(null, [answer]);
-          else callback(null, answer.address, 4);
-        },
+        // Connect to the validated IP even on runtimes that resolve URL hosts
+        // differently; SNI and certificate identity remain the official host.
+        servername: url.hostname,
+        checkServerIdentity: (_host, certificate) =>
+          checkServerIdentity(url.hostname, certificate),
       },
       (response) => {
         const status = response.statusCode ?? 502;

@@ -5,7 +5,10 @@ import {
   candidateCatalogCompatible,
   type McpCatalogEntry,
 } from './mcp-historic-contract';
-import { SimulatedCommercialSource } from './mcp-commercial-simulation';
+import {
+  CommercialSource,
+  SimulatedCommercialSource,
+} from './mcp-commercial-simulation';
 import {
   requireIsolatedMcpSimulation,
   subscriberCompany,
@@ -151,6 +154,11 @@ export class McpAuthorizationRejected extends Error {
     super('Autorização MCP recusada.');
   }
 }
+export class McpSecurityRejected extends Error {
+  constructor() {
+    super('Contexto ou contrato MCP incompatível.');
+  }
+}
 class RehearsalFailure extends Error {
   constructor(
     readonly category:
@@ -175,6 +183,7 @@ async function withMcpCatalog<T>(
   timeoutMs: number,
   consume: (catalog: Catalog, call: ToolCall) => Promise<T>,
   signal?: AbortSignal,
+  rpcTimeoutMs = timeoutMs,
 ) {
   const timeout = AbortSignal.timeout(timeoutMs);
   const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -201,7 +210,7 @@ async function withMcpCatalog<T>(
       method: 'POST',
       headers,
       redirect: 'error',
-      signal: deadline,
+      signal: AbortSignal.any([deadline, AbortSignal.timeout(rpcTimeoutMs)]),
       body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }),
     });
     try {
@@ -295,6 +304,7 @@ async function withMcpCatalog<T>(
   } catch (error) {
     if (
       error instanceof McpAuthorizationRejected ||
+      error instanceof McpSecurityRejected ||
       error instanceof RehearsalFailure
     )
       throw error;
@@ -344,7 +354,7 @@ const fixturePlan = z.strictObject({
   managerId: positiveId,
   subscriberId: positiveId,
 });
-const pageNumber = z.number().int().min(1).max(20);
+const pageNumber = z.number().int().min(1).max(10000);
 const fixedCompany = z.literal(subscriberCompany);
 const directoryInput = z.strictObject({
   company_id: fixedCompany,
@@ -518,4 +528,86 @@ export async function rehearseLocalMcpTools(
     signal,
   );
   return { ...result, catalogPages: pages, closed };
+}
+
+// The actual wire transport is supplied by the dedicated, fenced worker. The
+// same handshake, schema fingerprints and minimized projection as rehearsal are
+// used; a mismatch cannot authorize subscriber queries.
+export async function withCommercialMcpSource<T>(
+  request: (init: RequestInit) => Promise<Response>,
+  token: string,
+  timeoutMs: number,
+  consume: (source: CommercialSource) => Promise<T>,
+  onRejected: () => void,
+) {
+  const { result } = await withMcpCatalog(
+    request,
+    token,
+    timeoutMs,
+    async (catalog, call) => {
+      if (!candidateCatalogCompatible(catalog.tools))
+        throw new McpSecurityRejected();
+      async function invoke(name: McpCandidateTool, args: object) {
+        const allowed =
+          name === 'list_companies'
+            ? z.strictObject({}).safeParse(args).success
+            : name === 'get_connection_info'
+              ? z.strictObject({ company_id: fixedCompany }).safeParse(args)
+                  .success
+              : name === 'list_managers'
+                ? directoryInput.safeParse(args).success
+                : name === 'search_subscribers'
+                  ? searchInput.safeParse(args).success
+                  : name === 'get_subscriber'
+                    ? detailInput.safeParse(args).success
+                    : false;
+        if (!allowed) throw new McpSecurityRejected();
+        try {
+          const parsed = toolResult.safeParse(await call(name, args));
+          if (
+            !parsed.success ||
+            parsed.data.isError ||
+            parsed.data.structuredContent === undefined
+          )
+            throw new Error('Resposta MCP indisponível.');
+          return parsed.data.structuredContent;
+        } catch (error) {
+          if (error instanceof McpAuthorizationRejected) onRejected();
+          throw error;
+        }
+      }
+      const companies = z
+        .object({ result: z.array(z.object({ id: fixedCompany })).length(1) })
+        .safeParse(await invoke('list_companies', {}));
+      if (!companies.success) throw new McpSecurityRejected();
+      const connection = z
+        .object({ company_id: fixedCompany, mode: z.literal('read') })
+        .safeParse(
+          await invoke('get_connection_info', {
+            company_id: subscriberCompany,
+          }),
+        );
+      if (!connection.success) throw new McpSecurityRejected();
+      let active = true;
+      const source = new CommercialSource(
+        {
+          companyId: subscriberCompany,
+          access: 'read',
+          invoke: (name, args) => invoke(name, args),
+        },
+        4500,
+        () => {
+          if (!active) throw new McpSecurityRejected();
+        },
+      );
+      try {
+        return await consume(source);
+      } finally {
+        active = false;
+      }
+    },
+    undefined,
+    4500,
+  );
+  return result;
 }

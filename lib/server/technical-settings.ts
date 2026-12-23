@@ -99,6 +99,13 @@ export function readTechnicalView(
             } = await tx.query<AutomatedSyncSummary>(
               'SELECT * FROM master_automation.diagnostics()',
             );
+            const {
+              rows: [real],
+            } = await tx.query<{ state: AutomatedSyncSummary['real_state'] }>(
+              'SELECT master_automation.real_state() AS state',
+            );
+            if (automation) automation.real_state = real?.state ?? 'BLOQUEADA';
+            const realApproved = real?.state === 'AUTORIZADA';
             if (tab === 'diagnostico')
               return {
                 tab,
@@ -106,12 +113,12 @@ export function readTechnicalView(
                 simulation: simulation ?? null,
                 automation: automation ?? null,
                 mcp: {
-                  external: 'BLOQUEADA',
+                  external: realApproved ? 'AUTORIZADA' : 'BLOQUEADA',
                   historicalCount: historicalMcpCatalogCount,
                   candidateTools: mcpCandidateTools,
-                  realToolsAuthorized: 0,
+                  realToolsAuthorized: realApproved ? 5 : 0,
                   credentialStatus: 'NAO_INSPECIONADA',
-                  lifecycle: 'SOMENTE_SIMULACAO',
+                  lifecycle: realApproved ? 'CORPORATIVA' : 'SOMENTE_SIMULACAO',
                 },
               };
             return {

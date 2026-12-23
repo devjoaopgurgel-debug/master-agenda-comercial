@@ -14,7 +14,8 @@
     "test": "tsx --test tests/*.test.ts",
     "db:setup": "tsx scripts/setup.ts",
     "worker": "tsx scripts/worker.ts",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "build:maju-sync": "esbuild supabase/functions/maju-sync/index.ts --bundle --platform=node --format=esm --target=es2022 --packages=external --outfile=supabase/functions/maju-sync/index.js"
   },
   "dependencies": {
     "@base-ui/react": "1.7.0",
@@ -55,6 +56,7 @@
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.2",
     "@vitejs/plugin-rsc": "0.5.26",
+    "esbuild": "0.28.2",
     "oxfmt": "0.61.0",
     "oxlint": "1.76.0",
     "oxlint-tsgolint": "7.0.2001",
