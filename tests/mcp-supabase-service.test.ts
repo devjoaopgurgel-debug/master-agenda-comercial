@@ -44,7 +44,6 @@ const json = (data: unknown) =>
   new Response(JSON.stringify(data), {
     headers: { 'Content-Type': 'application/json' },
   });
-const safeQuota = { invocations: 100, egress: 1000, logs: 1000 };
 const clientId = 'fixture-corporate-client';
 const password = 'FicticioMcp!123';
 const vault = new McpVault(
@@ -195,9 +194,6 @@ void test('real executor remains blocked without corporate approval, dispatch an
         slot,
         vault,
         db,
-        async () => {
-          throw Error('must not read quota');
-        },
         performance.now(),
         request,
       )
@@ -226,6 +222,18 @@ void test('real executor remains blocked without corporate approval, dispatch an
     { code: '42501' },
   );
   await assert.rejects(
+    service('SELECT * FROM master_internal.mcp_quota_baseline'),
+    { code: '42501' },
+  );
+  await assert.rejects(
+    service('SELECT master_automation.allocate_dispatch_core($1,$2)', [connectionId, slot]),
+    { code: '42501' },
+  );
+  await assert.rejects(
+    service('SELECT master_automation.record_quota($1,$2,0,0,0)', [connectionId, slot]),
+    { code: '42501' },
+  );
+  await assert.rejects(
     async () =>
       requestWorkerMcp('https://mcp.botconversa.com.br/mcp/connector', {
         method: 'POST',
@@ -245,8 +253,22 @@ void test('owner-approved real path with fictitious MCP, exact company, scope an
         [connectionId, slot],
       )
     ).rows[0].ok;
+  assert.equal(await alloc(), false);
+  await db.exec(
+    "INSERT INTO master_internal.mcp_quota_baseline(measured_at,cycle_ends_at,invocations,egress_bytes,logs_bytes) VALUES(clock_timestamp()-interval '8 days',clock_timestamp()+interval '20 days',100,1000,1000)",
+  );
+  assert.equal(await alloc(), false);
+  await db.exec(
+    "UPDATE master_internal.mcp_quota_baseline SET measured_at=clock_timestamp(),logs_bytes=699999999",
+  );
+  assert.equal(await alloc(), false);
+  await db.exec('UPDATE master_internal.mcp_quota_baseline SET logs_bytes=1000');
   assert.equal(await alloc(), true);
   assert.equal(await alloc(), false);
+  assert.equal(
+    (await db.query<{ count: number }>('SELECT count FROM master_internal.mcp_dispatch_days')).rows[0].count,
+    1,
+  );
   const blocked = await service<{ result: string }>(
     'SELECT * FROM master_automation.reserve_real_run($1,$2,55000)',
     [connectionId, slot],
@@ -259,7 +281,6 @@ void test('owner-approved real path with fictitious MCP, exact company, scope an
       slot,
       vault,
       db,
-      async () => safeQuota,
       performance.now(),
       request,
     ),
@@ -269,7 +290,6 @@ void test('owner-approved real path with fictitious MCP, exact company, scope an
       slot,
       vault,
       db,
-      async () => safeQuota,
       performance.now(),
       request,
     ),
@@ -302,7 +322,7 @@ void test('owner-approved real path with fictitious MCP, exact company, scope an
   assert.equal(info.rows[0].result, 'BLOQUEADA');
 });
 
-void test('missing or exhausted meter blocks subsequent dispatch and invalidates current observations', async () => {
+void test('a quota change after allocation blocks the local round and invalidates current observations', async () => {
   // Use a fresh slot in the same authorized local connection without waiting
   // for the clock, by clearing previous technical dispatch state only.
   const slot = currentScheduledSlot(new Date(), 120);
@@ -319,6 +339,7 @@ void test('missing or exhausted meter blocks subsequent dispatch and invalidates
     ).rows[0].ok,
     true,
   );
+  await db.exec('UPDATE master_internal.mcp_quota_baseline SET logs_bytes=700000000');
   const prior = calls.length;
   assert.equal(
     (
@@ -328,7 +349,6 @@ void test('missing or exhausted meter blocks subsequent dispatch and invalidates
         slot,
         vault,
         db,
-        async () => ({ ...safeQuota, logs: 700000000 }),
         performance.now(),
         request,
       )

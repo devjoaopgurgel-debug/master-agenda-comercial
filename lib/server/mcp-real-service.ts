@@ -14,7 +14,6 @@ import {
   runServiceTick,
   type ServiceAdapter,
 } from './mcp-service-runner';
-import { quotaHasHeadroom, type QuotaReading } from './mcp-supabase-quota';
 
 export const realSyncIntervalSeconds = 120;
 const authorization = { company: '210917', mode: 'read' } as const;
@@ -105,7 +104,6 @@ export async function runRealServiceTick(
   slot: Date,
   vault: McpVault,
   db: Db,
-  readQuota: () => Promise<QuotaReading>,
   startedAt = performance.now(),
   request = requestWorkerMcp,
 ) {
@@ -119,25 +117,12 @@ export async function runRealServiceTick(
     [connectionId, slot],
   );
   if (!claim?.ok) return { status: 'BLOQUEADA' };
-  let quota: QuotaReading | null = null;
-  try {
-    quota = await readQuota();
-  } catch {
-    /* missing meter: latch the circuit open */
-  }
   const allowed = await serviceQuery<{ ok: boolean }>(
     db,
-    'SELECT master_automation.record_quota($1,$2,$3,$4,$5) AS ok',
-    [
-      connectionId,
-      slot,
-      quota?.invocations ?? null,
-      quota?.egress ?? null,
-      quota?.logs ?? null,
-    ],
+    'SELECT master_automation.record_local_quota($1,$2) AS ok',
+    [connectionId, slot],
   );
-  if (!allowed?.ok || !quota || !quotaHasHeadroom(quota))
-    return { status: 'COTA_BLOQUEADA' };
+  if (!allowed?.ok) return { status: 'COTA_BLOQUEADA' };
   return runServiceTick(
     connectionId,
     vault,

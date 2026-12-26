@@ -229,7 +229,7 @@ try {
   }
   assert.ok(rehearsal);
   assert.deepEqual(await existingRecords(rehearsal.source), rehearsal.expected);
-  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 032');
+  console.log('PostgreSQL · registros anteriores preservados depois das migrations 018 a 033');
   assert.deepEqual(
     (
       await owner.query('SELECT name FROM schema_migrations ORDER BY name')
@@ -895,14 +895,18 @@ try {
   const realSlot=new Date(Math.floor(Date.now()/120000)*120000);
   await assert.rejects(service.query('SELECT master_automation.allocate_dispatch($1,$2)',[planned,realSlot]),{code:'42501'});
   await assert.rejects(service.query('SELECT master_automation.reserve_run_core($1,$2,55000)',[planned,realSlot]),{code:'42501'});
+  await assert.rejects(service.query('SELECT * FROM master_internal.mcp_quota_baseline'),{code:'42501'});
+  assert.equal((await owner.query('SELECT master_automation.allocate_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,false);
+  await owner.query("INSERT INTO master_internal.mcp_quota_baseline(measured_at,cycle_ends_at,invocations,egress_bytes,logs_bytes) VALUES(clock_timestamp(),clock_timestamp()+interval '20 days',100,1000,1000)");
   assert.equal((await owner.query('SELECT master_automation.allocate_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,true);
   assert.equal((await owner.query('SELECT master_automation.allocate_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,false);
   assert.equal((await service.query('SELECT result FROM master_automation.reserve_real_run($1,$2,55000)',[planned,realSlot])).rows[0].result,'BLOQUEADA');
   assert.equal((await service.query('SELECT master_automation.claim_dispatch($1,$2) AS ok',[planned,realSlot])).rows[0].ok,true);
-  assert.equal((await service.query('SELECT master_automation.record_quota($1,$2,100,1000,700000000) AS ok',[planned,realSlot])).rows[0].ok,false);
+  await owner.query('UPDATE master_internal.mcp_quota_baseline SET logs_bytes=700000000');
+  assert.equal((await service.query('SELECT master_automation.record_local_quota($1,$2) AS ok',[planned,realSlot])).rows[0].ok,false);
   assert.equal((await service.query('SELECT result FROM master_automation.reserve_real_run($1,$2,55000)',[planned,realSlot])).rows[0].result,'BLOQUEADA');
   assert.equal((await owner.query('SELECT quota_blocked FROM master_internal.mcp_service_control WHERE connection_id=$1',[planned])).rows[0].quota_blocked,true);
-  console.log('PostgreSQL · 032: preparação real fictícia, ACLs, despacho único e bloqueio de franquia validados');
+  console.log('PostgreSQL · 032–033: preparação real fictícia, ACLs, despacho único e bloqueio local de franquia validados');
 
 
 } finally {

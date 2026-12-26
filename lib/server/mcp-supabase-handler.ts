@@ -3,14 +3,11 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from './db';
 import { McpVault } from './mcp-crypto';
-import { readSupabaseQuota } from './mcp-supabase-quota';
 import { runRealServiceTick } from './mcp-real-service';
 
 const envSchema = z.object({
   connectionId: z.uuid(),
   clientId: z.string().regex(/^[\x21-\x7e]{1,512}$/),
-  organization: z.string().regex(/^[a-z0-9_-]{1,80}$/),
-  quotaToken: z.string().regex(/^[\x21-\x7e]{16,512}$/),
   schedulerSecret: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   keyId: z.string().regex(/^[\w-]{1,64}$/),
   vaultKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
@@ -73,7 +70,6 @@ export function createSupabaseHandler(
         slot,
         vault,
         database.db,
-        () => readSupabaseQuota(cfg.organization, cfg.quotaToken),
         startedAt,
       );
       return respond(result.status === 'FALHA' ? 503 : 200, result.status);

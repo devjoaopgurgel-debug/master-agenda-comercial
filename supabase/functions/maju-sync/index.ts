@@ -98,8 +98,6 @@ export default {
     () => ({
       connectionId: env('MCP_CONNECTION_ID'),
       clientId: env('MCP_OAUTH_CLIENT_ID'),
-      organization: env('MCP_SUPABASE_ORG'),
-      quotaToken: env('MCP_BILLING_READ_TOKEN'),
       schedulerSecret: env('MCP_SCHEDULER_SECRET'),
       keyId: env('MCP_VAULT_KEY_ID'),
       vaultKey: env('MCP_VAULT_KEY'),
