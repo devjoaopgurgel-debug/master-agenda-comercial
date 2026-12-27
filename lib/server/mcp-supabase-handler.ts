@@ -14,7 +14,11 @@ const envSchema = z.object({
   databaseUrl: z.string().min(1),
 });
 export type WorkerConfig = z.infer<typeof envSchema>;
-export type WorkerDatabase = { db: Db; close(): Promise<void> };
+export type WorkerDatabase = {
+  db: Db;
+  close(): Promise<void>;
+  hasCapacity?: () => boolean;
+};
 
 export function authorizedSlot(
   request: Request,
@@ -71,6 +75,8 @@ export function createSupabaseHandler(
         vault,
         database.db,
         startedAt,
+        undefined,
+        database.hasCapacity,
       );
       return respond(result.status === 'FALHA' ? 503 : 200, result.status);
     } catch {

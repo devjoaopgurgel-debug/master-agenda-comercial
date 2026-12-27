@@ -154,6 +154,27 @@ void test('fila atual só contém demandas abertas atribuídas à supervisão em
   );
 });
 
+void test('supervisão lista os abertos e filtra o responsável atual sem ampliar acesso', async () => {
+  const open = await view('abertos');
+  assert.equal(open.tab, 'abertos');
+  assert.ok(open.leads.rows.some((row) => row.id === fixtures.pending));
+  assert.ok(open.leads.rows.some((row) => row.state === 'DISTRIBUIDO'));
+  assert.ok(!open.leads.rows.some((row) => row.id === fixtures.stale));
+  const supervision = await view('abertos', 'responsible=' + people.supervisor.id);
+  assert.equal(supervision.tab, 'abertos');
+  assert.ok(supervision.leads.rows.length > 0);
+  assert.ok(supervision.leads.rows.every((row) => row.responsible_name === people.supervisor.name));
+  assert.ok(open.responsibles.some(({ id }) => id === people.supervisor.id));
+  for (const person of [people.seller, people.secondSeller]) {
+    assert.ok(open.responsibles.some(({ id }) => id === person.id));
+    const assigned = await view('abertos', 'responsible=' + person.id);
+    assert.equal(assigned.tab, 'abertos');
+    assert.ok(assigned.leads.rows.every((row) => row.responsible_name === person.name));
+    await assert.rejects(view('abertos', '', person), { status: 403 });
+  }
+  await assert.rejects(view('abertos', 'responsible=' + people.admin.id), { status: 400 });
+});
+
 void test('indicadores separam observado, confirmado, demandas únicas, redistribuições, devoluções e encerramentos', async () => {
   const result = await view('visao-geral');
   assert.equal(result.tab, 'visao-geral');

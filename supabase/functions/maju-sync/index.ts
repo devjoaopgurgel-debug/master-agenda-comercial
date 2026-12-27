@@ -89,7 +89,12 @@ async function connect(config: WorkerConfig) {
       }
     },
   };
-  return { db, close: () => pool.end() };
+  // Reserve room for the next bounded result and the fenced final checkpoint.
+  return {
+    db,
+    hasCapacity: () => estimatedBytes < 46 * 1024,
+    close: () => pool.end(),
+  };
 }
 
 export default {

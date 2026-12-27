@@ -59,7 +59,7 @@ export default async function Section({
         <TechnicalSettings tab={tab} />
       </Workspace>;
     }
-    const tab = (await searchParams).aba ?? 'visao-geral';
+    const tab = (await searchParams).aba ?? 'abertos';
     if (typeof tab !== 'string' || !isLeadTab(tab)) notFound();
     return <Workspace user={user} section={section} technicalMenu={technicalMenu} leadsMenu={leadsMenu}>
       <LeadCenter tab={tab} />

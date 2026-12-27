@@ -106,6 +106,7 @@ export async function runRealServiceTick(
   db: Db,
   startedAt = performance.now(),
   request = requestWorkerMcp,
+  hasCapacity?: () => boolean,
 ) {
   z.uuid().parse(connectionId);
   clientIdSchema.parse(clientId);
@@ -127,7 +128,7 @@ export async function runRealServiceTick(
     connectionId,
     vault,
     realServiceAdapter(clientId, request),
-    { intervalSeconds: realSyncIntervalSeconds, slot, startedAt },
+    { intervalSeconds: realSyncIntervalSeconds, slot, startedAt, hasCapacity },
     db,
     'real',
     realGrantContext(connectionId, clientId),

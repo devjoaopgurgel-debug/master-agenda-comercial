@@ -60,6 +60,7 @@ export type ServiceOptions = {
   timing?: Partial<SyncTiming>;
   renewalMarginSeconds?: number;
   startedAt?: number;
+  hasCapacity?: () => boolean;
 };
 type Run = SyncCursor & { result: string; run_id: string; expires_at: Date };
 type Credential = {
@@ -456,6 +457,7 @@ export async function runServiceTick(
         const port: CommercialCyclePort = {
           monotonicNow: () => performance.now(),
           observationTime: () => new Date(),
+          hasCapacity: options.hasCapacity,
           known: (after, limit) => service.known(runId, after, limit),
           managers: () => service.managers(runId),
           detail: (id, timeout) =>
@@ -472,6 +474,7 @@ export async function runServiceTick(
           run,
           limits,
           Math.max(0, remaining()),
+          mode === 'real',
         );
         const finished = await service
           .checkpoint(

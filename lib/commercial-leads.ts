@@ -1,4 +1,5 @@
 export const leadTabs = {
+  abertos: 'Todos os abertos',
   'visao-geral': 'Visão geral',
   pendencias: 'Pendências',
   distribuidos: 'Distribuídos',
@@ -155,6 +156,7 @@ export type LeadView = {
   from: string;
   to: string;
 } & (
+  | { tab: 'abertos'; responsibles: LeadPerson[]; leads: LeadPage<LeadEntry> }
   | { tab: 'visao-geral'; overview: LeadOverview }
   | { tab: 'historico'; events: LeadPage<LeadHistory> }
   | {

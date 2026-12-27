@@ -39,13 +39,15 @@ const changeSchema = z
   .strict();
 
 function filters(input: URLSearchParams, tab: LeadTab, today: string) {
-  const currentOnly = tab === 'pendencias' || tab === 'atendimento-proprio';
+  const allOpen = tab === 'abertos';
+  const currentOnly = allOpen || tab === 'pendencias' || tab === 'atendimento-proprio';
   const schema = z
     .object({
       period: z.enum(Object.keys(leadPeriods)).optional(),
       from: z.iso.date().optional(),
       to: z.iso.date().optional(),
       seller: z.uuid().optional(),
+      responsible: z.uuid().optional(),
       segment: z.enum(Object.keys(leadSegments)).optional(),
       service: z.enum(Object.keys(leadServices)).optional(),
       state: z.enum(Object.keys(leadStates)).optional(),
@@ -68,7 +70,8 @@ function filters(input: URLSearchParams, tab: LeadTab, today: string) {
         value.to ||
         value.seller ||
         value.state)) ||
-    (tab === 'visao-geral' && value.page)
+    (tab === 'visao-geral' && value.page) ||
+    (!allOpen && value.responsible)
   )
     throw new HttpError(400, 'Filtro indisponível nesta seção.');
   const first = today.slice(0, 7) + '-01';
@@ -326,7 +329,7 @@ export function readLeadView(
         filter.seller ?? null,
       ];
       const operational = granted.includes('leads:self-service');
-      const { rows: sellers } =
+      const sellers = tab === 'abertos' ? [] : (
         await tx.query<LeadPerson>(`SELECT profile_id AS id,max(name) AS name
       FROM (
         SELECT profile_id,name
@@ -342,7 +345,7 @@ export function readLeadView(
         FROM master_leads.commercial_history_workspace
         WHERE previous_kind='VENDEDOR'
           AND previous_id IS NOT NULL AND previous_name IS NOT NULL
-      ) parties GROUP BY profile_id ORDER BY name,id`);
+      ) parties GROUP BY profile_id ORDER BY name,id`)).rows;
       if (
         filter.seller &&
         !sellers.some((seller) => seller.id === filter.seller)
@@ -378,6 +381,32 @@ export function readLeadView(
         };
       }
       const offset = (filter.page - 1) * pageSize;
+      if (tab === 'abertos') {
+        const { rows: responsibles } = await tx.query<LeadPerson>(`
+          SELECT DISTINCT profile_id AS id,name
+          FROM master_internal.lead_commercial_parties()
+          WHERE active ORDER BY name,id`);
+        if (filter.responsible && !responsibles.some(({ id }) => id === filter.responsible))
+          throw new HttpError(400, 'Responsável indisponível no escopo comercial.');
+        const { rows } = await tx.query<LeadEntry>(
+          base + ` SELECT ` + entryColumns + ` FROM eligible w ` + latestQueue + `
+          LEFT JOIN LATERAL (
+            SELECT e.event_at,e.confirmed,e.next_name FROM commercial_events e
+            WHERE e.lead_id=w.id ORDER BY e.event_at DESC,e.id DESC LIMIT 1
+          ) recent ON w.state='DISTRIBUIDO'
+          WHERE w.information_status='CONFIRMADA'
+            AND w.last_observed_at BETWEEN statement_timestamp()-interval '5 minutes' AND statement_timestamp()
+            AND ($9::uuid IS NULL OR w.responsible_id=$9)
+          ORDER BY w.captured_at DESC,w.id LIMIT 16 OFFSET $8`,
+          [...params, offset, filter.responsible ?? null],
+        );
+        return {
+          ...shared,
+          tab,
+          responsibles,
+          leads: page(rows.map((row) => withoutOperationalAction(row, operational)), filter.page),
+        };
+      }
       if (tab === 'historico') {
         const { rows } = await tx.query<LeadHistory>(
           base +

@@ -46,6 +46,7 @@ import {
 } from '@/lib/commercial-leads';
 
 const icons = {
+  abertos: Inbox,
   'visao-geral': ChartNoAxesCombined,
   pendencias: Inbox,
   distribuidos: Send,
@@ -53,6 +54,7 @@ const icons = {
   historico: History,
 };
 const descriptions = {
+  abertos: 'Atendimentos comerciais abertos com responsável confirmado.',
   'visao-geral':
     'Recebimentos e distribuição no período. A fila mostra somente demandas comerciais com confirmação vigente.',
   pendencias:
@@ -83,6 +85,7 @@ const emptyFilters = {
   segment: '',
   service: '',
   seller: '',
+  responsible: '',
   state: '',
   q: '',
 };
@@ -116,6 +119,7 @@ function SelectField({
 function LeadFilters({
   tab,
   sellers,
+  responsibles,
   draft,
   onDraft,
   onApply,
@@ -123,12 +127,13 @@ function LeadFilters({
 }: {
   tab: LeadTab;
   sellers: LeadPerson[];
+  responsibles: LeadPerson[];
   draft: Filters;
   onDraft: (filters: Filters) => void;
   onApply: (ev: SubmitEvent<HTMLFormElement>) => void;
   onClear: () => void;
 }) {
-  const current = tab === 'pendencias' || tab === 'atendimento-proprio';
+  const current = tab === 'abertos' || tab === 'pendencias' || tab === 'atendimento-proprio';
   const set = (key: keyof Filters) => (value: string) =>
     onDraft({ ...draft, [key]: value });
   return (
@@ -138,6 +143,17 @@ function LeadFilters({
       aria-label="Filtros de leads"
     >
       <div className="lead-filter-fields">
+        {tab === 'abertos' && (
+          <SelectField
+            label="Responsável atual"
+            value={draft.responsible}
+            options={{
+              '': 'Todos os responsáveis',
+              ...Object.fromEntries(responsibles.map(({ id, name }) => [id, name])),
+            }}
+            onChange={set('responsible')}
+          />
+        )}
         {!current && (
           <SelectField
             label="Período"
@@ -303,9 +319,11 @@ function recordedTime(at: string | null, basis: LeadEntry['queue_basis']) {
 function LeadFacts({
   lead,
   detail = false,
+  showResponsible = false,
 }: {
   lead: LeadEntry;
   detail?: boolean;
+  showResponsible?: boolean;
 }) {
   const queue =
     lead.state === 'PENDENCIA' || lead.state === 'ATENDIMENTO_PROPRIO';
@@ -352,7 +370,7 @@ function LeadFacts({
       ['Primeiro vendedor confirmado', lead.first_seller || 'Sem confirmação'],
       ['Encaminhamentos confirmados', lead.confirmed_changes],
     );
-  if (distribution || detail)
+  if (distribution || detail || showResponsible)
     items.push(['Responsável atual', lead.responsible_name || 'Não informado']);
   if (detail)
     items.push([
@@ -406,7 +424,7 @@ function LeadRows({
             </div>
             <span className="lead-badge">{leadStates[lead.state]}</span>
           </header>
-          <LeadFacts lead={lead} />
+          <LeadFacts lead={lead} showResponsible={tab === 'abertos'} />
           <footer>
             <span
               className={
@@ -657,8 +675,10 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
     error?: string;
     success?: string;
   }>({});
-  const current = tab === 'pendencias' || tab === 'atendimento-proprio';
+  const current = tab === 'abertos' || tab === 'pendencias' || tab === 'atendimento-proprio';
   const params = new URLSearchParams();
+  if (tab === 'abertos' && applied.responsible)
+    params.set('responsible', applied.responsible);
   if (!current) {
     params.set('period', applied.period);
     if (applied.period === 'personalizado') {
@@ -759,6 +779,7 @@ function LeadWorkspace({ tab }: { tab: LeadTab }) {
       <LeadFilters
         tab={tab}
         sellers={data?.sellers ?? []}
+        responsibles={data?.tab === 'abertos' ? data.responsibles : []}
         draft={draft}
         onDraft={setDraft}
         onApply={(ev) => {

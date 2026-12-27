@@ -163,6 +163,31 @@ function virtualOperation(
   };
 }
 
+void test('produção percorre as páginas antes da consulta pontual e reconcilia uma saída', async () => {
+  const lab = virtualOperation(71, 5, 100);
+  const moved = lab.remote.get(1)!;
+  lab.remote.set(1, { ...moved, responsibleId: 50 });
+  const result = await runCommercialCycle(lab.port, lab.getCursor(), plan(), undefined, true);
+  assert.equal(result.status, 'CONCLUIDA');
+  assert.equal(result.counts.observations, 72);
+  assert.equal(result.metrics.knownQueries, 1);
+  assert.equal(lab.visitedManagers.size, 5);
+  assert.ok(lab.calls.slice(0, -1).every((call) => call.kind === 'search'));
+  assert.equal(lab.calls.at(-1)?.id, 1);
+  assert.equal(lab.saved.get(1)?.row.responsibleId, 50);
+  assert.ok(lab.firstObserved.has(72));
+});
+
+void test('limite de dados preserva o checkpoint sem marcar página incompleta como concluída', async () => {
+  const lab = virtualOperation(8, 1, 100);
+  lab.port.hasCapacity = () => lab.firstObserved.size < 3;
+  const result = await runCommercialCycle(lab.port, lab.getCursor(), plan(), undefined, true);
+  assert.equal(result.status, 'PARCIAL');
+  assert.equal(result.counts.observations, 3);
+  assert.equal(lab.getCursor().discovery_pages[uuid(1)], undefined);
+  assert.equal(result.metrics.knownQueries, 0);
+});
+
 for (const [volume, managers] of [
   [50, 3],
   [100, 5],

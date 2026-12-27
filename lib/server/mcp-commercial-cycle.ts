@@ -57,6 +57,7 @@ type CycleStatus = 'CONCLUIDA' | 'PARCIAL' | 'FALHA';
 export interface CommercialCyclePort {
   monotonicNow(): number;
   observationTime(): Date;
+  hasCapacity?(): boolean;
   known(
     after: string | null,
     limit: number,
@@ -122,7 +123,10 @@ class CycleBudget {
       : total;
   }
   canPersist(phase: Phase) {
-    return this.persistenceLeft(phase) > 0 && this.workLeft() > 0;
+    return (
+      this.persistenceLeft(phase) > 0 && this.workLeft() > 0 &&
+      (this.port.hasCapacity?.() ?? true)
+    );
   }
   queryTimeout(phase: Phase) {
     if (!this.canPersist(phase)) return 0;
@@ -172,6 +176,7 @@ export async function runCommercialCycle(
   initial: SyncCursor,
   limits: SyncLimits,
   maxWorkMs = syncLeaseMs(limits.timing) - limits.timing.shutdownMs,
+  discoveryFirst = false,
 ) {
   const cursor: SyncCursor = {
     ...initial,
@@ -244,13 +249,26 @@ export async function runCommercialCycle(
       stopped = true;
   }
 
-  try {
+  async function reconcileKnown() {
+    if (stopped || !budget.canPersist('known')) {
+      incomplete();
+      return;
+    }
     // Alternate a durable round-robin position with oldest observation.
     // The first slot progresses the round robin even with a one-query budget.
     const known = await budget.persistence('known', () =>
-      port.known(cursor.known_after, limits.knownBatch + 1),
+      port.known(cursor.known_after, discoveryFirst ? 101 : limits.knownBatch + 1),
     );
     const visited = new Set<string>();
+    if (discoveryFirst) {
+      // A validated open page already proves these IDs, including rows found
+      // for the first time this round. Reserve point reads for missing IDs.
+      for (const item of [...known.fair, ...known.urgent]) {
+        if (item.subscriberId !== null && seen.has(item.subscriberId))
+          visited.add(item.id);
+      }
+      reused += visited.size;
+    }
     for (
       let slot = 0;
       slot < limits.knownBatch && !stopped && budget.queryTimeout('known') > 0;
@@ -281,7 +299,9 @@ export async function runCommercialCycle(
       if (!(await checkpoint('known'))) break;
     }
     if (visited.size < known.total) incomplete();
+  }
 
+  async function discover() {
     // Discovery has an independent quota and a protected share of persistence.
     // A slow detail lookup cannot consume the discovery request budget.
     if (!stopped && budget.queryTimeout('discovery') > 0) {
@@ -395,6 +415,16 @@ export async function runCommercialCycle(
         if (finished.size < managers.length) incomplete();
       }
     } else incomplete();
+  }
+
+  try {
+    if (discoveryFirst) {
+      await discover();
+      await reconcileKnown();
+    } else {
+      await reconcileKnown();
+      await discover();
+    }
   } catch {
     counts.failures++;
     status = 'FALHA';
