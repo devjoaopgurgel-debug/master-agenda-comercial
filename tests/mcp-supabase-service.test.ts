@@ -90,7 +90,7 @@ const request = async (
           value = { result: [{ id: 210917 }] };
           break;
         case 'get_connection_info':
-          value = { company_id: 210917, mode };
+          value = { company: { id: 210917 }, access_level: mode };
           break;
         case 'search_subscribers':
           value = {

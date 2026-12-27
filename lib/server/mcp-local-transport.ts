@@ -356,6 +356,21 @@ const fixturePlan = z.strictObject({
 });
 const pageNumber = z.number().int().min(1).max(10000);
 const fixedCompany = z.literal(subscriberCompany);
+const fixedReadCompany = z.union([fixedCompany, z.literal('210917')]);
+const workerConnectionInfo = z.union([
+  z.object({
+    company: z.object({ id: fixedReadCompany }),
+    access_level: z.literal('read'),
+    company_id: fixedReadCompany.optional(),
+    mode: z.literal('read').optional(),
+  }),
+  z.object({
+    company_id: fixedCompany,
+    mode: z.literal('read'),
+    company: z.undefined().optional(),
+    access_level: z.undefined().optional(),
+  }),
+]);
 const directoryInput = z.strictObject({
   company_id: fixedCompany,
   page: pageNumber,
@@ -580,13 +595,9 @@ export async function withCommercialMcpSource<T>(
         .object({ result: z.array(z.object({ id: fixedCompany })).length(1) })
         .safeParse(await invoke('list_companies', {}));
       if (!companies.success) throw new McpSecurityRejected();
-      const connection = z
-        .object({ company_id: fixedCompany, mode: z.literal('read') })
-        .safeParse(
-          await invoke('get_connection_info', {
-            company_id: subscriberCompany,
-          }),
-        );
+      const connection = workerConnectionInfo.safeParse(
+        await invoke('get_connection_info', { company_id: subscriberCompany }),
+      );
       if (!connection.success) throw new McpSecurityRejected();
       let active = true;
       const source = new CommercialSource(
