@@ -357,6 +357,12 @@ const fixturePlan = z.strictObject({
 const pageNumber = z.number().int().min(1).max(10000);
 const fixedCompany = z.literal(subscriberCompany);
 const fixedReadCompany = z.union([fixedCompany, z.literal('210917')]);
+const workerCompany = z
+  .object({
+    id: fixedReadCompany.optional(),
+    company_id: fixedReadCompany.optional(),
+  })
+  .refine(({ id, company_id }) => id !== undefined || company_id !== undefined);
 const workerConnectionInfo = z.union([
   z.object({
     company: z.object({ id: fixedReadCompany }),
@@ -592,7 +598,7 @@ export async function withCommercialMcpSource<T>(
         }
       }
       const companies = z
-        .object({ result: z.array(z.object({ id: fixedCompany })).length(1) })
+        .object({ result: z.array(workerCompany).length(1) })
         .safeParse(await invoke('list_companies', {}));
       if (!companies.success) throw new McpSecurityRejected();
       const connection = workerConnectionInfo.safeParse(

@@ -87,7 +87,7 @@ const request = async (
       };
       switch (name) {
         case 'list_companies':
-          value = { result: [{ id: 210917 }] };
+          value = { result: [{ company_id: 210917 }] };
           break;
         case 'get_connection_info':
           value = { company: { id: 210917 }, access_level: mode };

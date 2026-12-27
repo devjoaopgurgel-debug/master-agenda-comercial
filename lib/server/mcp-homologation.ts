@@ -107,12 +107,13 @@ export function requestWorkerMcp(destination: string, init: RequestInit) {
     throw new Error('Execução externa do serviço bloqueada.');
   if (destination !== corporateMcp && destination !== tokenEndpoint)
     throw new Error('Destino de serviço bloqueado.');
-  return requestOfficial(destination, init);
+  return requestOfficial(destination, init, 'Deno' in globalThis);
 }
 
 async function requestOfficial(
   destination: string,
   init: RequestInit,
+  usePlatformFetch = false,
 ): Promise<Response> {
   const method = init.method ?? 'GET';
   if (
@@ -157,6 +158,26 @@ async function requestOfficial(
   if (signal.aborted) throw new CorporateOAuthError('PRAZO_EXCEDIDO');
   if (blocked.check(answer.address))
     throw new CorporateOAuthError('DESTINO_BLOQUEADO');
+  // The Edge runtime only supports this outbound HTTPS path via Fetch.
+  // Keep the official hostname for TLS validation and never follow redirects.
+  if (usePlatformFetch) {
+    const response = await fetch(destination, {
+      method,
+      headers,
+      body: init.body,
+      redirect: 'manual',
+      signal,
+    }).catch(() => {
+      throw new CorporateOAuthError(
+        signal.aborted ? 'PRAZO_EXCEDIDO' : 'TRANSPORTE',
+      );
+    });
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new CorporateOAuthError('REDIRECIONAMENTO', response.status);
+    }
+    return response;
+  }
   const pinned = new URL(url);
   pinned.hostname = answer.address;
   headers.set('Host', url.hostname);
